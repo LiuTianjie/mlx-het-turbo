@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>mlx-het-turbo — Apple Silicon Studio</title>
+  <title>mlx-het-turbo — Apple Silicon 本地生图工作台</title>
   <style>
     :root {
       --bg: #F7F6F3;
@@ -20,12 +20,10 @@
       --green-ink: #2E5B32;
       --amber-bg: #FBF3DB;
       --amber-ink: #8A5C00;
-      --blue-bg: #E8F2F9;
-      --blue-ink: #1D5E8C;
       --red-bg: #FDEBEC;
       --red-ink: #9B2C2A;
-      --font-sans: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
-      --font-serif: "New York", "Iowan Old Style", "Georgia", serif;
+      --font-sans: "SF Pro Display", "SF Pro Text", "PingFang SC", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      --font-serif: "New York", "Iowan Old Style", "Songti SC", "Georgia", serif;
       --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
     }
 
@@ -43,12 +41,11 @@
       flex-direction: column;
     }
 
-    /* Top utility bar */
     header {
       position: sticky;
       top: 0;
       z-index: 20;
-      background: rgba(247, 246, 243, 0.9);
+      background: rgba(247, 246, 243, 0.92);
       backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--border);
       padding: 0 28px;
@@ -83,7 +80,31 @@
     .header-meta {
       display: flex;
       align-items: center;
-      gap: 14px;
+      gap: 10px;
+    }
+
+    .lang-toggle {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+      background: var(--surface);
+    }
+
+    .lang-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 4px 8px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+
+    .lang-btn.active {
+      background: var(--ink);
+      color: #FFFFFF;
     }
 
     .hw-chip {
@@ -104,8 +125,7 @@
       border-radius: 9999px;
       font-family: var(--font-mono);
       font-size: 11px;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
+      letter-spacing: 0.03em;
       font-weight: 500;
       background: var(--amber-bg);
       color: var(--amber-ink);
@@ -122,7 +142,6 @@
       background: currentColor;
     }
 
-    /* Main two-column studio layout */
     main {
       flex: 1;
       display: grid;
@@ -144,12 +163,11 @@
       border-radius: 8px;
     }
 
-    /* Left rail */
     .controls {
       padding: 20px;
       display: flex;
       flex-direction: column;
-      gap: 20px;
+      gap: 18px;
       align-self: start;
     }
 
@@ -159,8 +177,7 @@
       align-items: center;
       font-family: var(--font-mono);
       font-size: 11px;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
+      letter-spacing: 0.04em;
       color: var(--ink-muted);
       margin-bottom: 8px;
     }
@@ -183,14 +200,8 @@
     }
 
     .model-card:hover { border-color: var(--border-strong); background: var(--surface); }
-    .model-card.selected {
-      border-color: var(--ink);
-      background: var(--surface);
-    }
-    .model-card.unavailable {
-      opacity: 0.55;
-      cursor: not-allowed;
-    }
+    .model-card.selected { border-color: var(--ink); background: var(--surface); }
+    .model-card.unavailable { opacity: 0.55; cursor: not-allowed; }
 
     .model-top {
       display: flex;
@@ -225,12 +236,12 @@
     .model-desc {
       font-size: 12px;
       color: var(--ink-secondary);
-      line-height: 1.45;
+      line-height: 1.5;
     }
 
     textarea {
       width: 100%;
-      min-height: 124px;
+      min-height: 120px;
       resize: vertical;
       padding: 12px;
       border: 1px solid var(--border);
@@ -239,7 +250,7 @@
       color: var(--ink);
       font-family: var(--font-sans);
       font-size: 13.5px;
-      line-height: 1.55;
+      line-height: 1.6;
       outline: none;
       transition: border-color 150ms ease, background 150ms ease;
     }
@@ -267,12 +278,8 @@
       transition: border-color 150ms ease, color 150ms ease;
     }
 
-    .starter-btn:hover {
-      border-color: var(--ink);
-      color: var(--ink);
-    }
+    .starter-btn:hover { border-color: var(--ink); color: var(--ink); }
 
-    /* Segmented controls */
     .seg-grid {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
@@ -285,8 +292,8 @@
       border-radius: 5px;
       background: var(--surface-subtle);
       color: var(--ink-secondary);
-      font-family: var(--font-mono);
-      font-size: 11.5px;
+      font-family: var(--font-sans);
+      font-size: 12px;
       cursor: pointer;
       text-align: center;
       transition: all 140ms ease;
@@ -303,7 +310,7 @@
       margin-top: 6px;
       font-size: 11.5px;
       color: var(--ink-muted);
-      line-height: 1.4;
+      line-height: 1.45;
     }
 
     .size-row {
@@ -372,25 +379,23 @@
     }
 
     .opt-list li {
-      font-family: var(--font-mono);
-      font-size: 11px;
+      font-size: 11.5px;
       color: var(--ink-secondary);
       padding-left: 12px;
       position: relative;
-      line-height: 1.45;
+      line-height: 1.5;
     }
 
     .opt-list li::before {
       content: "";
       position: absolute;
       left: 0;
-      top: 6px;
+      top: 7px;
       width: 4px;
       height: 4px;
       background: var(--ink-muted);
     }
 
-    /* Right stage */
     .stage-col {
       display: flex;
       flex-direction: column;
@@ -424,7 +429,7 @@
       background: var(--bg);
       border: 1px solid var(--border);
       border-radius: 6px;
-      min-height: 480px;
+      min-height: 460px;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -435,14 +440,14 @@
 
     .canvas-frame img {
       max-width: 100%;
-      max-height: 68vh;
+      max-height: 66vh;
       border-radius: 4px;
       display: block;
     }
 
     .empty-state {
       text-align: center;
-      max-width: 360px;
+      max-width: 380px;
       color: var(--ink-muted);
     }
 
@@ -451,13 +456,13 @@
       font-size: 20px;
       font-weight: 500;
       color: var(--ink);
-      margin-bottom: 6px;
+      margin-bottom: 8px;
       letter-spacing: -0.02em;
     }
 
     .empty-state p {
       font-size: 13px;
-      line-height: 1.55;
+      line-height: 1.65;
     }
 
     .telemetry-grid {
@@ -478,10 +483,7 @@
     }
 
     .metric-k {
-      font-family: var(--font-mono);
-      font-size: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
+      font-size: 11px;
       color: var(--ink-muted);
       margin-bottom: 3px;
     }
@@ -504,9 +506,9 @@
     }
 
     .ghost-btn {
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      padding: 5px 10px;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      padding: 5px 12px;
       border: 1px solid var(--border);
       border-radius: 4px;
       background: var(--surface);
@@ -517,7 +519,6 @@
 
     .ghost-btn:hover { border-color: var(--ink); }
 
-    /* Contact sheet gallery */
     .gallery-panel {
       padding: 18px 20px;
     }
@@ -561,13 +562,17 @@
   <header>
     <div class="brand">
       <div class="brand-title">mlx-het-turbo</div>
-      <div class="brand-sub">Apple Silicon Local Image Engine</div>
+      <div class="brand-sub" id="brandSub">Apple Silicon 本地生图引擎</div>
     </div>
     <div class="header-meta">
-      <div class="hw-chip" id="hwChip">Detecting hardware...</div>
+      <div class="hw-chip" id="hwChip">检测硬件中...</div>
       <div class="status-pill" id="statusPill">
         <span class="dot"></span>
-        <span id="statusText">Initializing</span>
+        <span id="statusText">初始化中</span>
+      </div>
+      <div class="lang-toggle" role="group" aria-label="Language">
+        <button type="button" class="lang-btn" id="btnZh">中</button>
+        <button type="button" class="lang-btn" id="btnEn">EN</button>
       </div>
     </div>
   </header>
@@ -576,24 +581,24 @@
     <aside class="panel controls">
       <div>
         <div class="section-label">
-          <span>Model</span>
-          <span id="modelHint">Resident hot-swap</span>
+          <span id="lblModel">模型选择</span>
+          <span id="lblModelHint">常驻热切换</span>
         </div>
         <div class="model-list" id="modelList"></div>
       </div>
 
       <div>
         <div class="section-label">
-          <span>Prompt</span>
-          <span>Any language, live encode</span>
+          <span id="lblPrompt">提示词</span>
+          <span id="lblPromptHint">中英文实时编码</span>
         </div>
-        <textarea id="promptInput" placeholder="Describe subject, lighting, lens, materials, or exact Chinese/English typography..."></textarea>
+        <textarea id="promptInput"></textarea>
         <div class="starter-row" id="starterRow"></div>
       </div>
 
       <div>
         <div class="section-label">
-          <span>Schedule Preset</span>
+          <span id="lblPreset">采样速度与画质档位</span>
           <span id="stepCountLabel"></span>
         </div>
         <div class="seg-grid" id="presetGrid"></div>
@@ -602,22 +607,22 @@
 
       <div>
         <div class="section-label">
-          <span>Resolution &amp; Seed</span>
-          <span>-1 = random</span>
+          <span id="lblSize">分辨率与随机种子</span>
+          <span id="lblSeedHint">-1 为随机</span>
         </div>
         <div class="size-row">
           <select id="sizeSelect"></select>
-          <input type="number" id="seedInput" value="-1" min="-1" placeholder="Seed" />
+          <input type="number" id="seedInput" value="-1" min="-1" />
         </div>
       </div>
 
       <button class="primary-btn" id="generateBtn">
-        <span id="generateBtnText">Generate Image</span>
+        <span id="generateBtnText">开始生成</span>
         <kbd>⌘ ↵</kbd>
       </button>
 
       <div>
-        <div class="section-label"><span>Active Optimizations</span></div>
+        <div class="section-label"><span id="lblOpts">已启用的底层优化</span></div>
         <ul class="opt-list" id="optList"></ul>
       </div>
     </aside>
@@ -628,29 +633,29 @@
 
         <div class="canvas-frame" id="canvasFrame">
           <div class="empty-state">
-            <h2>Ready on Unified Memory</h2>
-            <p>Select a model, write any prompt, and press <span style="font-family:var(--font-mono)">⌘↵</span>. Models warm up once on startup and stay resident with zero prompt pre-caching.</p>
+            <h2 id="emptyTitle">统一内存已就绪</h2>
+            <p id="emptyDesc">选择模型、输入任意中文或英文提示词，按 ⌘↵ 即可生成。模型仅在启动时完成一次与提示词无关的预热，随后全程常驻。</p>
           </div>
         </div>
 
         <div class="telemetry-grid">
-          <div class="metric-box"><div class="metric-k">Total</div><div class="metric-v" id="mTotal">--</div></div>
-          <div class="metric-box"><div class="metric-k">Text Encode</div><div class="metric-v" id="mText">--</div></div>
-          <div class="metric-box"><div class="metric-k">DiT Compute</div><div class="metric-v" id="mDit">--</div></div>
-          <div class="metric-box"><div class="metric-k">Fast VAE</div><div class="metric-v" id="mVae">--</div></div>
-          <div class="metric-box"><div class="metric-k">Peak RAM</div><div class="metric-v" id="mMem">--</div></div>
+          <div class="metric-box"><div class="metric-k" id="kTotal">总耗时</div><div class="metric-v" id="mTotal">--</div></div>
+          <div class="metric-box"><div class="metric-k" id="kText">文本编码</div><div class="metric-v" id="mText">--</div></div>
+          <div class="metric-box"><div class="metric-k" id="kDit">DiT 去噪</div><div class="metric-v" id="mDit">--</div></div>
+          <div class="metric-box"><div class="metric-k" id="kVae">极速 VAE</div><div class="metric-v" id="mVae">--</div></div>
+          <div class="metric-box"><div class="metric-k" id="kMem">峰值内存</div><div class="metric-v" id="mMem">--</div></div>
         </div>
 
         <div class="stage-footer">
-          <span id="stageDetail">OpenAI API active at POST /v1/images/generations</span>
-          <a class="ghost-btn" id="downloadLink" href="#" download style="display:none;">Download PNG</a>
+          <span id="stageDetail">OpenAI 兼容接口已开启：POST /v1/images/generations</span>
+          <a class="ghost-btn" id="downloadLink" href="#" download style="display:none;">下载原图 PNG</a>
         </div>
       </div>
 
       <div class="panel gallery-panel">
         <div class="section-label">
-          <span>Contact Sheet</span>
-          <span id="galleryCount">0 renders</span>
+          <span id="lblGallery">历史成图画廊</span>
+          <span id="galleryCount">0 张</span>
         </div>
         <div class="gallery-strip" id="galleryStrip"></div>
       </div>
@@ -658,31 +663,186 @@
   </main>
 
   <script>
+    const I18N = {
+      zh: {
+        title: "mlx-het-turbo — Apple Silicon 本地生图工作台",
+        brandSub: "Apple Silicon 本地生图引擎",
+        lblModel: "模型选择",
+        lblModelHint: "点击无缝热切换",
+        lblPrompt: "提示词",
+        lblPromptHint: "中英文实时编码，无需预热",
+        promptPlaceholder: "输入画面主体、光线方向、镜头焦段、材质细节，或需要精准渲染的中英文文字排版...",
+        lblPreset: "速度与画质档位",
+        lblSize: "分辨率与随机种子",
+        lblSeedHint: "-1 为随机种子",
+        btnGenerate: "生成图像",
+        btnWorking: "正在生成...",
+        lblOpts: "已启用的底层优化",
+        emptyTitle: "统一内存已就绪",
+        emptyDesc: "选择左侧模型，输入任意提示词并按 ⌘↵ 即可生成。模型仅在启动时做一次通用预热，无需针对提示词预热。",
+        kTotal: "总耗时",
+        kText: "文本编码",
+        kDit: "DiT 去噪",
+        kVae: "极速 VAE",
+        kMem: "峰值内存",
+        footerDefault: "OpenAI 兼容接口已开启：POST /v1/images/generations",
+        download: "下载原图 PNG",
+        lblGallery: "历史成图画廊",
+        rendersUnit: (n) => `共 ${n} 张`,
+        stepsUnit: (c, t) => `计算 ${c}/${t} 步`,
+        badgeResident: "常驻就绪",
+        badgeMissing: "未下载",
+        hwFmt: (chip, gb) => `${chip} · ${gb} GB 统一内存 · Metal`,
+        readyPrefix: "已就绪",
+        stateMap: {
+          idle: "空闲",
+          loading: "加载模型中",
+          warming: "预热 Metal 内核中",
+          generating: "生成中",
+          error: "出错",
+        },
+        models: {
+          "qwen-image-2.1-turbo": {
+            tagline: "7B DiT — 商业级写实摄影、细腻材质与精准中英文排版。",
+            presets: {
+              fast: { label: "极速 (4/8)", desc: "σ-空间 TaylorSeer 4 锚点 [0, 3, 6, 7]，DiT 提速约 2.0×。" },
+              balanced: { label: "均衡 (5/8)", desc: "TaylorSeer 5 锚点 [0, 2, 5, 6, 7]，完整保留后 3 步高频细节。" },
+              exact: { label: "精准 (8/8)", desc: "完整官方 8 步 sample_sigmas + 7.4× 无损 FP16 VAE（61.4 dB PSNR）。" },
+            },
+            optimizations: [
+              "7.4× 数学无损 FP16 + 原生 NHWC + Flash SDPA 分块编译 VAE（61.4 dB PSNR）",
+              "σ-空间 TaylorSeer 速度场轨迹外推（前段密集区解析跳过）",
+              "自适应 1–4 GB Metal 缓冲池限流（彻底消除 36 GB 机型换页）",
+              "≤24 GB 机型自动启用 4-bit 文本编码器压缩，36 GB+ 默认无损 8-bit",
+            ],
+          },
+          "z-image-turbo": {
+            tagline: "6B DiT — 极速中英双语生图，4 至 9 步自然胶片质感。",
+            presets: {
+              fast: { label: "极速 (4/4)", desc: "原生 4 步极速采样 + 无掩码 Flash SDPA（512² 仅约 8.9 秒）。" },
+              balanced: { label: "均衡 (5/8)", desc: "8 步曲线配 TaylorSeer 5 锚点 [0, 2, 5, 6, 7]，速度与细节兼顾。" },
+              exact: { label: "精准 (9/9)", desc: "完整官方 9 步采样 + 无损底层优化（52.4 dB PSNR）。" },
+            },
+            optimizations: [
+              "全 34 层比特级无损无掩码 Flash SDPA 快速路径",
+              "cap_embedder、2 层 context_refiner 与 3D RoPE 按提示词单次静态缓存",
+              "全 32 层去噪主干 @mx.compile 图融合 + 逐块释放 FP16 VAE",
+              "自适应 1–4 GB Metal 缓冲池限流与安全模型热卸载",
+            ],
+          },
+        },
+      },
+      en: {
+        title: "mlx-het-turbo — Apple Silicon Studio",
+        brandSub: "Apple Silicon Local Image Engine",
+        lblModel: "MODEL",
+        lblModelHint: "Resident hot-swap",
+        lblPrompt: "PROMPT",
+        lblPromptHint: "Any language, live encode",
+        promptPlaceholder: "Describe subject, lighting, lens, materials, or exact Chinese/English typography...",
+        lblPreset: "SCHEDULE PRESET",
+        lblSize: "RESOLUTION & SEED",
+        lblSeedHint: "-1 = random",
+        btnGenerate: "Generate Image",
+        btnWorking: "Working...",
+        lblOpts: "ACTIVE OPTIMIZATIONS",
+        emptyTitle: "Ready on Unified Memory",
+        emptyDesc: "Select a model, write any prompt, and press ⌘↵. Models warm up once on startup and stay resident with zero prompt pre-caching.",
+        kTotal: "TOTAL",
+        kText: "TEXT ENCODE",
+        kDit: "DIT COMPUTE",
+        kVae: "FAST VAE",
+        kMem: "PEAK RAM",
+        footerDefault: "OpenAI API active at POST /v1/images/generations",
+        download: "Download PNG",
+        lblGallery: "CONTACT SHEET",
+        rendersUnit: (n) => `${n} renders`,
+        stepsUnit: (c, t) => `${c}/${t} DiT steps`,
+        badgeResident: "RESIDENT",
+        badgeMissing: "NOT DOWNLOADED",
+        hwFmt: (chip, gb) => `${chip} · ${gb} GB Unified · Metal`,
+        readyPrefix: "READY",
+        stateMap: {
+          idle: "IDLE",
+          loading: "LOADING",
+          warming: "WARMING",
+          generating: "GENERATING",
+          error: "ERROR",
+        },
+        models: {},
+      },
+    };
+
     const STARTERS = [
       {
-        label: "京都写实人像",
+        labelZh: "京都写实人像",
+        labelEn: "Kyoto Portrait",
         prompt: "一位25岁东亚年轻女性的自然光户外写实人像摄影，身穿米白色亚麻衬衫，站在午后京都鸭川河畔的树荫下，微风吹起几缕碎发，阳光透过树叶在脸颊洒下柔和斑驳光影。哈苏中画幅85mm f/1.4镜头，真实皮肤纹理与自然眼神光，电影级胶片色调。"
       },
       {
-        label: "中文茶饮海报",
+        labelZh: "中文茶饮海报",
+        labelEn: "Tea Poster",
         prompt: "一张极简高级感的中国茶饮商业海报设计。画面中央是一只青瓷茶杯，清澈琥珀色龙井茶汤升起轻盈白雾，深色石材台面点缀嫩绿茶叶，柔和侧逆光。画面上方用优雅宋体精准排版写着“春山清茗”，下方小字写着“明前头采 · 杭州西湖”，大师级留白构图。"
       },
       {
-        label: "徕卡微距静物",
-        prompt: "徕卡复古旁轴相机放置在深胡桃木桌面上的商业产品摄影，哑光黑漆黄铜与荔枝纹饰皮，金属拨盘细腻拉丝反光，镜头镀膜呈现紫绿色光泽。暖色调棚拍侧轮廓光，暗调工作室虚化背景，微距镜头，广告级锐度。"
+        labelZh: "安藤忠雄建筑",
+        labelEn: "Concrete Museum",
+        prompt: "极简主义建筑摄影：清晨微光中的安藤忠雄清水混凝土美术馆，一道斜射的金色晨光穿过高耸狭长的几何光缝落在粗粝的水泥墙面与静谧水面上，中画幅移轴镜头，极简构图，高级影调。"
       },
       {
-        label: "镰仓动画电影",
-        prompt: "精致日系动画电影剧照：夏日黄昏的镰仓海边电车站台，穿白色水手服的少女背着书包扶着栏杆远眺金色波光大海，天空是层层叠叠的巨大积雨云，被夕阳染成粉橙与淡紫色，绿皮电车缓缓驶过，通透空气感与极高精细度手绘背景。"
+        labelZh: "徕卡微距静物",
+        labelEn: "Leica Macro",
+        prompt: "徕卡复古旁轴相机放置在深胡桃木桌面上的商业产品摄影，哑光黑漆黄铜与荔枝纹饰皮，金属拨盘细腻拉丝反光，镜头镀膜呈现紫绿色光泽。暖色调棚拍侧轮廓光，暗调工作室虚化背景，微距镜头，广告级锐度。"
       }
     ];
 
+    let lang = localStorage.getItem("mlx_het_turbo_lang") || "zh";
     let modelsData = [];
     let selectedModelId = null;
     let selectedPresetId = null;
     let isBusy = false;
+    let lastRecord = null;
+    let lastStatus = null;
 
     const el = (id) => document.getElementById(id);
+    const t = () => I18N[lang] || I18N.zh;
+
+    function applyLanguage() {
+      const L = t();
+      document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+      document.title = L.title;
+      el("btnZh").classList.toggle("active", lang === "zh");
+      el("btnEn").classList.toggle("active", lang === "en");
+
+      el("brandSub").textContent = L.brandSub;
+      el("lblModel").textContent = L.lblModel;
+      el("lblModelHint").textContent = L.lblModelHint;
+      el("lblPrompt").textContent = L.lblPrompt;
+      el("lblPromptHint").textContent = L.lblPromptHint;
+      el("promptInput").placeholder = L.promptPlaceholder;
+      el("lblPreset").textContent = L.lblPreset;
+      el("lblSize").textContent = L.lblSize;
+      el("lblSeedHint").textContent = L.lblSeedHint;
+      el("lblOpts").textContent = L.lblOpts;
+      el("kTotal").textContent = L.kTotal;
+      el("kText").textContent = L.kText;
+      el("kDit").textContent = L.kDit;
+      el("kVae").textContent = L.kVae;
+      el("kMem").textContent = L.kMem;
+      el("downloadLink").textContent = L.download;
+      el("lblGallery").textContent = L.lblGallery;
+
+      if (el("emptyTitle")) el("emptyTitle").textContent = L.emptyTitle;
+      if (el("emptyDesc")) el("emptyDesc").textContent = L.emptyDesc;
+      if (!lastRecord) el("stageDetail").textContent = L.footerDefault;
+
+      updateBusyUI();
+      renderStarters();
+      renderModels();
+      renderModelControls();
+      if (lastStatus) renderStatus(lastStatus);
+      refreshGallery();
+    }
 
     function renderStarters() {
       const row = el("starterRow");
@@ -691,26 +851,28 @@
         const b = document.createElement("button");
         b.className = "starter-btn";
         b.type = "button";
-        b.textContent = s.label;
+        b.textContent = lang === "zh" ? s.labelZh : s.labelEn;
         b.onclick = () => { el("promptInput").value = s.prompt; };
         row.appendChild(b);
       });
     }
 
     function renderModels() {
+      const L = t();
       const list = el("modelList");
       list.innerHTML = "";
       modelsData.forEach((m) => {
+        const loc = L.models[m.id];
         const card = document.createElement("button");
         card.type = "button";
         card.className = "model-card" + (m.id === selectedModelId ? " selected" : "") + (!m.downloaded ? " unavailable" : "");
-        const badgeText = m.active ? "RESIDENT" : (m.downloaded ? m.parameters : "NOT DOWNLOADED");
+        const badgeText = m.active ? L.badgeResident : (m.downloaded ? m.parameters : L.badgeMissing);
         card.innerHTML = `
           <div class="model-top">
             <span class="model-name">${m.name}</span>
             <span class="model-badge ${m.active ? "active" : ""}">${badgeText}</span>
           </div>
-          <div class="model-desc">${m.tagline}</div>
+          <div class="model-desc">${loc ? loc.tagline : m.tagline}</div>
         `;
         card.onclick = async () => {
           if (!m.downloaded || isBusy) return;
@@ -727,20 +889,22 @@
     }
 
     function renderModelControls() {
+      const L = t();
       const m = modelsData.find((x) => x.id === selectedModelId);
       if (!m) return;
+      const loc = L.models[m.id];
 
-      // Presets
       const grid = el("presetGrid");
       grid.innerHTML = "";
       if (!m.presets.some((p) => p.id === selectedPresetId)) {
         selectedPresetId = m.default_preset;
       }
       m.presets.forEach((p) => {
+        const pLoc = loc?.presets?.[p.id];
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "seg-btn" + (p.id === selectedPresetId ? " active" : "");
-        btn.textContent = p.label;
+        btn.textContent = pLoc ? pLoc.label : p.label;
         btn.onclick = () => {
           selectedPresetId = p.id;
           renderModelControls();
@@ -748,10 +912,10 @@
         grid.appendChild(btn);
       });
       const activePreset = m.presets.find((p) => p.id === selectedPresetId) || m.presets[0];
-      el("presetNote").textContent = activePreset.description;
-      el("stepCountLabel").textContent = `${activePreset.compute_steps.length}/${activePreset.total_steps} DiT steps`;
+      const activeLoc = loc?.presets?.[activePreset.id];
+      el("presetNote").textContent = activeLoc ? activeLoc.desc : activePreset.description;
+      el("stepCountLabel").textContent = L.stepsUnit(activePreset.compute_steps.length, activePreset.total_steps);
 
-      // Resolutions
       const sel = el("sizeSelect");
       const prevVal = sel.value;
       sel.innerHTML = "";
@@ -764,10 +928,10 @@
       const defVal = `${m.default_width}x${m.default_height}`;
       sel.value = [...sel.options].some((o) => o.value === prevVal) ? prevVal : defVal;
 
-      // Optimizations list
       const ul = el("optList");
       ul.innerHTML = "";
-      m.optimizations.forEach((line) => {
+      const opts = loc?.optimizations || m.optimizations;
+      opts.forEach((line) => {
         const li = document.createElement("li");
         li.textContent = line;
         ul.appendChild(li);
@@ -789,7 +953,7 @@
         }
         await refreshModels();
       } catch (e) {
-        el("stageDetail").textContent = `Switch error: ${e.message}`;
+        el("stageDetail").textContent = `${lang === "zh" ? "切换失败" : "Switch error"}: ${e.message}`;
       } finally {
         isBusy = false;
         updateBusyUI();
@@ -797,14 +961,15 @@
     }
 
     function showRecord(rec) {
+      lastRecord = rec;
       const frame = el("canvasFrame");
       frame.innerHTML = `<img src="${rec.url}" alt="Generated render" />`;
-      const t = rec.telemetry || {};
-      el("mTotal").textContent = t.total_s != null ? `${t.total_s.toFixed(2)}s` : "--";
-      el("mText").textContent = t.text_encode_s != null ? `${t.text_encode_s.toFixed(2)}s` : "--";
-      el("mDit").textContent = t.dit_s != null ? `${t.dit_s.toFixed(2)}s (${t.computed_steps}/${t.total_steps})` : "--";
-      el("mVae").textContent = t.vae_s != null ? `${t.vae_s.toFixed(2)}s` : "--";
-      el("mMem").textContent = t.peak_memory_gb != null ? `${t.peak_memory_gb.toFixed(2)} GB` : "--";
+      const tm = rec.telemetry || {};
+      el("mTotal").textContent = tm.total_s != null ? `${tm.total_s.toFixed(2)}s` : "--";
+      el("mText").textContent = tm.text_encode_s != null ? `${tm.text_encode_s.toFixed(2)}s` : "--";
+      el("mDit").textContent = tm.dit_s != null ? `${tm.dit_s.toFixed(2)}s (${tm.computed_steps}/${tm.total_steps})` : "--";
+      el("mVae").textContent = tm.vae_s != null ? `${tm.vae_s.toFixed(2)}s` : "--";
+      el("mMem").textContent = tm.peak_memory_gb != null ? `${tm.peak_memory_gb.toFixed(2)} GB` : "--";
       el("stageDetail").textContent = `${rec.model_id} · ${rec.width}×${rec.height} · preset=${rec.preset_id} · seed=${rec.seed}`;
       const dl = el("downloadLink");
       dl.href = rec.url;
@@ -813,27 +978,29 @@
     }
 
     async function refreshGallery() {
-      const res = await fetch("/api/gallery");
-      const data = await res.json();
-      const strip = el("galleryStrip");
-      strip.innerHTML = "";
-      el("galleryCount").textContent = `${data.items.length} renders`;
-      data.items.forEach((item) => {
-        const card = document.createElement("div");
-        card.className = "thumb";
-        card.innerHTML = `
-          <img src="${item.url}" loading="lazy" />
-          <div class="thumb-meta">
-            <span>${item.width}×${item.height}</span>
-            <span>${item.telemetry?.total_s ? item.telemetry.total_s.toFixed(1) + "s" : ""}</span>
-          </div>
-        `;
-        card.onclick = () => {
-          showRecord(item);
-          el("promptInput").value = item.prompt;
-        };
-        strip.appendChild(card);
-      });
+      try {
+        const res = await fetch("/api/gallery");
+        const data = await res.json();
+        const strip = el("galleryStrip");
+        strip.innerHTML = "";
+        el("galleryCount").textContent = t().rendersUnit(data.items.length);
+        data.items.forEach((item) => {
+          const card = document.createElement("div");
+          card.className = "thumb";
+          card.innerHTML = `
+            <img src="${item.url}" loading="lazy" />
+            <div class="thumb-meta">
+              <span>${item.width}×${item.height}</span>
+              <span>${item.telemetry?.total_s ? item.telemetry.total_s.toFixed(1) + "s" : ""}</span>
+            </div>
+          `;
+          card.onclick = () => {
+            showRecord(item);
+            el("promptInput").value = item.prompt;
+          };
+          strip.appendChild(card);
+        });
+      } catch (_) {}
     }
 
     async function generate() {
@@ -868,7 +1035,7 @@
         await refreshModels();
         await refreshGallery();
       } catch (e) {
-        el("stageDetail").textContent = `Error: ${e.message}`;
+        el("stageDetail").textContent = `${lang === "zh" ? "生成失败" : "Error"}: ${e.message}`;
       } finally {
         isBusy = false;
         updateBusyUI();
@@ -877,27 +1044,39 @@
     }
 
     function updateBusyUI() {
+      const L = t();
       const btn = el("generateBtn");
       btn.disabled = isBusy;
-      el("generateBtnText").textContent = isBusy ? "Working..." : "Generate Image";
+      el("generateBtnText").textContent = isBusy ? L.btnWorking : L.btnGenerate;
+    }
+
+    function renderStatus(st) {
+      const L = t();
+      const hw = st.hardware || {};
+      el("hwChip").textContent = L.hwFmt(hw.chip || "Apple Silicon", hw.memory_gb || "?");
+      const pill = el("statusPill");
+      pill.className = `status-pill ${st.state}`;
+      if (st.state === "ready") {
+        el("statusText").textContent = `${L.readyPrefix} · ${st.active_model || ""}`;
+      } else {
+        const label = L.stateMap[st.state] || st.state;
+        const stepInfo = st.state === "generating" && st.progress?.total > 0
+          ? ` (${st.progress.step + 1}/${st.progress.total})`
+          : "";
+        el("statusText").textContent = `${label}${stepInfo}`;
+      }
+      if (st.state === "generating" && st.progress && st.progress.total > 0) {
+        const pct = Math.min(95, Math.round(((st.progress.step + 0.5) / st.progress.total) * 100));
+        el("progressFill").style.width = `${pct}%`;
+      }
     }
 
     async function pollStatus() {
       try {
         const res = await fetch("/api/status");
         const st = await res.json();
-        const hw = st.hardware || {};
-        el("hwChip").textContent = `${hw.chip || "Apple Silicon"} · ${hw.memory_gb || "?"} GB Unified · Metal`;
-        const pill = el("statusPill");
-        pill.className = `status-pill ${st.state}`;
-        el("statusText").textContent = st.state === "ready"
-          ? `READY · ${st.active_model || ""}`
-          : (st.detail || st.state);
-
-        if (st.state === "generating" && st.progress && st.progress.total > 0) {
-          const pct = Math.min(95, Math.round(((st.progress.step + 0.5) / st.progress.total) * 100));
-          el("progressFill").style.width = `${pct}%`;
-        }
+        lastStatus = st;
+        renderStatus(st);
       } catch (_) {}
     }
 
@@ -916,6 +1095,8 @@
       renderModelControls();
     }
 
+    el("btnZh").onclick = () => { lang = "zh"; localStorage.setItem("mlx_het_turbo_lang", lang); applyLanguage(); };
+    el("btnEn").onclick = () => { lang = "en"; localStorage.setItem("mlx_het_turbo_lang", lang); applyLanguage(); };
     el("generateBtn").onclick = generate;
     el("promptInput").addEventListener("keydown", (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -924,9 +1105,8 @@
       }
     });
 
-    renderStarters();
+    applyLanguage();
     refreshModels();
-    refreshGallery();
     pollStatus();
     setInterval(pollStatus, 1000);
   </script>

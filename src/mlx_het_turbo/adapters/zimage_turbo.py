@@ -69,7 +69,7 @@ ZIMAGE_SPEC = ModelSpec(
         "Bit-exact maskless Flash SDPA across all 34 transformer layers",
         "Static caching of cap_embedder, 2-layer context_refiner, and 3D RoPE tables",
         "mx.compile on full 32-block image denoising path + per-block FP16 VAE",
-        "Zero-swap 512 MB Metal allocator cache governance",
+        "Adaptive 1–4 GB Metal allocator cache governance (zero-swap)",
     ),
 )
 

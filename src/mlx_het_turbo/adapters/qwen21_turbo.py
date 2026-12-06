@@ -69,7 +69,7 @@ QWEN21_SPEC = ModelSpec(
         "7.4x lossless FP16 + NHWC + Flash SDPA per-block compiled VAE (58.98 dB PSNR)",
         "Sigma-space TaylorSeer trajectory extrapolation",
         "4-bit compressed resident Qwen3-VL text encoder (~12.5 GB total footprint)",
-        "Zero-swap 512 MB Metal allocator cache governance",
+        "Adaptive 1–4 GB Metal allocator cache governance (zero-swap)",
     ),
 )
 
