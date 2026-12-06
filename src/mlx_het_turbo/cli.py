@@ -4,11 +4,6 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-import uvicorn
-
-from mlx_het_turbo.engine import ResidentEngine
-from mlx_het_turbo.optimizations.ane_het import run_ane_het_benchmark
-from mlx_het_turbo.server.app import create_app
 
 
 def _resolve_root(explicit: str | None) -> Path:
@@ -43,13 +38,25 @@ def main() -> None:
 
     sub.add_parser("bench-ane", help="Run the native Swift Metal + CoreML ANE concurrent FFN benchmark")
 
+    p_mcp = sub.add_parser("mcp", help="Run stdio MCP server for Claude Code / Cursor / Codex / Antigravity")
+    p_mcp.add_argument("--server-url", default="http://127.0.0.1:8088", help="URL of running mlx-het-turbo HTTP server")
+
     args = parser.parse_args()
     root = _resolve_root(args.root)
 
-    if args.command == "serve":
+    if args.command == "mcp":
+        from mlx_het_turbo.mcp_server import serve_mcp_stdio
+
+        serve_mcp_stdio(server_url=args.server_url, outputs_dir=str(root / "outputs"))
+    elif args.command == "serve":
+        import uvicorn
+        from mlx_het_turbo.server.app import create_app
+
         app = create_app(project_root=root, autoload_model=args.model)
         uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     elif args.command == "generate":
+        from mlx_het_turbo.engine import ResidentEngine
+
         engine = ResidentEngine(root)
         engine.load_model(args.model)
         rec = engine.generate(
@@ -68,6 +75,8 @@ def main() -> None:
             f"vae={t['vae_s']}s, peak={t['peak_memory_gb']} GB)"
         )
     elif args.command == "bench-ane":
+        from mlx_het_turbo.optimizations.ane_het import run_ane_het_benchmark
+
         print(run_ane_het_benchmark(root))
 
 

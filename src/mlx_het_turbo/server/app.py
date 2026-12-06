@@ -101,6 +101,24 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
     async def gallery(limit: int = 30):
         return {"items": engine.list_gallery(limit=limit)}
 
+    @app.get("/v1/models")
+    async def openai_list_models():
+        """OpenAI-compatible model listing for Open WebUI, Cherry Studio, LobeChat, etc."""
+        now = int(time.time())
+        return {
+            "object": "list",
+            "data": [
+                {
+                    "id": m["id"],
+                    "object": "model",
+                    "created": now,
+                    "owned_by": "mlx-het-turbo",
+                    "ready": m["downloaded"],
+                }
+                for m in engine.list_models()
+            ],
+        }
+
     @app.post("/v1/images/generations")
     def openai_images_generations(req: OpenAIImageRequest):
         """OpenAI-compatible image generation endpoint."""

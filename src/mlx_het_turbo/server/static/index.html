@@ -410,20 +410,154 @@
       gap: 16px;
     }
 
+    .progress-hud {
+      display: none;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      border-radius: 6px;
+      padding: 12px 14px;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .progress-hud.visible { display: flex; }
+
+    .progress-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      font-size: 12.5px;
+    }
+
+    .progress-stage {
+      font-weight: 600;
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .progress-badge {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 3px;
+      background: var(--amber-bg);
+      color: var(--amber-ink);
+    }
+
+    .progress-numbers {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      display: flex;
+      gap: 12px;
+    }
+
     .progress-track {
-      height: 2px;
+      height: 6px;
       width: 100%;
-      background: var(--bg);
+      background: #EAE8E2;
       overflow: hidden;
-      border-radius: 1px;
+      border-radius: 3px;
     }
 
     .progress-fill {
       height: 100%;
       width: 0%;
       background: var(--ink);
-      transition: width 220ms cubic-bezier(0.16, 1, 0.3, 1);
+      transition: width 260ms cubic-bezier(0.16, 1, 0.3, 1);
     }
+
+    .step-ticks {
+      display: flex;
+      gap: 4px;
+    }
+
+    .step-tick {
+      flex: 1;
+      height: 4px;
+      border-radius: 2px;
+      background: #EAE8E2;
+      transition: background 180ms ease;
+    }
+
+    .step-tick.done { background: var(--green-ink); }
+    .step-tick.active { background: var(--ink); }
+
+    /* Minimal modal for API / MCP ecosystem integration */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(20, 20, 19, 0.35);
+      backdrop-filter: blur(3px);
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      max-width: 680px;
+      width: 100%;
+      max-height: 85vh;
+      overflow-y: auto;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+    }
+
+    .modal-title {
+      font-family: var(--font-serif);
+      font-size: 18px;
+      font-weight: 600;
+    }
+
+    .code-block {
+      position: relative;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 12px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      overflow-x: auto;
+      white-space: pre;
+      color: var(--ink);
+    }
+
+    .copy-mini {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      background: var(--surface);
+      color: var(--ink-secondary);
+      cursor: pointer;
+    }
+
+    .copy-mini:hover { border-color: var(--ink); color: var(--ink); }
 
     .error-banner {
       display: none;
@@ -645,6 +779,7 @@
         <span class="dot"></span>
         <span id="statusText">初始化中</span>
       </div>
+      <button type="button" class="ghost-btn" id="btnEco" style="font-size:11.5px;padding:4px 9px;">API / MCP</button>
       <div class="lang-toggle" role="group" aria-label="Language">
         <button type="button" class="lang-btn" id="btnZh">中</button>
         <button type="button" class="lang-btn" id="btnEn">EN</button>
@@ -707,7 +842,21 @@
 
     <section class="stage-col">
       <div class="panel stage-panel">
-        <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+        <div class="progress-hud" id="progressHud">
+          <div class="progress-top">
+            <span class="progress-stage">
+              <span class="progress-badge" id="progPhase">处理中</span>
+              <span id="progStageText">准备启动...</span>
+            </span>
+            <span class="progress-numbers">
+              <span id="progPct">0%</span>
+              <span id="progElapsed">已耗时 0.0s</span>
+              <span id="progEta"></span>
+            </span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+          <div class="step-ticks" id="stepTicks"></div>
+        </div>
 
         <div class="error-banner" id="errorBanner" role="alert">
           <div class="error-head">
@@ -754,6 +903,27 @@
       </div>
     </section>
   </main>
+
+  <div class="modal-backdrop" id="ecoModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span class="modal-title" id="ecoTitle">外部生态与 API / MCP 接入</span>
+        <button type="button" class="ghost-btn" id="btnCloseEco">关闭</button>
+      </div>
+      <div>
+        <div class="section-label"><span id="ecoLbl1">1. OpenAI 兼容接口（Open WebUI / Cherry Studio / LobeChat / Python SDK）</span></div>
+        <div class="code-block"><button class="copy-mini" data-copy="ecoOpenAI">复制</button><span id="ecoOpenAI"></span></div>
+      </div>
+      <div>
+        <div class="section-label"><span id="ecoLbl2">2. MCP Server 接入（Claude Code / Cursor / Codex / Antigravity）</span></div>
+        <div class="code-block"><button class="copy-mini" data-copy="ecoMcp">复制</button><span id="ecoMcp"></span></div>
+      </div>
+      <div>
+        <div class="section-label"><span id="ecoLbl3">3. cURL / Raycast / macOS 快捷指令一键生图</span></div>
+        <div class="code-block"><button class="copy-mini" data-copy="ecoCurl">复制</button><span id="ecoCurl"></span></div>
+      </div>
+    </div>
+  </div>
 
   <script>
     const I18N = {
@@ -896,9 +1066,50 @@
     let isBusy = false;
     let lastRecord = null;
     let lastStatus = null;
+    let mcpCommand = "mlx-het-turbo";
 
     const el = (id) => document.getElementById(id);
     const t = () => I18N[lang] || I18N.zh;
+
+    function renderEcoSnippets() {
+      const origin = window.location.origin;
+      el("ecoTitle").textContent = lang === "zh" ? "外部生态与 API / MCP 接入" : "Ecosystem Integrations (OpenAI API & MCP)";
+      el("btnCloseEco").textContent = lang === "zh" ? "关闭" : "Close";
+      el("ecoLbl1").textContent = lang === "zh"
+        ? "1. OpenAI 兼容接口（Open WebUI / Cherry Studio / LobeChat / Python SDK）"
+        : "1. OpenAI-Compatible API (Open WebUI / Cherry Studio / LobeChat / Python SDK)";
+      el("ecoLbl2").textContent = lang === "zh"
+        ? "2. MCP Server 接入（Claude Code / Cursor / Codex / Antigravity）"
+        : "2. Native stdio MCP Server (Claude Code / Cursor / Codex / Antigravity)";
+      el("ecoLbl3").textContent = lang === "zh"
+        ? "3. cURL / Raycast / macOS 快捷指令一键生图"
+        : "3. cURL / Raycast / macOS Shortcuts";
+      document.querySelectorAll(".copy-mini").forEach((b) => {
+        b.textContent = lang === "zh" ? "复制" : "Copy";
+      });
+
+      el("ecoOpenAI").textContent = [
+        `Base URL:  ${origin}/v1`,
+        `API Key:   local-no-key-needed`,
+        `Models:    qwen-image-2.1-turbo, z-image-turbo`,
+        `Endpoints: GET /v1/models  |  POST /v1/images/generations`,
+      ].join("\n");
+
+      el("ecoMcp").textContent = JSON.stringify({
+        mcpServers: {
+          "mlx-het-turbo": {
+            command: mcpCommand,
+            args: ["mcp", "--server-url", origin],
+          },
+        },
+      }, null, 2);
+
+      const samplePrompt = lang === "zh" ? "京都清晨写实人像" : "Minimalist concrete gallery at dawn";
+      el("ecoCurl").textContent =
+        `curl -s ${origin}/v1/images/generations \\\n` +
+        `  -H "Content-Type: application/json" \\\n` +
+        `  -d '{"model":"z-image-turbo","prompt":"${samplePrompt}","size":"768x768","quality":"fast","response_format":"url"}'`;
+    }
 
     function applyLanguage() {
       const L = t();
@@ -931,6 +1142,7 @@
       if (!lastRecord) el("stageDetail").textContent = L.footerDefault;
 
       updateBusyUI();
+      renderEcoSnippets();
       renderStarters();
       renderModels();
       renderModelControls();
@@ -1186,8 +1398,74 @@
       el("generateBtnText").textContent = isBusy ? L.btnWorking : L.btnGenerate;
     }
 
+    function translateStage(stage) {
+      if (lang !== "zh") return stage || "";
+      if (!stage) return "准备中...";
+      if (stage.includes("Encoding")) return "1/3 正在编码提示词（实时文本理解）";
+      if (stage.includes("VAE")) return "3/3 正在执行极速 FP16 VAE 图像解码";
+      if (stage.startsWith("DiT step")) return "2/3 正在执行 " + stage.replace("DiT step", "DiT 去噪第") + " 步";
+      if (stage.startsWith("TaylorSeer step")) return "2/3 TaylorSeer 轨迹外推 " + stage.replace("TaylorSeer step", "第") + " 步（瞬时完成）";
+      if (stage.includes("Warming")) return "正在预热 Metal 算子图（仅首次一次）...";
+      if (stage.includes("Loading")) return "正在将模型权重载入统一内存...";
+      if (stage.includes("Unloading")) return "正在安全卸载旧模型并释放内存...";
+      return stage;
+    }
+
+    function renderProgressHud(st) {
+      const hud = el("progressHud");
+      const active = st.state === "loading" || st.state === "warming" || st.state === "generating";
+      if (!active) {
+        hud.classList.remove("visible");
+        return;
+      }
+      hud.classList.add("visible");
+      const L = t();
+      const prog = st.progress || {};
+      const pct = Math.max(4, Math.min(99, prog.percent || 10));
+      el("progPhase").textContent = L.stateMap[st.state] || st.state;
+      el("progStageText").textContent = translateStage(prog.stage || st.detail);
+      el("progPct").textContent = `${pct}%`;
+      el("progressFill").style.width = `${pct}%`;
+
+      const elapsed = st.elapsed_s != null ? Number(st.elapsed_s) : null;
+      if (elapsed != null) {
+        el("progElapsed").textContent = lang === "zh" ? `已耗时 ${elapsed.toFixed(1)}s` : `${elapsed.toFixed(1)}s elapsed`;
+        if (st.state === "generating" && (prog.step || 0) >= 1 && pct < 95) {
+          const eta = Math.max(0.5, (elapsed * (100 - pct)) / pct);
+          el("progEta").textContent = lang === "zh" ? `预计剩余 ~${eta.toFixed(1)}s` : `~${eta.toFixed(1)}s left`;
+        } else {
+          el("progEta").textContent = "";
+        }
+      } else {
+        el("progElapsed").textContent = "";
+        el("progEta").textContent = "";
+      }
+
+      const ticks = el("stepTicks");
+      const total = prog.total || 0;
+      const inEncode = Boolean(prog.stage && prog.stage.includes("Encoding"));
+      const inVae = Boolean(prog.stage && prog.stage.includes("VAE"));
+      if (st.state === "generating" && total > 0) {
+        ticks.style.display = "flex";
+        ticks.innerHTML = "";
+        for (let i = 0; i < total; i++) {
+          const d = document.createElement("div");
+          const isDone = inVae || (!inEncode && i < prog.step);
+          const isCur = !inEncode && !inVae && i === prog.step;
+          d.className = "step-tick" + (isDone ? " done" : isCur ? " active" : "");
+          ticks.appendChild(d);
+        }
+      } else {
+        ticks.style.display = "none";
+      }
+    }
+
     function renderStatus(st) {
       const L = t();
+      if (st.mcp_command && st.mcp_command !== mcpCommand) {
+        mcpCommand = st.mcp_command;
+        renderEcoSnippets();
+      }
       const hw = st.hardware || {};
       el("hwChip").textContent = L.hwFmt(hw.chip || "Apple Silicon", hw.memory_gb || "?");
       const pill = el("statusPill");
@@ -1196,27 +1474,30 @@
         el("statusText").textContent = `${L.readyPrefix} · ${st.active_model || ""}`;
       } else {
         const label = L.stateMap[st.state] || st.state;
-        const stepInfo = st.state === "generating" && st.progress?.total > 0
-          ? ` (${st.progress.step + 1}/${st.progress.total})`
-          : "";
-        el("statusText").textContent = `${label}${stepInfo}`;
+        const pctStr = st.progress?.percent ? ` ${st.progress.percent}%` : "";
+        el("statusText").textContent = `${label}${pctStr}`;
       }
       if (st.state === "error" && st.last_error && !currentErrorText) {
         showError(st.last_error, st.last_traceback || "");
       }
-      if (st.state === "generating" && st.progress && st.progress.total > 0) {
-        const pct = Math.min(95, Math.round(((st.progress.step + 0.5) / st.progress.total) * 100));
-        el("progressFill").style.width = `${pct}%`;
-      }
+      renderProgressHud(st);
     }
 
     async function pollStatus() {
       try {
         const res = await fetch("/api/status");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const st = await res.json();
         lastStatus = st;
         renderStatus(st);
-      } catch (_) {}
+      } catch (_) {
+        const pill = el("statusPill");
+        pill.className = "status-pill error";
+        el("statusText").textContent = lang === "zh" ? "服务未连接" : "OFFLINE";
+        el("stageDetail").textContent = lang === "zh"
+          ? "本地服务未运行：请双击项目根目录的 start.command 或终端执行 make serve 启动。"
+          : "Local server offline: run ./start.command or `make serve` to start.";
+      }
     }
 
     async function refreshModels() {
@@ -1261,6 +1542,19 @@
         setTimeout(() => { el("btnCopyErr").textContent = lang === "zh" ? "复制详情" : "Copy"; }, 1200);
       } catch (_) {}
     };
+    el("btnEco").onclick = () => el("ecoModal").classList.add("open");
+    el("btnCloseEco").onclick = () => el("ecoModal").classList.remove("open");
+    el("ecoModal").onclick = (e) => { if (e.target === el("ecoModal")) el("ecoModal").classList.remove("open"); };
+    document.querySelectorAll(".copy-mini").forEach((b) => {
+      b.onclick = async () => {
+        const target = el(b.dataset.copy);
+        if (!target) return;
+        await navigator.clipboard.writeText(target.textContent);
+        const old = b.textContent;
+        b.textContent = lang === "zh" ? "已复制" : "Copied";
+        setTimeout(() => { b.textContent = old; }, 1200);
+      };
+    });
     el("btnZh").onclick = () => { lang = "zh"; localStorage.setItem("mlx_het_turbo_lang", lang); applyLanguage(); };
     el("btnEn").onclick = () => { lang = "en"; localStorage.setItem("mlx_het_turbo_lang", lang); applyLanguage(); };
     el("generateBtn").onclick = generate;
@@ -1274,7 +1568,7 @@
     applyLanguage();
     refreshModels();
     pollStatus();
-    setInterval(pollStatus, 1000);
+    setInterval(pollStatus, 500);
   </script>
 </body>
 </html>

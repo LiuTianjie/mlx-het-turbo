@@ -17,8 +17,8 @@
 `mlx-het-turbo` is a serious local inference engine built for **Apple Silicon unified memory**. Rather than wrapping upstream pipelines blindly, every optimization here was derived from profiling real Metal/MLX execution on an **Apple M3 Max (30-core GPU, 36 GB Unified Memory)** and validated through controlled, same-seed, same-prompt ablation benchmarks with **PSNR / SSIM** fidelity checks.
 
 - **Zero Weight Modification**: Original quantized checkpoints run untouched — no post-hoc upscalers, no destructive spatial merging.
-- **Resident & Ready**: Models warm up once on startup (prompt-independent) and hot-swap cleanly with adaptive Metal cache governance.
-- **Dual Interfaces**: Minimalist warm-monochrome local Web Studio (`GET /`) + OpenAI-compatible `POST /v1/images/generations` + CLI.
+- **Resident & Ready**: Models warm up once on startup (prompt-independent), hot-swap cleanly, and can be loaded or unloaded on demand (`POST /api/models/load`, `POST /api/models/unload`) with adaptive Metal cache governance.
+- **Studio + Ecosystem Native**: Minimalist bilingual (`中 / EN`) Web Studio (`GET /`) with live stage/step/ETA progress HUD and inline error diagnostics, OpenAI-compatible API (`GET /v1/models` + `POST /v1/images/generations`), zero-dependency stdio **MCP Server** (`mlx-het-turbo mcp`), and CLI.
 - **Verified GPU + ANE Concurrency**: Native Swift (`Metal` + `CoreML`) benchmark proving **1.30×** real-world heterogeneous throughput (**9.52 → 12.39 TFLOPS**) on exact 7B DiT SwiGLU FFN layers using 100% public Apple APIs.
 
 <p align="center">
@@ -132,13 +132,35 @@ HF_HUB_DISABLE_XET=1 huggingface-cli download mflux-community/z-image-turbo-mflu
 ```
 
 ### 3. Run the Resident Studio & OpenAI-Compatible API
+The launcher starts both the resident inference engine and the Web Studio together (`http://127.0.0.1:8088`):
 ```bash
+./start.command     # One-click macOS launch (starts engine + opens Web Studio automatically)
+# or from terminal:
 make serve          # Starts on http://127.0.0.1:8088 with Qwen-Image-2.1-Turbo warmed up
-# or
 make serve-zimage   # Starts with Z-Image-Turbo warmed up
 ```
+Inside the Web Studio, you can load/warm or unload models (`Load` / `Unload`) at any time to reclaim unified memory, track live generation progress (stage, step ticks, elapsed time, and ETA), inspect full inline error diagnostics, and copy ready-to-paste client configs from the **API / MCP** modal.
 
-### 4. CLI & HTTP Usage
+### 4. Ecosystem Integrations (OpenAI API, MCP Server & CLI)
+
+**OpenAI-Compatible Clients** (Open WebUI, Cherry Studio, LobeChat, Python `openai` SDK):
+- Base URL: `http://127.0.0.1:8088/v1` (`GET /v1/models` and `POST /v1/images/generations`)
+- API Key: `local-no-key-needed` (any non-empty string)
+
+**Native stdio MCP Server** (Claude Code, Cursor, Codex, Antigravity):
+Exposes `list_image_models` and `generate_local_image` with zero extra dependencies:
+```json
+{
+  "mcpServers": {
+    "mlx-het-turbo": {
+      "command": "/path/to/mlx-het-turbo/.venv/bin/mlx-het-turbo",
+      "args": ["mcp", "--server-url", "http://127.0.0.1:8088"]
+    }
+  }
+}
+```
+
+**CLI & HTTP Usage**:
 ```bash
 # Direct CLI render
 mlx-het-turbo generate \

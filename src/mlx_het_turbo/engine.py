@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import secrets
+import shutil
+import sys
 import threading
 import time
 import traceback
@@ -36,7 +38,8 @@ class ResidentEngine:
         self._active_model_id: str | None = None
         self._state: str = "idle"  # idle | loading | warming | ready | generating | error
         self._status_detail: str = "Engine initialized"
-        self._progress: dict[str, Any] = {"step": 0, "total": 0, "stage": ""}
+        self._progress: dict[str, Any] = {"step": 0, "total": 0, "stage": "", "percent": 0}
+        self._op_started_at: float | None = None
         self._warmup_s: float | None = None
         self._last_error: str | None = None
         self._last_traceback: str | None = None
@@ -68,15 +71,24 @@ class ResidentEngine:
             })
         return items
 
+    def _resolve_mcp_command(self) -> str:
+        candidate = Path(sys.executable).resolve().parent / "mlx-het-turbo"
+        if candidate.exists():
+            return str(candidate)
+        return shutil.which("mlx-het-turbo") or "mlx-het-turbo"
+
     def get_status(self) -> dict[str, Any]:
+        elapsed = round(time.perf_counter() - self._op_started_at, 1) if self._op_started_at is not None else None
         return {
             "state": self._state,
             "detail": self._status_detail,
             "active_model": self._active_model_id,
             "warmup_s": round(self._warmup_s, 2) if self._warmup_s is not None else None,
+            "elapsed_s": elapsed,
             "progress": dict(self._progress),
             "last_error": self._last_error,
             "last_traceback": self._last_traceback,
+            "mcp_command": self._resolve_mcp_command(),
             "hardware": asdict(self.hardware),
         }
 
@@ -104,7 +116,9 @@ class ResidentEngine:
 
             self._last_error = None
             self._last_traceback = None
+            self._op_started_at = time.perf_counter()
             self._state = "loading"
+            self._progress = {"step": 0, "total": 3, "stage": f"Loading {model_id}", "percent": 15}
             self._status_detail = f"Switching to {model_id}..."
 
             try:
@@ -119,19 +133,24 @@ class ResidentEngine:
 
                 def _on_load(msg: str) -> None:
                     self._status_detail = msg
+                    self._progress = {"step": 1, "total": 3, "stage": msg, "percent": 45}
 
                 adapter.load(self.models_root, progress_cb=_on_load)
                 self._state = "warming"
+                self._progress = {"step": 2, "total": 3, "stage": f"Warming up {adapter.spec.name}", "percent": 75}
                 self._status_detail = f"Warming up Metal pipelines for {adapter.spec.name}..."
                 self._warmup_s = adapter.warmup()
 
                 self._adapter = adapter
                 self._active_model_id = model_id
                 self._state = "ready"
+                self._op_started_at = None
+                self._progress = {"step": 3, "total": 3, "stage": "Ready", "percent": 100}
                 self._status_detail = f"{adapter.spec.name} ready ({self._warmup_s:.1f}s warm-up)"
                 return self.get_status()
             except Exception as exc:
                 self._state = "error"
+                self._op_started_at = None
                 self._last_error = f"{type(exc).__name__}: {exc}"
                 self._last_traceback = traceback.format_exc()
                 self._status_detail = f"Load failed: {self._last_error}"
@@ -169,12 +188,21 @@ class ResidentEngine:
 
             self._last_error = None
             self._last_traceback = None
+            self._op_started_at = time.perf_counter()
             self._state = "generating"
             self._status_detail = f"Generating {w}x{h} with {spec.name}..."
-            self._progress = {"step": 0, "total": 0, "stage": "Starting"}
+            self._progress = {"step": 0, "total": 0, "stage": "Encoding prompt", "percent": 5}
 
             def _on_step(step: int, total: int, stage: str) -> None:
-                self._progress = {"step": step, "total": total, "stage": stage}
+                if "Encoding" in stage:
+                    pct = 8
+                elif "VAE" in stage:
+                    pct = 92
+                elif total > 0:
+                    pct = min(90, 12 + int(((step + 0.5) / total) * 78))
+                else:
+                    pct = 10
+                self._progress = {"step": step, "total": total, "stage": stage, "percent": pct}
                 self._status_detail = stage
 
             try:
@@ -188,11 +216,18 @@ class ResidentEngine:
                 )
                 record = self._persist_result(result)
                 self._state = "ready"
+                self._op_started_at = None
                 self._status_detail = f"Completed in {result.telemetry.total_s:.2f}s"
-                self._progress = {"step": result.telemetry.total_steps, "total": result.telemetry.total_steps, "stage": "Done"}
+                self._progress = {
+                    "step": result.telemetry.total_steps,
+                    "total": result.telemetry.total_steps,
+                    "stage": "Done",
+                    "percent": 100,
+                }
                 return record
             except Exception as exc:
                 self._state = "error"
+                self._op_started_at = None
                 self._last_error = f"{type(exc).__name__}: {exc}"
                 self._last_traceback = traceback.format_exc()
                 self._status_detail = f"Generation failed: {self._last_error}"

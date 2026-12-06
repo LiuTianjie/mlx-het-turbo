@@ -17,8 +17,8 @@
 `mlx-het-turbo` 是一个面向 **Apple Silicon 统一内存** 的高效率本地生图开源引擎。项目不做泛泛的套壳封装，所有优化均源于在 **Apple M3 Max（30 核 GPU、36 GB 统一内存）** 上对 MLX / Metal / CoreML 底层执行路径的真实剖析，并通过同种子、同提示词、带 **PSNR / SSIM** 量化校验的可控消融基准严格验证。
 
 - **绝不破坏原模型效果**：不改模型权重、不靠事后超分凑数、淘汰所有毁画质的近似手段。
-- **启动即 Ready，支持热切换**：启动时完成与提示词无关的一次性 Metal 预热，随时输入任意中英文提示词实时出图，支持 **`Qwen-Image-2.1-Turbo`** 与 **`Z-Image-Turbo`** 安全卸载与热切换。
-- **双端开箱即用**：克制极简的暖单色本地 Web Studio（`GET /`）+ OpenAI 标准兼容接口 `POST /v1/images/generations` + CLI。
+- **启动即 Ready，支持热切换与一键释放内存**：启动时完成与提示词无关的一次性 Metal 预热，随时输入任意中英文提示词实时出图，支持 **`Qwen-Image-2.1-Turbo`** 与 **`Z-Image-Turbo`** 热切换及按需卸载释放统一内存。
+- **Studio + 全生态原生接入**：克制极简的暖单色中英双语 Web Studio（内置分阶段步数/耗时/预计剩余进度 HUD 与完整错误诊断面板）+ OpenAI 标准兼容接口（`GET /v1/models`、`POST /v1/images/generations`）+ 零依赖原生 **stdio MCP Server**（`mlx-het-turbo mcp`）+ CLI。
 - **真机验证的 GPU + ANE 同帧异构并发**：自带原生 Swift（`Metal` + `CoreML`）压测套件，使用 100% 公开苹果 API 在精确 7B DiT SwiGLU FFN 层上实现 **1.30× 真实硬件并发加速（9.52 → 12.39 TFLOPS）**。
 
 <p align="center">
@@ -118,7 +118,9 @@ HF_HUB_DISABLE_XET=1 huggingface-cli download OsaurusAI/Qwen-Image-2.1-Turbo-mfl
 HF_HUB_DISABLE_XET=1 huggingface-cli download mflux-community/z-image-turbo-mflux-q8 \
   --local-dir models/z-image-turbo-mflux-q8
 
-# 3. 启动常驻 Web Studio + OpenAI 兼容 API（默认 http://127.0.0.1:8088）
+# 3. 启动常驻推理引擎 + Web 控制台 + OpenAI 兼容 API（默认 http://127.0.0.1:8088）
+./start.command     # macOS 一键启动脚本（包含引擎与 Web 控制台，并自动打开浏览器）
+# 或在终端运行：
 make serve          # 默认预热 Qwen-Image-2.1-Turbo
 make serve-zimage   # 或默认预热 Z-Image-Turbo
 
@@ -127,6 +129,26 @@ make test
 make bench-ane
 make bench-ablation
 ```
+
+### 外部生态接入（OpenAI 接口 / MCP Server / 快捷指令）
+
+点击 Web 控制台右上角 **API / MCP** 按钮可直接复制当前环境的完整配置：
+
+- **Open WebUI / Cherry Studio / LobeChat / OpenAI Python SDK**：
+  - Base URL：`http://127.0.0.1:8088/v1`（已提供 `GET /v1/models` 与 `POST /v1/images/generations`）
+  - API Key：任意非空字符串（例如 `local-no-key-needed`）
+- **Claude Code / Cursor / Codex / Antigravity（原生 stdio MCP Server）**：
+  提供 `list_image_models` 与 `generate_local_image` 两个工具，毫秒级启动、零额外依赖：
+  ```json
+  {
+    "mcpServers": {
+      "mlx-het-turbo": {
+        "command": "/path/to/mlx-het-turbo/.venv/bin/mlx-het-turbo",
+        "args": ["mcp", "--server-url", "http://127.0.0.1:8088"]
+      }
+    }
+  }
+  ```
 
 ## 开源协议
 
