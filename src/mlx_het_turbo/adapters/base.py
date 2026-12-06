@@ -44,6 +44,7 @@ class StepTelemetry:
     computed_steps: int
     total_steps: int
     per_step_s: list[float] = field(default_factory=list)
+    backend: str = "Metal GPU"
 
 
 @dataclass

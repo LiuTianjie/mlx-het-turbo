@@ -16,6 +16,7 @@ from typing import Any
 from mlx_het_turbo.adapters import ADAPTER_REGISTRY, MODEL_SPECS, BaseImageAdapter, GenerationResult
 from mlx_het_turbo.optimizations.ane_het import get_hardware_info
 from mlx_het_turbo.optimizations.memory import configure_metal_memory, release_memory
+from mlx_het_turbo.optimizations.qwen21_ane_ffn import is_ane_cache_ready
 
 
 class ResidentEngine:
@@ -79,6 +80,7 @@ class ResidentEngine:
 
     def get_status(self) -> dict[str, Any]:
         elapsed = round(time.perf_counter() - self._op_started_at, 1) if self._op_started_at is not None else None
+        ane_active = bool(getattr(self._adapter, "ane_active", False))
         return {
             "state": self._state,
             "detail": self._status_detail,
@@ -89,6 +91,8 @@ class ResidentEngine:
             "last_error": self._last_error,
             "last_traceback": self._last_traceback,
             "mcp_command": self._resolve_mcp_command(),
+            "ane_cache_ready": is_ane_cache_ready(self.models_root),
+            "ane_active": ane_active,
             "hardware": asdict(self.hardware),
         }
 

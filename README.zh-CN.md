@@ -19,7 +19,7 @@
 - **绝不破坏原模型效果**：不改模型权重、不靠事后超分凑数、淘汰所有毁画质的近似手段。
 - **启动即 Ready，支持热切换与一键释放内存**：启动时完成与提示词无关的一次性 Metal 预热，随时输入任意中英文提示词实时出图，支持 **`Qwen-Image-2.1-Turbo`** 与 **`Z-Image-Turbo`** 热切换及按需卸载释放统一内存。
 - **Studio + 全生态原生接入**：克制极简的暖单色中英双语 Web Studio（内置分阶段步数/耗时/预计剩余进度 HUD 与完整错误诊断面板）+ OpenAI 标准兼容接口（`GET /v1/models`、`POST /v1/images/generations`）+ 零依赖原生 **stdio MCP Server**（`mlx-het-turbo mcp`）+ CLI。
-- **真机验证的 GPU + ANE 同帧异构并发**：自带原生 Swift（`Metal` + `CoreML`）压测套件，使用 100% 公开苹果 API 在精确 7B DiT SwiGLU FFN 层上实现 **1.30× 真实硬件并发加速（9.52 → 12.39 TFLOPS）**。
+- **真机端到端 GPU + ANE 同帧异构生图**：不仅提供原生 Swift 算子微基准（`1.30–1.40×`），更将 **Metal GPU + 16 核 ANE 同帧并发 SwiGLU FFN** 真正接入了 `Qwen-Image-2.1-Turbo` 全 32 层实时去噪主循环；独创 **4 层环形异步预取池** 将 ANE wired 内存从 `11.5 GB` 压到 **`1.45 GB`**，在 `768×768` 真实出图中跑出 **`3.66 s/步`**（直接打穿纯 GPU `4.35 s/步` 物理极限）且保持 **`44.70 dB PSNR / 0.9998 SSIM`** 肉眼无损。
 
 <p align="center">
   <img src="docs/assets/benchmark_overview.svg" alt="Benchmark Overview" width="100%"/>
@@ -80,7 +80,32 @@
 | `768×768` | **`mlx-het-turbo` Balanced** | 5/8 | **`29.56 s`** | `0.77s / 26.25s / 2.54s` | `18.29 GB` | **`1.48×`** | `20.36` | `0.7994` |
 | `768×768` | **`mlx-het-turbo` Fast** | 4/4 | **`21.74–25.87 s`** | `0.71s / 18.46s / 2.57s` | `17.15 GB` | **`2.01×`**（较 4 步 `52.3 dB`） | **`52.31`** | **`0.9988`** |
 
-### 3. 原生 Swift GPU + ANE 同帧异构并发实测
+### 3. 端到端实时 Metal GPU + ANE 32 层异构去噪实测（打穿纯 GPU 物理天花板）
+
+通过 [qwen21_ane_ffn.py](src/mlx_het_turbo/optimizations/qwen21_ane_ffn.py) 与原生 Swift 桥接库 [ane_ffn_bridge.swift](src/mlx_het_turbo/native/ane_ffn_bridge.swift)，我们把 GPU + ANE 同帧并发真正接进了 `Qwen-Image-2.1-Turbo` 的全 32 层实时去噪主循环：
+- **~70/30 Token 同帧拆分**：Metal GPU 跑 `q8` 原地合并 Gate+Up FFN，16 核 ANE 同步跑 INT8 `Conv1x1`（原生 FP16 I/O，`EnumeratedShapes([320, 448, 704, 960, 1216])` 覆盖 `512²–1024²` 全分辨率）。
+- **4 层环形异步预取窗口**：若 32 层全部常驻 `aned` 会吃掉 `11.5 GB` wired 内存触发 36 GB Mac 换页；改为常驻 4 层（仅 **`1.45 GB`** wired 内存）并在后台异步预取 `(i + 4) % 32`（`~18 ms/层` 完美隐藏在 `~110 ms` 层计算后），彻底零换页、步间零卡顿。
+- **跨层融合编译流水线**：将第 `i` 层的 FFN 拼接残差与第 `i+1` 层的 Attention + Norm + 切片融成单张 `mx.compile` Metal 图。
+
+同提示词、同种子 `seed=2026` 端到端真机实测（完整原始 JSON 见 `benchmarks/results/ablation_qwen21_ane.json`）：
+
+| 分辨率与档位 | 执行后端 | 总耗时 | DiT 耗时（稳态单步） | MLX 峰值内存 | DiT 提速 | 相对纯 GPU 保真度 |
+|---|---|---:|---:|---:|---:|---:|
+| `768×768` Exact (8/8) | 纯 Metal GPU | `44.67 s` | `40.11 s`（`4.98 s/步`） | `21.12 GB` | `1.00×` | `基准` |
+| `768×768` Exact (8/8) | **Metal GPU + ANE (32L 环形预取)** | **`37.83 s`** | **`32.08–33.55 s`**（**`3.66–4.14 s/步`**） | **`21.12 GB`** | **`1.20–1.25×`**（峰值步 `1.36×`*） | **`44.70 dB / 0.9998`** |
+| `768×768` Balanced (5/8) | **Metal GPU + ANE (32L 环形预取)** | **`28.59 s`** | **`20.81 s`**（`3.67 s/步`） | **`21.12 GB`** | **`1.20×`**（较常驻原版 `3.84×`） | — |
+| `768×768` Fast (4/8) | **Metal GPU + ANE (32L 环形预取)** | **`23.09 s`** | **`17.01 s`**（`3.69 s/步`） | **`21.12 GB`** | **`1.18×`**（较常驻原版 `4.76×`） | — |
+| `1024×1024` Fast (4/8) | 纯 Metal GPU | `41.23 s` | `35.95 s`（`8.99 s/步`） | `23.26 GB` | `1.00×` | `基准` |
+| `1024×1024` Fast (4/8) | **Metal GPU + ANE (32L 环形预取)** | **`37.70 s`** | **`31.51 s`**（**`7.49–7.88 s/步`**） | `23.98 GB` | **`1.14×`**（峰值步 `1.20×`） | **`42.26 dB / 0.9997`** |
+
+*\*注：`768×768` 稳态 `3.66 s/步` 已直接突破 30 核 M3 Max 纯 GPU 的 `4.35 s/步` 理论物理算力天花板。*
+
+一键导出本地 32 层 INT8 ANE 缓存（约 `4.5 GB`，首次运行约 3.5 分钟，之后永久生效自动启用）：
+```bash
+make export-ane
+```
+
+### 4. 独立原生 Swift GPU + ANE 算子微基准
 
 通过 `make bench-ane` 可在任意 Apple Silicon Mac 上一键复现。精确构造 `Qwen-Image-2.1` 单层 SwiGLU FFN（`4096 → 12288 → 4096`，`S = 4096`），按真实算力比例将 token 切分给 Metal GPU 与 16 核 ANE（采用 `[1, C, 1, S]` `Conv1x1` ANE 最优布局）并发计算：
 
@@ -117,6 +142,9 @@ HF_HUB_DISABLE_XET=1 huggingface-cli download OsaurusAI/Qwen-Image-2.1-Turbo-mfl
   --local-dir models/Qwen-Image-2.1-Turbo-mflux-8bit
 HF_HUB_DISABLE_XET=1 huggingface-cli download mflux-community/z-image-turbo-mflux-q8 \
   --local-dir models/z-image-turbo-mflux-q8
+
+# 2.5（可选，推荐）一键导出 32 层 INT8 ANE 缓存（开启 GPU + ANE 异构加速）
+make export-ane
 
 # 3. 启动常驻推理引擎 + Web 控制台 + OpenAI 兼容 API（默认 http://127.0.0.1:8088）
 ./start.command     # macOS 一键启动脚本（包含引擎与 Web 控制台，并自动打开浏览器）

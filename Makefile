@@ -1,4 +1,4 @@
-.PHONY: install serve serve-qwen serve-zimage bench-ablation bench-ane test clean
+.PHONY: install serve serve-qwen serve-zimage export-ane bench-ablation bench-ane test clean
 
 VENV := .venv/bin
 
@@ -19,6 +19,9 @@ serve-zimage:
 bench-ablation:
 	$(VENV)/python benchmarks/run_ablation.py --model qwen21
 	$(VENV)/python benchmarks/run_ablation.py --model zimage
+
+export-ane:
+	$(VENV)/mlx-het-turbo export-ane --workers 4
 
 bench-ane:
 	$(VENV)/mlx-het-turbo bench-ane

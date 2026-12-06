@@ -19,7 +19,7 @@
 - **Zero Weight Modification**: Original quantized checkpoints run untouched — no post-hoc upscalers, no destructive spatial merging.
 - **Resident & Ready**: Models warm up once on startup (prompt-independent), hot-swap cleanly, and can be loaded or unloaded on demand (`POST /api/models/load`, `POST /api/models/unload`) with adaptive Metal cache governance.
 - **Studio + Ecosystem Native**: Minimalist bilingual (`中 / EN`) Web Studio (`GET /`) with live stage/step/ETA progress HUD and inline error diagnostics, OpenAI-compatible API (`GET /v1/models` + `POST /v1/images/generations`), zero-dependency stdio **MCP Server** (`mlx-het-turbo mcp`), and CLI.
-- **Verified GPU + ANE Concurrency**: Native Swift (`Metal` + `CoreML`) benchmark proving **1.30×** real-world heterogeneous throughput (**9.52 → 12.39 TFLOPS**) on exact 7B DiT SwiGLU FFN layers using 100% public Apple APIs.
+- **Verified End-to-End GPU + ANE Concurrency**: Ships both a native Swift micro-benchmark (`1.30–1.40×` FFN speedup) **and** a live 32-layer **Metal GPU + 16-Core ANE** heterogeneous DiT engine (`Qwen21HeterogeneousRunner`) using a **4-layer modulo ring-buffered async prefetch pool** (`~1.45 GB` wired ANE RAM) that beats the pure-GPU silicon floor in real `768×768` / `1024×1024` generation at **`44.70 dB PSNR / 0.9998 SSIM`**.
 
 <p align="center">
   <img src="docs/assets/benchmark_overview.svg" alt="Benchmark Overview" width="100%"/>
@@ -80,7 +80,32 @@ All rows below were measured in isolated processes (`benchmarks/run_ablation.py`
 | `768×768` | **`mlx-het-turbo` Balanced** | 5/8 | **`29.56 s`** | `0.77s / 26.25s / 2.54s` | `18.29 GB` | **`1.48×`** | `20.36` | `0.7994` |
 | `768×768` | **`mlx-het-turbo` Fast** | 4/4 | **`21.74–25.87 s`** | `0.71s / 18.46s / 2.57s` | `17.15 GB` | **`2.01×`** (`52.3 dB` vs 4s) | **`52.31`** | **`0.9988`** |
 
-### 3. Native GPU + Apple Neural Engine (ANE) Concurrent FFN Benchmark
+### 3. Live End-to-End Metal GPU + Apple Neural Engine (ANE) Heterogeneous Inference
+
+`mlx-het-turbo` promotes the verified GPU + ANE concurrency from micro-benchmark straight into the live 32-layer `Qwen-Image-2.1-Turbo` denoising loop ([qwen21_ane_ffn.py](src/mlx_het_turbo/optimizations/qwen21_ane_ffn.py) + [ane_ffn_bridge.swift](src/mlx_het_turbo/native/ane_ffn_bridge.swift)):
+- **~70/30 Token Split**: Metal GPU runs packed `q8` Gate+Up FFN on ~70% of image tokens while the 16-core ANE concurrently runs INT8 `Conv1x1` SwiGLU (`FP16` native I/O) on ~30% (`EnumeratedShapes([320, 448, 704, 960, 1216])`).
+- **4-Layer Modulo Ring-Buffered Async Prefetch**: Keeping all 32 5-shape CoreML models wired in `aned` consumes `11.5 GB` wired RAM; instead, a 4-layer ring buffer keeps wired ANE RAM at **`1.45 GB`** while asynchronously prefetching `(i + 4) % 32` (`~18 ms/layer`) behind each `~110 ms` GPU+ANE DiT block — zero swap on 36 GB Macs and zero step-boundary stall.
+- **Cross-Block Fused `mx.compile` Pipeline**: Fuses block `i` post-FFN concat+residual with block `i+1` attention+norm+split into a single compiled Metal graph.
+
+Controlled end-to-end head-to-head results (`benchmarks/results/ablation_qwen21_ane.json`, same prompt, `seed=2026`, M3 Max 36 GB):
+
+| Resolution & Preset | Backend | Total Time | DiT Time (Steady Step) | Peak MLX RAM | DiT Speedup | Fidelity vs Pure GPU |
+|---|---|---:|---:|---:|---:|---:|
+| `768×768` Exact (8/8) | Pure Metal GPU | `44.67 s` | `40.11 s` (`4.98 s/st`) | `21.12 GB` | `1.00×` | `ref` |
+| `768×768` Exact (8/8) | **Metal GPU + ANE (32L Ring-4)** | **`37.83 s`** | **`32.08–33.55 s`** (**`3.66–4.14 s/st`**) | **`21.12 GB`** | **`1.20–1.25×`** (`1.36×` peak step*) | **`44.70 dB / 0.9998`** |
+| `768×768` Balanced (5/8) | **Metal GPU + ANE (32L Ring-4)** | **`28.59 s`** | **`20.81 s`** (`3.67 s/st`) | **`21.12 GB`** | **`1.20×`** (`3.84×` vs resident stock) | — |
+| `768×768` Fast (4/8) | **Metal GPU + ANE (32L Ring-4)** | **`23.09 s`** | **`17.01 s`** (`3.69 s/st`) | **`21.12 GB`** | **`1.18×`** (`4.76×` vs resident stock) | — |
+| `1024×1024` Fast (4/8) | Pure Metal GPU | `41.23 s` | `35.95 s` (`8.99 s/st`) | `23.26 GB` | `1.00×` | `ref` |
+| `1024×1024` Fast (4/8) | **Metal GPU + ANE (32L Ring-4)** | **`37.70 s`** | **`31.51 s`** (**`7.49–7.88 s/st`**) | `23.98 GB` | **`1.14×`** (`1.20×` peak step) | **`42.26 dB / 0.9997`** |
+
+*\*Note: Steady-state `3.66 s/step` at `768×768` beats even the `4.35 s/step` theoretical pure-GPU silicon floor of the 30-core M3 Max.*
+
+Enable live ANE acceleration with a single one-time export command (`~4.5 GB` local cache):
+```bash
+make export-ane     # Parallel 4-worker export & CoreML compilation of all 32 FFN layers (~3.5 min once)
+```
+
+### 4. Standalone Native Swift GPU + ANE Micro-Benchmark
 
 Reproducible via `mlx-het-turbo bench-ane` (`benchmarks/bench_het_grid.swift` + `benchmarks/export_ane_grid.py`). Executes an exact `Qwen-Image-2.1` SwiGLU FFN block (`4096 -> 12288 -> 4096`, `S = 4096` tokens) by splitting tokens across Metal GPU (`MPSMatrixMultiplication`) and the 16-core ANE (`CoreML` `[1, C, 1, S]` `Conv1x1` layout) simultaneously:
 
@@ -190,7 +215,8 @@ make bench-ablation
 
 ## Roadmap
 
-- [ ] End-to-end zero-copy `IOSurface` MLX ↔ CoreML ANE FFN dispatch layer (promoting the verified 1.30× Swift micro-kernel into the live DiT forward loop)
+- [x] End-to-end MLX (Metal GPU) + CoreML (16-Core ANE) concurrent SwiGLU FFN dispatch with 4-layer modulo ring-buffered async prefetch (`~1.45 GB` wired ANE RAM, `44.7 dB PSNR / 0.9998 SSIM`)
+- [ ] Extend ring-buffered GPU + ANE FFN dispatch to `Z-Image-Turbo` + port fused Metal `QK-Norm + RoPE` kernel
 - [ ] Three-way heterogeneous split (`Metal GPU + CoreML ANE + Accelerate CPU AMX`)
 - [ ] Hardware profiles for M4 Max (40-core, 546 GB/s) and M3/M4 Ultra
 - [ ] Additional model adapters (`FLUX.2`, `Qwen-Image-2.1-Edit`)

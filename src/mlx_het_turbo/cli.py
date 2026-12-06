@@ -38,6 +38,9 @@ def main() -> None:
 
     sub.add_parser("bench-ane", help="Run the native Swift Metal + CoreML ANE concurrent FFN benchmark")
 
+    p_exp = sub.add_parser("export-ane", help="Export and compile 32-layer INT8 CoreML ANE FFN cache for Qwen-Image-2.1")
+    p_exp.add_argument("--workers", type=int, default=4, help="Parallel export workers (default: 4)")
+
     p_mcp = sub.add_parser("mcp", help="Run stdio MCP server for Claude Code / Cursor / Codex / Antigravity")
     p_mcp.add_argument("--server-url", default="http://127.0.0.1:8088", help="URL of running mlx-het-turbo HTTP server")
 
@@ -78,6 +81,11 @@ def main() -> None:
         from mlx_het_turbo.optimizations.ane_het import run_ane_het_benchmark
 
         print(run_ane_het_benchmark(root))
+    elif args.command == "export-ane":
+        from mlx_het_turbo.optimizations.qwen21_ane_ffn import export_qwen21_ane_cache
+
+        out = export_qwen21_ane_cache(root / "models", workers=args.workers)
+        print(f"ANE FFN cache ready at: {out}")
 
 
 if __name__ == "__main__":

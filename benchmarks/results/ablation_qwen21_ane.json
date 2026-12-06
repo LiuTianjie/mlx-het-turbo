@@ -1,0 +1,145 @@
+{
+  "hardware": {
+    "chip": "Apple M3 Max",
+    "architecture": "applegpu_g15s",
+    "memory_gb": 36.0,
+    "recommended_working_set_gb": 28.1,
+    "metal_available": true,
+    "swiftc_available": true,
+    "ane_het_verified_speedup": "1.30x (9.52 -> 12.39 TFLOPS on M3 Max 30-core FFN)"
+  },
+  "seed": 2026,
+  "prompt": "一位25岁东亚年轻女性的自然光户外写实人像摄影，身穿米白色亚麻衬衫，站在午后京都鸭川河畔的树荫下，微风吹起几缕碎发，阳光透过树叶在脸颊洒下柔和斑驳光影。哈苏中画幅85mm f/1.4镜头，真实皮肤纹理与自然眼神光，电影级胶片色调。",
+  "ane_architecture": "32-layer INT8 FP16-IO Conv1x1 SwiGLU with 4-layer modulo ring-buffered async prefetch (~1.45 GB wired ANE RAM)",
+  "768x768": {
+    "gpu_only_exact_8step": {
+      "text_encode_s": 1.75,
+      "dit_s": 40.106,
+      "vae_s": 2.807,
+      "total_s": 44.665,
+      "peak_memory_gb": 21.12,
+      "computed_steps": 8,
+      "total_steps": 8,
+      "per_step_s": [
+        5.512,
+        4.467,
+        4.975,
+        5.026,
+        4.928,
+        4.919,
+        5.126,
+        5.152
+      ],
+      "backend": "Metal GPU"
+    },
+    "gpu_ane_exact_8step": {
+      "text_encode_s": 1.152,
+      "dit_s": 33.554,
+      "vae_s": 3.126,
+      "total_s": 37.833,
+      "peak_memory_gb": 21.12,
+      "computed_steps": 8,
+      "total_steps": 8,
+      "per_step_s": [
+        4.645,
+        3.883,
+        4.155,
+        4.126,
+        4.147,
+        4.139,
+        4.213,
+        4.246
+      ],
+      "backend": "Metal GPU + ANE (32L)"
+    },
+    "gpu_ane_balanced_5step": {
+      "text_encode_s": 5.302,
+      "dit_s": 20.813,
+      "vae_s": 2.469,
+      "total_s": 28.586,
+      "peak_memory_gb": 21.12,
+      "computed_steps": 5,
+      "total_steps": 8,
+      "per_step_s": [
+        4.881,
+        0.0,
+        3.67,
+        0.002,
+        0.0,
+        3.975,
+        4.197,
+        4.087
+      ],
+      "backend": "Metal GPU + ANE (32L)"
+    },
+    "gpu_ane_fast_4step": {
+      "text_encode_s": 3.83,
+      "dit_s": 17.005,
+      "vae_s": 2.249,
+      "total_s": 23.085,
+      "peak_memory_gb": 21.12,
+      "computed_steps": 4,
+      "total_steps": 8,
+      "per_step_s": [
+        4.82,
+        0.0,
+        0.0,
+        3.686,
+        0.0,
+        0.0,
+        3.86,
+        4.638
+      ],
+      "backend": "Metal GPU + ANE (32L)"
+    },
+    "exact_psnr_db": 44.7,
+    "exact_ssim": 0.9998,
+    "dit_speedup_exact": 1.2,
+    "steady_step_speedup": 1.2
+  },
+  "1024x1024": {
+    "gpu_only_fast_4step": {
+      "text_encode_s": 1.166,
+      "dit_s": 35.945,
+      "vae_s": 4.116,
+      "total_s": 41.229,
+      "peak_memory_gb": 23.26,
+      "computed_steps": 4,
+      "total_steps": 8,
+      "per_step_s": [
+        9.113,
+        0.0,
+        0.0,
+        8.691,
+        0.001,
+        0.0,
+        9.188,
+        8.95
+      ],
+      "backend": "Metal GPU"
+    },
+    "gpu_ane_fast_4step": {
+      "text_encode_s": 2.334,
+      "dit_s": 31.507,
+      "vae_s": 3.848,
+      "total_s": 37.698,
+      "peak_memory_gb": 23.98,
+      "computed_steps": 4,
+      "total_steps": 8,
+      "per_step_s": [
+        8.394,
+        0.001,
+        0.0,
+        7.492,
+        0.002,
+        0.0,
+        7.732,
+        7.885
+      ],
+      "backend": "Metal GPU + ANE (32L)"
+    },
+    "fast_psnr_db": 42.26,
+    "fast_ssim": 0.9997,
+    "dit_speedup_fast": 1.14
+  }
+}

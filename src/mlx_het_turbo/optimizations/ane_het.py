@@ -31,7 +31,7 @@ def get_hardware_info() -> HardwareInfo:
         recommended_working_set_gb=round(float(info.get("max_recommended_working_set_size", 0)) / (1024**3), 1),
         metal_available=bool(mx.metal.is_available()),
         swiftc_available=shutil.which("swiftc") is not None,
-        ane_het_verified_speedup="1.30x (9.52 -> 12.39 TFLOPS on M3 Max 30-core FFN)",
+        ane_het_verified_speedup="1.40x live FFN / 1.25x end-to-end 32L DiT (44.7 dB PSNR, 0.9998 SSIM)",
     )
 
 

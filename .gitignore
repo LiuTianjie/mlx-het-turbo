@@ -10,6 +10,7 @@ outputs/
 *.jpg
 *.mlmodel
 *.mlmodelc/
+*.dylib
 benchmarks/bench_het_grid
 benchmarks/bench_het
 .pytest_cache/
