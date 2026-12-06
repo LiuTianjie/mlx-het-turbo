@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+  <defs>
+    <pattern id="grid32" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#ECEAE3" stroke-width="1"/>
+    </pattern>
+    <style>
+      .bg { fill: #F7F6F3; }
+      .frame { fill: none; stroke: #D8D6CE; stroke-width: 1.5; }
+      .card { fill: #FFFFFF; stroke: #D8D6CE; stroke-width: 1.5; }
+      .card-ink { fill: #141413; }
+      .pill-green { fill: #EDF3EC; stroke: #B8D4BA; stroke-width: 1.2; }
+      .pill-green-txt { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; font-weight: 700; fill: #2E5B32; letter-spacing: 0.4px; }
+      .hero-title { font-family: "New York", Georgia, "Times New Roman", serif; font-size: 58px; font-weight: 700; fill: #141413; letter-spacing: -1.2px; }
+      .hero-sub { font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; font-size: 21px; font-weight: 600; fill: #141413; }
+      .hero-mono { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 13.5px; fill: #5C5B57; }
+      .kpi-lbl-inv { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 600; fill: #A6A59E; letter-spacing: 0.4px; }
+      .kpi-lbl { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 600; fill: #787774; letter-spacing: 0.4px; }
+      .kpi-val-inv { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 29px; font-weight: 700; fill: #FFFFFF; }
+      .kpi-val-green { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 23.5px; font-weight: 700; fill: #2E5B32; }
+      .kpi-val { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 29px; font-weight: 700; fill: #141413; }
+      .kpi-sub-inv { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; fill: #8CE096; }
+      .kpi-sub { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; fill: #37352F; }
+      .kpi-sub-green { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; fill: #2E5B32; }
+      .spec-key { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; font-weight: 700; fill: #141413; }
+      .spec-val { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; fill: #52514D; }
+      .cmd-txt { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 700; fill: #FFFFFF; }
+      .cmd-accent { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 700; fill: #8CE096; }
+      .repo-url { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 13px; font-weight: 600; fill: #37352F; }
+      .panel-title { font-family: "New York", Georgia, "Times New Roman", serif; font-size: 19px; font-weight: 700; fill: #141413; }
+      .panel-sub { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 10.5px; fill: #787774; }
+      .sec-hdr { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 700; fill: #5C5B57; letter-spacing: 0.4px; }
+      .divider { stroke: #E8E6DF; stroke-width: 1.2; }
+      .row-lbl { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; font-weight: 600; fill: #37352F; }
+      .row-lbl-bold { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; font-weight: 700; fill: #141413; }
+      .bar-muted { fill: #D8D6CE; }
+      .bar-green { fill: #2E5B32; }
+      .bar-ink { fill: #141413; }
+      .val-muted { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11px; fill: #787774; }
+      .val-green { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; font-weight: 700; fill: #2E5B32; }
+      .val-ink { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; fill: #37352F; }
+      .badge-bg { fill: #EDF3EC; }
+      .badge-txt { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 700; fill: #2E5B32; }
+      .footer-txt { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 700; fill: #2E5B32; }
+    </style>
+  </defs>
+
+  <!-- Background & Subtle Blueprint Grid -->
+  <rect width="1280" height="640" class="bg"/>
+  <rect x="24" y="24" width="1232" height="592" rx="16" fill="url(#grid32)"/>
+  <rect x="24" y="24" width="1232" height="592" rx="16" class="frame"/>
+
+  <!-- ================= LEFT COLUMN (x=60..652, width=592) ================= -->
+  <!-- Eyebrow Badge -->
+  <rect x="60" y="58" width="394" height="28" rx="6" class="pill-green"/>
+  <text x="74" y="76" class="pill-green-txt">APPLE SILICON HETEROGENEOUS DIFFUSION · APACHE-2.0</text>
+
+  <!-- Title & Tagline -->
+  <text x="60" y="146" class="hero-title">mlx-het-turbo</text>
+  <text x="60" y="184" class="hero-sub">Break Apple Silicon's single-GPU TFLOPS ceiling.</text>
+  <text x="60" y="210" class="hero-mono">Metal Dense BF16 + Zero-Copy IOSurface ANE + NVMe Flash</text>
+
+  <!-- 3 KPI Hero Cards (y=234, h=116) -->
+  <!-- KPI 1: Roofline -->
+  <rect x="60" y="234" width="188" height="116" rx="10" class="card-ink"/>
+  <text x="78" y="260" class="kpi-lbl-inv">HET. ROOFLINE</text>
+  <text x="78" y="302" class="kpi-val-inv">12.39 TF</text>
+  <text x="78" y="330" class="kpi-sub-inv">1.30× &gt; 9.45 TF GPU</text>
+
+  <!-- KPI 2: Speedup -->
+  <rect x="262" y="234" width="188" height="116" rx="10" class="card"/>
+  <text x="280" y="260" class="kpi-lbl">SPEEDUP (M3 MAX)</text>
+  <text x="280" y="302" class="kpi-val-green">3.6×–9.97×</text>
+  <text x="280" y="330" class="kpi-sub">0 Kernel Swapouts</text>
+
+  <!-- KPI 3: Lossless VAE -->
+  <rect x="464" y="234" width="188" height="116" rx="10" class="card"/>
+  <text x="482" y="260" class="kpi-lbl">α = 2<tspan dy="-4" font-size="8.5px">-5</tspan><tspan dy="4" dx="5">FP16 VAE</tspan></text>
+  <text x="482" y="302" class="kpi-val">61.3 dB</text>
+  <text x="482" y="330" class="kpi-sub-green">0.9998 SSIM vs FP32</text>
+
+  <!-- Architecture & Tier Spec Box (y=368, h=144) -->
+  <rect x="60" y="368" width="592" height="144" rx="10" class="card"/>
+
+  <circle cx="80" cy="396" r="4" fill="#2E5B32"/>
+  <text x="94" y="400" class="spec-key">IOSurface ANE</text>
+  <text x="218" y="400" class="spec-val">7.32 TFLOPS (1.45× vs XPC · 0-bit err / 11.01M FP16)</text>
+
+  <circle cx="80" cy="428" r="4" fill="#141413"/>
+  <text x="94" y="432" class="spec-key">Dense BF16</text>
+  <text x="218" y="432" class="spec-val">8.95 TFLOPS cold DRAM sweep (1.77× &gt; Packed Q8)</text>
+
+  <circle cx="80" cy="460" r="4" fill="#1D5E8C"/>
+  <text x="94" y="464" class="spec-key">NVMe Stream</text>
+  <text x="218" y="464" class="spec-val">4-Layer madvise (+8.8→+0.88 GB · 0 SSD TBW wear)</text>
+
+  <circle cx="80" cy="492" r="4" fill="#2E5B32"/>
+  <text x="94" y="496" class="spec-key">M1–M4 Tiers</text>
+  <text x="218" y="496" class="spec-val">16–24GB Mac mini · 32–48GB Max · 64–512GB Ultra</text>
+
+  <!-- Bottom CLI & Repo Bar (y=530, h=46) -->
+  <rect x="60" y="532" width="248" height="44" rx="8" class="card-ink"/>
+  <text x="78" y="559" class="cmd-accent">$ make bench</text>
+  <text x="184" y="559" class="cmd-txt">· API + MCP</text>
+
+  <text x="324" y="559" class="repo-url">github.com/LiuTianjie/mlx-het-turbo</text>
+
+  <!-- ================= RIGHT COLUMN (x=680..1220, width=540) ================= -->
+  <rect x="680" y="58" width="540" height="518" rx="12" class="card"/>
+
+  <text x="708" y="94" class="panel-title">Verified Benchmarks · M3 Max (36 GB UMA)</text>
+  <text x="708" y="114" class="panel-sub">30c Metal GPU (9.45 TF ceiling) + 16c ANE · Same-Mac Stock mflux</text>
+
+  <!-- Section 1: Silicon Roofline -->
+  <text x="708" y="144" class="sec-hdr">1. LAYER ROOFLINE (S=4096 · HIGHER IS BETTER)</text>
+  <line x1="708" y1="152" x2="1192" y2="152" class="divider"/>
+
+  <text x="708" y="176" class="row-lbl">30c GPU Ceiling</text>
+  <rect x="846" y="163" width="148" height="16" rx="3" class="bar-muted"/>
+  <text x="1002" y="176" class="val-ink">9.45 TFLOPS</text>
+
+  <text x="708" y="202" class="row-lbl-bold">GPU + ANE Het.</text>
+  <rect x="846" y="189" width="194" height="16" rx="3" class="bar-green"/>
+  <text x="1048" y="202" class="val-green">12.39 TF</text>
+  <rect x="1116" y="188" width="54" height="18" rx="4" class="badge-bg"/>
+  <text x="1125" y="201" class="badge-txt">1.30×</text>
+
+  <!-- Section 2: Z-Image-Turbo (6.0B DiT) -->
+  <text x="708" y="236" class="sec-hdr">2. Z-IMAGE-TURBO (6.0B DiT · LATENCY, LOWER IS BETTER)</text>
+  <line x1="708" y1="244" x2="1192" y2="244" class="divider"/>
+
+  <!-- Z-Image 512 -->
+  <text x="708" y="269" class="row-lbl-bold">512 × 512</text>
+  <rect x="804" y="254" width="54" height="8" rx="2" class="bar-muted"/>
+  <rect x="804" y="265" width="17" height="10" rx="2" class="bar-green"/>
+  <text x="868" y="271" class="val-green">6.21s Fast</text>
+  <rect x="948" y="257" width="48" height="17" rx="4" class="badge-bg"/>
+  <text x="955" y="269" class="badge-txt">3.30×</text>
+  <text x="1006" y="271" class="val-ink">13.72s Exact (vs 20.5s)</text>
+
+  <!-- Z-Image 768 -->
+  <text x="708" y="305" class="row-lbl-bold">768 × 768</text>
+  <rect x="804" y="290" width="114" height="8" rx="2" class="bar-muted"/>
+  <rect x="804" y="301" width="32" height="10" rx="2" class="bar-green"/>
+  <text x="928" y="307" class="val-green">12.12s Fast</text>
+  <rect x="1014" y="293" width="48" height="17" rx="4" class="badge-bg"/>
+  <text x="1021" y="305" class="badge-txt">3.60×</text>
+  <text x="1072" y="307" class="val-ink">27.23s Exact</text>
+
+  <!-- Z-Image 1024 -->
+  <text x="708" y="341" class="row-lbl-bold">1024 × 1024</text>
+  <rect x="804" y="326" width="150" height="8" rx="2" class="bar-muted"/>
+  <rect x="804" y="337" width="46" height="10" rx="2" class="bar-green"/>
+  <text x="962" y="343" class="val-green">23.08s Fast</text>
+  <rect x="1048" y="329" width="48" height="17" rx="4" class="badge-bg"/>
+  <text x="1055" y="341" class="badge-txt">3.27×</text>
+  <text x="1104" y="343" class="val-ink">52.19s Exact</text>
+
+  <!-- Section 3: Qwen-Image-2.1-Turbo (7.0B DiT) -->
+  <text x="708" y="378" class="sec-hdr">3. QWEN-IMAGE-2.1-TURBO (7.0B DiT · LOWER IS BETTER)</text>
+  <line x1="708" y1="386" x2="1192" y2="386" class="divider"/>
+
+  <!-- Qwen 512 -->
+  <text x="708" y="411" class="row-lbl-bold">512 × 512</text>
+  <rect x="804" y="396" width="128" height="8" rx="2" class="bar-muted"/>
+  <rect x="804" y="407" width="14" height="10" rx="2" class="bar-green"/>
+  <text x="942" y="413" class="val-green">7.19s Fast</text>
+  <rect x="1022" y="399" width="48" height="17" rx="4" class="badge-bg"/>
+  <text x="1029" y="411" class="badge-txt">9.97×</text>
+  <text x="1080" y="413" class="val-ink">13.83s Exact</text>
+
+  <!-- Qwen 768 -->
+  <text x="708" y="447" class="row-lbl-bold">768 × 768</text>
+  <rect x="804" y="432" width="176" height="8" rx="2" class="bar-muted"/>
+  <rect x="804" y="443" width="24" height="10" rx="2" class="bar-green"/>
+  <text x="988" y="449" class="val-green">14.29s</text>
+  <rect x="1038" y="435" width="48" height="17" rx="4" class="badge-bg"/>
+  <text x="1045" y="447" class="badge-txt">7.69×</text>
+  <text x="1094" y="449" class="val-ink">29.83s (.997)</text>
+
+  <!-- Qwen 1024 -->
+  <text x="708" y="483" class="row-lbl-bold">1024 × 1024</text>
+  <rect x="804" y="468" width="198" height="8" rx="2" class="bar-muted"/>
+  <rect x="804" y="479" width="58" height="10" rx="2" class="bar-green"/>
+  <text x="1010" y="485" class="val-green">36.08s</text>
+  <rect x="1060" y="471" width="48" height="17" rx="4" class="badge-bg"/>
+  <text x="1067" y="483" class="badge-txt">3.43×</text>
+  <text x="1116" y="485" class="val-ink">55.37s (.994)</text>
+
+  <!-- Footer Status Strip -->
+  <rect x="708" y="516" width="484" height="36" rx="6" class="pill-green"/>
+  <text x="724" y="538" class="footer-txt">✓ swapouts = 0   ·   ✓ 41.75 dB / 0.9968 SSIM   ·   ✓ M1–M4 Auto-Tier</text>
+</svg>

@@ -780,6 +780,7 @@
         <span id="statusText">初始化中</span>
       </div>
       <button type="button" class="ghost-btn" id="btnEco" style="font-size:11.5px;padding:4px 9px;">API / MCP</button>
+      <button type="button" class="ghost-btn" id="btnShutdown" style="font-size:11.5px;padding:4px 9px;color:var(--red-ink);border-color:rgba(155,44,42,0.28);">安全退出</button>
       <div class="lang-toggle" role="group" aria-label="Language">
         <button type="button" class="lang-btn" id="btnZh">中</button>
         <button type="button" class="lang-btn" id="btnEn">EN</button>
@@ -968,29 +969,29 @@
           "qwen-image-2.1-turbo": {
             tagline: "7B DiT — 商业级写实摄影、细腻材质与精准中英文排版。",
             presets: {
-              fast: { label: "极速 (4/8)", desc: "σ-空间 TaylorSeer 4 锚点 [0, 3, 6, 7]，DiT 提速约 2.0×。" },
-              balanced: { label: "均衡 (5/8)", desc: "TaylorSeer 5 锚点 [0, 2, 5, 6, 7]，完整保留后 3 步高频细节。" },
-              exact: { label: "精准 (8/8)", desc: "完整官方 8 步 sample_sigmas + 7.4× 无损 FP16 VAE（61.4 dB PSNR）。" },
+              fast: { label: "极速 (4/8)", desc: "8 步蒸馏轨迹锚点 [0, 2, 5, 7] + σ-Taylor 外推（512² 约 7.2s，0.911 SSIM）。" },
+              balanced: { label: "均衡 (6/8)", desc: "6 锚点 [0, 1, 3, 5, 6, 7]，保留高细节收尾（768² 约 20.9s，0.947 SSIM）。" },
+              exact: { label: "精准 (8/8)", desc: "完整官方 8 步 sample_sigmas + 零损恒等缩放 FP16 VAE（0.9968 SSIM）。" },
             },
             optimizations: [
-              "端到端 Metal GPU + Apple Neural Engine (ANE) 全层并发 QKV + SwiGLU FFN（32L 环形预取）",
-              "7.4× 数学无损 FP16 + 原生 NHWC + Flash SDPA 分块编译 VAE（61.4 dB PSNR）",
-              "σ-空间 TaylorSeer 轨迹外推 + 零额外显存 q8 QKV / Gate+Up 原地融合",
-              "自适应 Metal 缓冲池限流（彻底消除 36 GB 机型换页）",
+              "零拷贝 IOSurface Metal BF16 + 16 核 ANE 并发 QKV + SwiGLU FFN（最高 7.32 TF ANE）",
+              "4 层滑动窗口 NVMe 顺序流式 Qwen3-VL 文本卸载（省出 8.8 GB 统一内存，32 条 LRU 0.00s）",
+              "常量捕获 shapeless 跨注意力 + 编译态文本 KV 预构建（512 / 768 / 1024 零重编译）",
+              "齐次尺度等变 (α=1/32) 纯 NHWC FP16 VAE（512² 0.35s · 768² 0.77s · 1024² 1.44s）",
             ],
           },
           "z-image-turbo": {
-            tagline: "6B DiT — 极速中英双语生图，4 至 9 步自然胶片质感。",
+            tagline: "6B DiT — 6 秒级中英双语生图，原生 4 至 9 步自然胶片质感。",
             presets: {
-              fast: { label: "极速 (4/4)", desc: "原生 4 步极速采样 + 无掩码 Flash SDPA（512² 仅约 8.9 秒）。" },
-              balanced: { label: "均衡 (5/8)", desc: "8 步曲线配 TaylorSeer 5 锚点 [0, 2, 5, 6, 7]，速度与细节兼顾。" },
-              exact: { label: "精准 (9/9)", desc: "完整官方 9 步采样 + 无损底层优化（52.4 dB PSNR）。" },
+              fast: { label: "极速 (4/4)", desc: "原生 4 步采样 + Metal BF16 + ANE（512² 6.3s · 768² 13.0s · 1024² 23.1s）。" },
+              balanced: { label: "均衡 (6/6)", desc: "原生 6 步偏移线性曲线，零轨迹外推。" },
+              exact: { label: "精准 (9/9)", desc: "完整官方 9 步采样 + 全链路零损底层加速（52.3 dB PSNR）。" },
             },
             optimizations: [
-              "端到端 Metal GPU + Apple Neural Engine (ANE) 30 层并发 QKV + FFN（FP16 64× 溢出保护）",
-              "自定义 Metal 融合 QK-Norm (eps=1e-5) + RoPE + 转置核（前导算子提速 7.7×）",
-              "按层编译降显存 + 零额外显存 q8 QKV/Gate+Up 融合 + 无掩码 Flash SDPA",
-              "提示词前缀静态缓存 + 逐块释放 FP16 VAE 与安全模型热卸载",
+              "零拷贝 IOSurface Metal BF16 + 16 核 ANE 30 层并发 QKV + FFN（64× FP16 无损防溢出）",
+              "4 层滑动窗口 NVMe 顺序流式文本卸载 + 30 层 adaLN 合并预计算",
+              "自定义 Metal 融合 QK-Norm (eps=1e-5) + RoPE + 头转置核（前导算子提速 7.7×）",
+              "纯 NHWC FP16 + 4 路分块注意力 VAE（512² 0.18s · 768² 0.53s · 1024² 1.06s）",
             ],
           },
         },
@@ -1122,6 +1123,7 @@
       el("lblModel").textContent = L.lblModel;
       el("btnStartModel").textContent = lang === "zh" ? "启动/预热" : "Load";
       el("btnUnloadModel").textContent = lang === "zh" ? "释放内存" : "Unload";
+      el("btnShutdown").textContent = lang === "zh" ? "安全退出" : "Quit";
       el("lblPrompt").textContent = L.lblPrompt;
       el("lblPromptHint").textContent = L.lblPromptHint;
       el("promptInput").placeholder = L.promptPlaceholder;
@@ -1568,10 +1570,35 @@
       }
     });
 
+    let pollTimer = null;
+    let isStopped = false;
+
+    el("btnShutdown").onclick = async () => {
+      if (isStopped) return;
+      const msg = lang === "zh"
+        ? "确认优雅退出本地引擎服务，并清空全部 GPU / ANE / 系统页缓存吗？"
+        : "Gracefully stop the local engine and release all GPU, ANE, and OS page-cache memory?";
+      if (!window.confirm(msg)) return;
+      isStopped = true;
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      isBusy = true;
+      updateBusyUI();
+      el("btnShutdown").disabled = true;
+      try {
+        await fetch("/api/shutdown", { method: "POST" });
+      } catch (_) {}
+      const pill = el("statusPill");
+      pill.className = "status-pill";
+      el("statusText").textContent = lang === "zh" ? "已安全退出" : "STOPPED";
+      el("stageDetail").textContent = lang === "zh"
+        ? "服务已优雅退出，GPU / ANE / SSD 页缓存已全部释放。如需重新启动请运行 ./start.command 或 make serve。"
+        : "Engine gracefully stopped and all GPU / ANE / page-cache memory released. Run ./start.command or `make serve` to restart.";
+    };
+
     applyLanguage();
     refreshModels();
     pollStatus();
-    setInterval(pollStatus, 500);
+    pollTimer = setInterval(pollStatus, 500);
   </script>
 </body>
 </html>

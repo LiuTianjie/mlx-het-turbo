@@ -1,0 +1,149 @@
+{
+  "512_exact": {
+    "cold_total_s": 18.495,
+    "cold_text_s": 2.44,
+    "warm_total_s": 13.833,
+    "warm_dit_s": 13.397,
+    "warm_vae_s": 0.435,
+    "per_step_s": [
+      1.675,
+      1.674,
+      1.665,
+      1.674,
+      1.701,
+      1.673,
+      1.669,
+      1.665
+    ],
+    "peak_memory_gb": 16.12,
+    "psnr_db": 39.65,
+    "ssim": 0.995,
+    "backend": "Metal GPU"
+  },
+  "512_fast": {
+    "cold_total_s": 13.027,
+    "cold_text_s": 3.962,
+    "warm_total_s": 7.373,
+    "warm_dit_s": 6.908,
+    "warm_vae_s": 0.464,
+    "per_step_s": [
+      1.748,
+      0.0,
+      1.718,
+      0.0,
+      0.0,
+      1.722,
+      0.001,
+      1.718
+    ],
+    "peak_memory_gb": 16.17,
+    "psnr_db": 24.27,
+    "ssim": 0.911,
+    "backend": "Metal GPU"
+  },
+  "768_exact": {
+    "cold_total_s": 34.279,
+    "cold_text_s": 2.16,
+    "warm_total_s": 30.787,
+    "warm_dit_s": 28.304,
+    "warm_vae_s": 2.388,
+    "per_step_s": [
+      4.149,
+      3.361,
+      3.415,
+      3.382,
+      3.436,
+      3.483,
+      3.574,
+      3.505
+    ],
+    "peak_memory_gb": 17.78,
+    "psnr_db": 41.75,
+    "ssim": 0.9968,
+    "backend": "Metal BF16 + ANE (QKV+FFN, 32L)"
+  },
+  "768_balanced": {
+    "cold_total_s": 28.352,
+    "cold_text_s": 3.138,
+    "warm_total_s": 20.894,
+    "warm_dit_s": 19.959,
+    "warm_vae_s": 0.911,
+    "per_step_s": [
+      3.337,
+      3.32,
+      0.0,
+      3.318,
+      0.0,
+      3.329,
+      3.321,
+      3.334
+    ],
+    "peak_memory_gb": 17.83,
+    "psnr_db": 22.58,
+    "ssim": 0.9468,
+    "backend": "Metal BF16 + ANE (QKV+FFN, 32L)"
+  },
+  "768_fast": {
+    "cold_total_s": 20.821,
+    "cold_text_s": 3.303,
+    "warm_total_s": 14.295,
+    "warm_dit_s": 13.36,
+    "warm_vae_s": 0.911,
+    "per_step_s": [
+      3.368,
+      0.0,
+      3.334,
+      0.0,
+      0.0,
+      3.336,
+      0.0,
+      3.322
+    ],
+    "peak_memory_gb": 17.83,
+    "psnr_db": 16.52,
+    "ssim": 0.7364,
+    "backend": "Metal BF16 + ANE (QKV+FFN, 32L)"
+  },
+  "1024_exact": {
+    "cold_total_s": 57.438,
+    "cold_text_s": 3.061,
+    "warm_total_s": 55.365,
+    "warm_dit_s": 53.361,
+    "warm_vae_s": 1.985,
+    "per_step_s": [
+      7.317,
+      6.229,
+      6.416,
+      6.484,
+      6.556,
+      6.624,
+      6.88,
+      6.852
+    ],
+    "peak_memory_gb": 20.04,
+    "psnr_db": 37.79,
+    "ssim": 0.9936,
+    "backend": "Metal BF16 + ANE (QKV+FFN, 32L)"
+  },
+  "1024_fast": {
+    "cold_total_s": 36.589,
+    "cold_text_s": 2.487,
+    "warm_total_s": 36.079,
+    "warm_dit_s": 33.629,
+    "warm_vae_s": 2.429,
+    "per_step_s": [
+      8.821,
+      0.0,
+      8.253,
+      0.0,
+      0.0,
+      8.203,
+      0.0,
+      8.351
+    ],
+    "peak_memory_gb": 20.04,
+    "psnr_db": 21.33,
+    "ssim": 0.9087,
+    "backend": "Metal BF16 + ANE (QKV+FFN, 32L)"
+  }
+}

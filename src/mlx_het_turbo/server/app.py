@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import io
+import os
+import signal
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -45,12 +47,21 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        pid_file = project_root / ".mlx_het_turbo.pid"
+        try:
+            pid_file.write_text(str(os.getpid()), encoding="utf-8")
+        except Exception:
+            pass
         if autoload_model and engine.is_model_downloaded(autoload_model):
             # Warm up in background so the UI loads immediately with live status indicator
             threading.Thread(target=engine.load_model, args=(autoload_model,), daemon=True).start()
-        yield
+        try:
+            yield
+        finally:
+            engine.shutdown()
+            pid_file.unlink(missing_ok=True)
 
-    app = FastAPI(title="mlx-het-turbo", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="mlx-het-turbo", version="0.2.0", lifespan=lifespan)
     app.mount("/outputs", StaticFiles(directory=str(engine.outputs_root)), name="outputs")
     static_dir = Path(__file__).parent / "static"
 
@@ -79,6 +90,17 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
     @app.post("/api/models/unload")
     def unload_model():
         return engine.unload_model()
+
+    @app.post("/api/shutdown")
+    def shutdown_server():
+        info = engine.shutdown()
+
+        def _terminate() -> None:
+            time.sleep(0.15)
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        threading.Thread(target=_terminate, daemon=True).start()
+        return info
 
     @app.post("/api/generate")
     def generate(req: GenerateRequest):

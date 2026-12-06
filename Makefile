@@ -1,6 +1,10 @@
-.PHONY: install serve serve-qwen serve-zimage export-ane bench-ablation bench-ane test clean
+.PHONY: install serve serve-qwen serve-zimage stop export-ane bench bench-summary bench-ablation bench-ane test clean
 
 VENV := .venv/bin
+MODEL ?= z-image-turbo
+SIZES ?= 512,768,1024
+PRESET ?= fast
+BENCH_ARGS ?=
 
 install:
 	python3 -m venv .venv
@@ -15,6 +19,15 @@ serve-qwen:
 
 serve-zimage:
 	$(VENV)/mlx-het-turbo serve --host 127.0.0.1 --port 8088 --model z-image-turbo
+
+stop:
+	$(VENV)/mlx-het-turbo stop --host 127.0.0.1 --port 8088
+
+bench:
+	$(VENV)/mlx-het-turbo bench --model $(MODEL) --sizes $(SIZES) --preset $(PRESET) $(BENCH_ARGS)
+
+bench-summary:
+	$(VENV)/mlx-het-turbo bench --summary-only
 
 bench-ablation:
 	$(VENV)/python benchmarks/run_ablation.py --model qwen21

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import atexit
 import concurrent.futures
+import gc
 import json
 import secrets
 import shutil
@@ -18,6 +20,7 @@ from mlx_het_turbo.adapters import ADAPTER_REGISTRY, MODEL_SPECS, BaseImageAdapt
 from mlx_het_turbo.optimizations.ane_het import get_hardware_info
 from mlx_het_turbo.optimizations.memory import configure_metal_memory, release_memory
 from mlx_het_turbo.optimizations.qwen21_ane_ffn import is_ane_cache_ready
+from mlx_het_turbo.optimizations.ssd_flash import evict_os_page_cache
 from mlx_het_turbo.optimizations.zimage_ane import is_zimage_ane_cache_ready
 
 _T = TypeVar("_T")
@@ -54,7 +57,9 @@ class ResidentEngine:
         self._warmup_s: float | None = None
         self._last_error: str | None = None
         self._last_traceback: str | None = None
+        self._closed: bool = False
         self.hardware = get_hardware_info()
+        atexit.register(self.shutdown)
 
     def _init_worker_thread(self) -> None:
         self._worker_tid = threading.get_ident()
@@ -305,6 +310,46 @@ class ResidentEngine:
         }
         meta_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         return record
+
+    def shutdown(self, evict_file_cache: bool = True) -> dict[str, Any]:
+        """Idempotent graceful teardown: destroy ANE IOSurface pools, free Metal cache & OS page cache."""
+        if self._closed:
+            return {
+                "ok": True,
+                "state": "stopped",
+                "detail": "Engine already stopped",
+                "evicted_files": 0,
+            }
+        self._closed = True
+        try:
+            self._run_on_worker(self._shutdown_worker_impl)
+        except Exception:
+            pass
+        try:
+            self._executor.shutdown(wait=True, cancel_futures=True)
+        except Exception:
+            pass
+        evicted = evict_os_page_cache(self.models_root) if evict_file_cache else 0
+        gc.collect()
+        self._state = "stopped"
+        self._status_detail = "Engine gracefully stopped; GPU, ANE & cache memory released"
+        return {
+            "ok": True,
+            "state": "stopped",
+            "detail": self._status_detail,
+            "evicted_files": evicted,
+        }
+
+    def _shutdown_worker_impl(self) -> None:
+        import mlx.core as mx
+
+        with self._lock:
+            if self._adapter is not None:
+                self._adapter.unload()
+                self._adapter = None
+                self._active_model_id = None
+            mx.set_cache_limit(0)
+            release_memory()
 
     def list_gallery(self, limit: int = 30) -> list[dict[str, Any]]:
         metas = sorted(self.outputs_root.glob("*.json"), reverse=True)[:limit]

@@ -22,6 +22,7 @@ from mlx_het_turbo.adapters.base import (
     QualityPreset,
     StepTelemetry,
 )
+from mlx_het_turbo.optimizations.fast_text import FastQwen21TextEncoder
 from mlx_het_turbo.optimizations.memory import (
     configure_metal_memory,
     release_memory,
@@ -31,11 +32,12 @@ from mlx_het_turbo.optimizations.memory import (
 from mlx_het_turbo.optimizations.qwen21_ane_ffn import (
     ANE_CACHE_SUBDIR,
     NUM_LAYERS as ANE_NUM_LAYERS,
-    SEQ_LEN_TO_ANE_TOKENS,
     Qwen21HeterogeneousRunner,
     is_ane_cache_ready,
+    select_qwen21_ane_slices,
 )
 from mlx_het_turbo.optimizations.qwen21_fast_vae import build_fast_qwen21_vae_decoder
+from mlx_het_turbo.optimizations.ssd_flash import FlashQwen21TextEncoder, select_flash_memory_policy
 from mlx_het_turbo.optimizations.taylorseer import SigmaTaylorSeer
 
 QWEN21_SPEC = ModelSpec(
@@ -52,31 +54,31 @@ QWEN21_SPEC = ModelSpec(
         QualityPreset(
             id="fast",
             label="Fast (4/8)",
-            description="Sigma-space TaylorSeer 4 anchor steps [0, 3, 6, 7]. ~2.0x faster DiT.",
-            compute_steps=(0, 3, 6, 7),
+            description="4-of-8 trajectory schedule (0,2,5,7) with SigmaTaylorSeer & GPU+ANE.",
+            compute_steps=(0, 2, 5, 7),
             total_steps=8,
         ),
         QualityPreset(
             id="balanced",
-            label="Balanced (5/8)",
-            description="TaylorSeer 5 anchor steps [0, 2, 5, 6, 7]. Preserves all 3 high-detail steps.",
-            compute_steps=(0, 2, 5, 6, 7),
+            label="Balanced (6/8)",
+            description="6-step schedule preserving structure and high-detail tail steps.",
+            compute_steps=(0, 1, 3, 5, 6, 7),
             total_steps=8,
         ),
         QualityPreset(
             id="exact",
             label="Exact (8/8)",
-            description="Full 8-step official sample_sigmas schedule with 7.4x lossless FP16 VAE.",
+            description="Full 8-step official sample_sigmas schedule — zero quality loss.",
             compute_steps=(0, 1, 2, 3, 4, 5, 6, 7),
             total_steps=8,
         ),
     ),
-    default_preset="balanced",
+    default_preset="exact",
     optimizations=(
-        "End-to-end Metal GPU + Apple Neural Engine (ANE) concurrent SwiGLU FFN (~70/30 token split)",
-        "7.4x lossless FP16 + NHWC + Flash SDPA per-block compiled VAE (61.4 dB PSNR)",
-        "Sigma-space TaylorSeer trajectory extrapolation & bit-exact packed q8 Gate+Up",
-        "Adaptive 1–4 GB Metal allocator cache governance (zero-swap)",
+        "Zero-copy IOSurface Metal GPU + 16-core ANE concurrent QKV + SwiGLU FFN (up to 7.32 TF ANE)",
+        "Apple 'LLM-in-a-Flash' sequential read-only NVMe Qwen3-VL offload (frees 8.8 GB, 0 SSD writes)",
+        "Constant-captured shapeless SDPA + compiled text-KV builder across 512/768/1024px",
+        "Scale-equivariant pure NHWC FP16 + fused RMSNorm VAE (~0.35s @ 512px, ~0.77s @ 768px, ~1.44s @ 1024px)",
     ),
 )
 
@@ -96,8 +98,11 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
         self._use_ane_het = use_ane_het
         self._ane_layers = ane_layers
         self._model: QwenImage21 | None = None
+        self._fast_text: FlashQwen21TextEncoder | FastQwen21TextEncoder | None = None
         self._het_runner: Qwen21HeterogeneousRunner | None = None
         self._fast_vae: Callable[[mx.array], mx.array] | None = None
+        self._warmup_pair: tuple[mx.array, mx.array] | None = None
+        self._last_dims: tuple[int, int] | None = None
         self._presets = {p.id: p for p in self.spec.presets}
 
     @property
@@ -120,62 +125,107 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
             model_config=ModelConfig.qwen_image_21_turbo(),
         )
 
-        if self._compress_text_encoder_4bit and self._model.text_encoder is not None:
+        stream_te, use_bf16, ane_win = select_flash_memory_policy("qwen21")
+        if self._compress_text_encoder_4bit and not stream_te and self._model.text_encoder is not None:
             if progress_cb:
                 progress_cb("Compressing resident Qwen3-VL text encoder to 4-bit...")
-            requantize_module_linear_layers(self._model.text_encoder, target_bits=4, group_size=64)
+            requantize_module_linear_layers(self._model.text_encoder, target_bits=4, group_size=32)
+
+        if self._model.text_encoder is not None and "qwen21" in getattr(self._model, "tokenizers", {}):
+            if progress_cb:
+                mode_lbl = "SSD sequential mmap" if stream_te else "resident"
+                progress_cb(f"Configuring causal-GQA Qwen3-VL text encoder ({mode_lbl})...")
+            self._fast_text = FlashQwen21TextEncoder(
+                model_dir=model_dir,
+                tokenizer=self._model.tokenizers["qwen21"],
+                initial_te=self._model.text_encoder,
+                stream_from_ssd=stream_te,
+            )
+            if stream_te:
+                self._model.text_encoder = None
+                # Staggered peak elimination: stream warmup prompt BEFORE 14 GB BF16 DiT + ANE load!
+                self._warmup_pair = self._fast_text("warmup", use_cache=False)
+                self._fast_text.offload()
+            else:
+                self._warmup_pair = None
+        else:
+            self._fast_text = None
+            self._warmup_pair = None
 
         if progress_cb:
-            progress_cb("Compiling FP16 NHWC Flash-SDPA VAE decoder...")
+            progress_cb("Compiling scale-equivariant FP16 NHWC RMSNorm VAE decoder...")
         self._fast_vae = build_fast_qwen21_vae_decoder(self._model.vae)
 
         want_ane = is_ane_cache_ready(models_root, self._ane_layers) if self._use_ane_het is None else self._use_ane_het
         if want_ane and is_ane_cache_ready(models_root, self._ane_layers):
             if progress_cb:
-                progress_cb(f"Loading {self._ane_layers}-layer INT8 CoreML ANE FFN pool...")
-            # Keep Metal allocator headroom tighter (~2 GB) when sharing UMA with ANE ring pool
-            mx.set_cache_limit(2048 * 1024 * 1024)
+                progress_cb(f"Loading {self._ane_layers}-layer IOSurface INT8 ANE QKV+FFN pool (win={ane_win})...")
+            configure_metal_memory(ane_active=True)
             self._het_runner = Qwen21HeterogeneousRunner(
                 transformer=self._model.transformer,
                 cache_dir=models_root / ANE_CACHE_SUBDIR,
                 active_layers=self._ane_layers,
+                window_size=ane_win,
+                use_bf16_gpu=use_bf16,
             )
         else:
+            configure_metal_memory(ane_active=False)
             self._het_runner = None
+        self._last_dims = None
         release_memory()
+
+    def _encode(self, prompt: str, use_cache: bool = True) -> tuple[mx.array, mx.array]:
+        assert self._model is not None
+        if self._fast_text is not None:
+            return self._fast_text(prompt, use_cache=use_cache)
+        self._model.prompt_cache.clear()
+        embeds, mask = self._model._encode_prompt(prompt)
+        mx.eval(embeds, mask)
+        return embeds, mask
 
     def warmup(self) -> float:
         if self._model is None or self._fast_vae is None:
             raise RuntimeError("Adapter must be loaded before warmup.")
         t0 = time.perf_counter()
-        # Prompt-independent warmup: compile text encoder, 1 DiT step (GPU + ANE if active), and VAE decoder.
-        embeds, mask = self._model._encode_prompt("warmup")
-        mx.eval(embeds, mask)
-        self._model.prompt_cache.clear()
+        embeds, mask = (
+            self._warmup_pair
+            if self._warmup_pair is not None
+            else self._encode("warmup", use_cache=False)
+        )
+        self._warmup_pair = None
 
-        w, h = self.spec.default_width, self.spec.default_height
-        cfg = Config(
-            width=w,
-            height=h,
-            guidance=1.0,
-            scheduler=Qwen21TurboScheduler.for_model(self._model.model_config, "linear"),
-            model_config=self._model.model_config,
-            num_inference_steps=8,
-        )
-        latents = Qwen21LatentCreator.create_noise(seed=0, height=h, width=w).astype(ModelConfig.precision)
         dit_fn = self._het_runner if self._het_runner is not None else self._model.transformer
-        noise = dit_fn(
-            t=0,
-            config=cfg,
-            hidden_states=latents,
-            encoder_hidden_states=embeds,
-            encoder_hidden_states_mask=mask,
-        )
-        mx.eval(noise)
-        unpacked = Qwen21LatentCreator.unpack_latents(latents=latents, height=h, width=w)
-        mx.eval(self._fast_vae(unpacked))
+        for sz in (512, 768, 1024):
+            cfg = Config(
+                width=sz,
+                height=sz,
+                guidance=1.0,
+                scheduler=Qwen21TurboScheduler.for_model(self._model.model_config, "linear"),
+                model_config=self._model.model_config,
+                num_inference_steps=8,
+            )
+            latents = Qwen21LatentCreator.create_noise(seed=0, height=sz, width=sz).astype(ModelConfig.precision)
+            noise = dit_fn(
+                t=0,
+                config=cfg,
+                hidden_states=latents,
+                encoder_hidden_states=embeds,
+                encoder_hidden_states_mask=mask,
+            )
+            mx.eval(noise)
+            del noise
+            mx.clear_cache()
+            unpacked = Qwen21LatentCreator.unpack_latents(latents=latents, height=sz, width=sz)
+            mx.eval(self._fast_vae(unpacked))
+            del latents, unpacked
+            release_memory()
+
+        del embeds, mask
         self._model.transformer.clear_text_cache()
-        mx.clear_cache()
+        if self._fast_text is not None:
+            self._fast_text.clear_cache()
+        self._last_dims = None
+        release_memory()
         return time.perf_counter() - t0
 
     def generate(
@@ -191,19 +241,20 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
             raise RuntimeError("Adapter is not loaded.")
 
         preset = self._presets.get(preset_id or self.spec.default_preset, self._presets[self.spec.default_preset])
+        if self._last_dims is not None and self._last_dims != (width, height):
+            release_memory()
+        self._last_dims = (width, height)
         mx.reset_peak_memory()
         t_all0 = time.perf_counter()
 
-        # 1. Text encoding (live for any arbitrary prompt)
+        # 1. Text encoding
         if progress_cb:
             progress_cb(0, preset.total_steps, "Encoding prompt")
         t_txt0 = time.perf_counter()
-        self._model.prompt_cache.clear()
-        embeds, mask = self._model._encode_prompt(prompt)
-        mx.eval(embeds, mask)
+        embeds, mask = self._encode(prompt, use_cache=True)
         t_txt = time.perf_counter() - t_txt0
 
-        # 2. Denoising loop with official sample_sigmas + TaylorSeer
+        # 2. Denoising loop
         cfg = Config(
             width=width,
             height=height,
@@ -220,7 +271,7 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
         step_times: list[float] = []
         dit_fn = self._het_runner if self._het_runner is not None else self._model.transformer
         seq_len = (width // 16) * (height // 16)
-        used_ane = self._het_runner is not None and seq_len in SEQ_LEN_TO_ANE_TOKENS
+        used_ane = self._het_runner is not None and select_qwen21_ane_slices(seq_len)[1] > 0
         backend_label = (
             self._het_runner.backend_summary if used_ane and self._het_runner is not None else "Metal GPU"
         )
@@ -251,8 +302,10 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
             step_times.append(round(time.perf_counter() - ts, 3))
 
         t_dit = time.perf_counter() - t_dit0
+        if width * height >= 768 * 768:
+            mx.clear_cache()
 
-        # 3. Fast lossless FP16 NHWC VAE decode
+        # 3. Fast lossless FP16 NHWC RMSNorm VAE decode
         if progress_cb:
             progress_cb(preset.total_steps, preset.total_steps, "Decoding VAE")
         t_vae0 = time.perf_counter()
@@ -272,7 +325,6 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
             quantization=self._model.bits,
             generation_time=total_s,
         )
-        self._model.transformer.clear_text_cache()
 
         return GenerationResult(
             image=gen_img.image,
@@ -299,9 +351,14 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
         if self._het_runner is not None:
             self._het_runner.unload()
             self._het_runner = None
+        if self._fast_text is not None:
+            self._fast_text.clear_cache()
+            self._fast_text = None
         if self._model is not None:
             self._model.transformer.clear_text_cache()
             self._model.prompt_cache.clear()
         self._model = None
         self._fast_vae = None
+        self._warmup_pair = None
+        self._last_dims = None
         release_memory()

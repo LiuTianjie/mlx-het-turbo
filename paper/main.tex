@@ -1,0 +1,456 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage[scaled=0.90]{helvet}
+\usepackage[letterpaper,top=0.64in,bottom=0.68in,left=0.66in,right=0.66in,columnsep=0.22in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[font=footnotesize,labelfont=bf,skip=3pt]{caption}
+\usepackage[hidelinks,colorlinks=true,linkcolor=blue!60!black,citecolor=teal!60!black,urlcolor=blue!65!black]{hyperref}
+
+% Float & section spacing parameters tuned for double-column systems reports (zero trailing float pages)
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.82}
+\renewcommand{\dbltopfraction}{0.92}
+\renewcommand{\dblfloatpagefraction}{0.82}
+\setcounter{topnumber}{3}
+\setcounter{dbltopnumber}{2}
+\setcounter{totalnumber}{4}
+
+\makeatletter
+\renewcommand\section{\@startsection {section}{1}{\z@}%
+  {-1.9ex \@plus -0.5ex \@minus -0.2ex}%
+  {0.9ex \@plus 0.2ex}%
+  {\normalfont\large\bfseries}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}%
+  {-1.4ex \@plus -0.3ex \@minus -0.2ex}%
+  {0.6ex \@plus 0.15ex}%
+  {\normalfont\normalsize\bfseries}}
+\makeatother
+
+% Author & Affiliation Macros (edit here before arXiv / conference submission if needed)
+\newcommand{\PaperTitle}{Breaking the Single-Accelerator Roofline on Unified Memory:\\Zero-Copy GPU--ANE Co-Scheduling, Scale-Equivariant FP16 Decoding,\\and Flash-Tiered Diffusion Inference on Apple Silicon}
+\newcommand{\PaperAuthor}{Tianjie Liu}
+\newcommand{\PaperAffiliation}{\texttt{mlx-het-turbo} Open Source Project}
+\newcommand{\PaperRepo}{\url{https://github.com/LiuTianjie/mlx-het-turbo}}
+\newcommand{\PaperEmail}{\href{mailto:liu28719976@gmail.com}{\texttt{liu28719976@gmail.com}}}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+
+\setlength{\emergencystretch}{2.0em}
+\setlength{\textfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\dblfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\abovedisplayskip}{5pt plus 1.5pt minus 1.5pt}
+\setlength{\belowdisplayskip}{5pt plus 1.5pt minus 1.5pt}
+\setlist[itemize]{leftmargin=1.25em,itemsep=1pt,topsep=2pt,parsep=0pt}
+\setlist[enumerate]{leftmargin=1.4em,itemsep=1pt,topsep=2pt,parsep=0pt}
+
+\title{\vspace{-1.1em}\textbf{\Large \PaperTitle}\vspace{-0.2em}}
+\author{
+  \textbf{\PaperAuthor}\\
+  \PaperAffiliation\\
+  {\small \PaperEmail \quad $\cdot$ \quad \PaperRepo}
+  \vspace{-0.8em}
+}
+\date{}
+
+\begin{document}
+\fontsize{9.2}{10.75}\selectfont
+\maketitle
+
+\begin{abstract}
+Deploying 6B--7B Diffusion Transformers (DiTs) locally on Unified Memory Architecture (UMA) systems is widely assumed to be bounded by the single-GPU compute ceiling or forced into aggressive spatial/quantization approximations when physical memory is constrained. Through hardware-level profiling on Apple Silicon, we identify four structural bottlenecks in existing UMA diffusion engines: (1) an arithmetic dequantization wall in group-wise 8-bit (\texttt{q8}) linear kernels that degrades GPU throughput by $43\%$ at high spatial token counts ($S=4096$); (2) cross-process XPC serialization copies in standard CoreML \texttt{MLMultiArray} dispatch that throttle Apple Neural Engine (ANE) efficiency; (3) idle 4B--8B text-encoder residency that collides with DiT working sets to trigger XNU \texttt{VM Compressor} thrashing and SSD swap; and (4) dynamic-range overflow ($\max|x| = 3.45\times 10^5 > 65{,}504$) in 3D/spatial variational autoencoders (VAEs) under IEEE-754 \texttt{binary16}.
+
+We present \texttt{mlx-het-turbo}, a heterogeneous inference engine that co-schedules Metal \texttt{simdgroup\_matrix} GPU cores, a zero-copy \texttt{IOSurface}-backed CoreML ANE runtime, and read-only NVMe sequential streaming. First, by binding \texttt{CVPixelBuffer} shared physical pages with \texttt{MLPredictionOptions.outputBackings} and modulo-$K$ independent serial ring prefetchers, we raise single-layer ANE \texttt{Conv1x1} throughput to \textbf{7.32 TFLOPS} ($1.45\times$ over XPC, zero bit mismatches) and achieve \textbf{12.39 TFLOPS} sustained heterogeneous layer throughput on a 36\,GB Apple M3 Max---\textbf{$1.30\times$ above the 30-core GPU's 9.45 TFLOPS physical ceiling}. Second, we prove an exact radix-2 exponent-shifted scale equivariance ($\alpha = 2^{-5}$) for homogeneous \texttt{RMSNorm} VAEs that subtracts 5 bits from normal FP16 exponents without mantissa rounding, eliminating overflow while achieving \textbf{61.31\,dB PSNR / 0.9998 SSIM} vs.\ FP32. Third, 4-layer \texttt{MADV\_SEQUENTIAL} NVMe text streaming reduces transient text memory from $+8.8$\,GB to $+0.88$\,GB with \textbf{zero SSD writes} and \textbf{zero kernel swapouts}, unlocking in-place \texttt{Dense BF16} DiT execution ($1.77\times$ faster than \texttt{q8}). Across $512^2$--$1024^2$ synthesis on \texttt{Z-Image-Turbo} (6B) and \texttt{Qwen-Image-2.1-Turbo} (7B), \texttt{mlx-het-turbo} delivers \textbf{$1.45\times$--$9.97\times$ end-to-end speedups} alongside a complete post-mortem of 13 falsified systems hypotheses.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Flow-matching Diffusion Transformers (DiTs) in the 6B--12B parameter regime~\cite{peebles2023dit,esser2024sd3} have established state-of-the-art visual generation fidelity, and recent trajectory-distilled models such as \texttt{Z-Image-Turbo} (6.0B DiT + \texttt{Qwen3-4B}) and \texttt{Qwen-Image-2.1-Turbo} (7.0B DiT + \texttt{Qwen3-VL}) reduce sampling schedules to 4--9 denoising steps. At the same time, Apple Silicon's Unified Memory Architecture (UMA) connects high-throughput Metal GPUs, a dedicated 16- or 32-core Apple Neural Engine (ANE), CPU Apple Matrix Coprocessors (AMX), and multi-GB/s NVMe flash controllers to a single coherent physical address space. In principle, UMA should serve as an ideal substrate for heterogeneous generative inference without PCIe host-device copy bottlenecks.
+
+In practice, however, contemporary local diffusion runtimes on Apple Silicon---most notably MLX-based frameworks~\cite{hannun2023mlx,strand2024mflux} and standalone CoreML pipelines~\cite{apple2022coremlsd}---treat the SoC as a single-accelerator system. Frameworks either bind the entire pipeline to the Metal GPU (leaving the 16/32-core ANE completely dark during denoising) or offload monolithic UNet/DiT subgraphs to CoreML at the cost of rigid static compilation, multi-minute startup delays, and severe cross-process XPC buffer copies. Worse, techniques imported uncritically from discrete CUDA GPUs often backfire on UMA. Through cycle- and stage-level telemetry across 6B--7B DiT pipelines, we uncover four fundamental systems walls:
+
+\begin{enumerate}
+  \item \textbf{The \texttt{q8} Dequantization ALU Wall at High Token Counts:} To fit 6B--7B DiTs alongside text encoders in 16--36\,GB UMA, existing engines default to 8-bit group-quantized weights (\texttt{QuantizedLinear}, $\text{group\_size}=64$). While memory-saving for batch-1 LLM token decoding ($S=1$), DiT denoising processes $S \in [1024, 4096]$ tokens per layer. Our 32-layer cold-DRAM sweeps reveal that per-tile \texttt{uint32} bit-unpacking and affine scale-bias fused multiply-adds saturate GPU execution-unit registers, collapsing throughput from $8.2$\,TFLOPS in small cached shapes to \textbf{5.06\,TFLOPS} at $S=4096$ ($54\%$ of the GPU ceiling).
+  \item \textbf{CoreML XPC Serialization and \texttt{aned} IPC Contention:} Naively invoking CoreML \texttt{MLMultiArray} operators from Python/Swift copies FP16 activations across XPC boundaries into the \texttt{aned} system daemon on each layer call, capping ANE throughput at $5.85$\,TFLOPS. Furthermore, attempting to overlap \texttt{MLModel} loading across concurrent background threads triggers severe latency regressions ($0.937\,\text{s} \to 1.534\,\text{s}$) due to an undocumented global model-load IPC lock inside \texttt{aned}.
+  \item \textbf{Idle Text-Encoder Residency and XNU Compressor Thrashing:} Keeping a 4.3--8.8\,GB VLM/LLM text encoder resident in Metal buffers throughout DiT denoising and high-resolution VAE decoding pushes total working sets on 36\,GB machines to $28.4$\,GB---crossing macOS's wired/safe working-set limit ($28.1$\,GB), triggering up to $14$\,GB of XNU \texttt{VM Compressor} activity, and stalling subsequent kernel launches.
+  \item \textbf{IEEE-754 \texttt{binary16} Overflow in High-Resolution VAEs:} Running spatial/3D causal VAEs in native \texttt{NHWC} FP16 eliminates $30+$ \texttt{NCHW}$\leftrightarrow$\texttt{NHWC} transposes, but activation profiling exposes latent residual magnitudes reaching $345{,}351$ ($3.45\times 10^5$) in \texttt{Qwen21VAE} \texttt{up\_blocks[3..4]} at $1024^2$---exceeding the FP16 maximum ($65{,}504$) and corrupting images with \texttt{Inf/NaN} black patches, whereas falling back to 7-bit-mantissa \texttt{bfloat16} sacrifices $\sim 10$\,dB PSNR.
+\end{enumerate}
+
+To break through these barriers without altering model weights or degrading visual fidelity, we design and open-source \textbf{\texttt{mlx-het-turbo}}, a first-principles heterogeneous diffusion engine for Apple Silicon. Rather than viewing GPU, ANE, DRAM, and NVMe in isolation, \texttt{mlx-het-turbo} formulates DiT inference as a coupled co-scheduling and numerical equivariance problem across the entire SoC hierarchy:
+
+\begin{itemize}
+  \item \textbf{Zero-Copy \texttt{IOSurface} GPU--ANE Co-Execution (\S\ref{sec:het}):} We build a native Swift/C bridge (\texttt{libhet\_ane}) that backs CoreML inputs and outputs with \texttt{CVPixelBuffer} (\texttt{kCVPixelFormatType\_OneComponent16Half}) shared \texttt{IOSurface} pages and \texttt{outputBackings}, enabling direct ANE DMA into unified memory pointers wrapped zero-copy by MLX. Combined with GPU-first \texttt{mx.async\_eval} dispatch, independent per-pool serial ring prefetchers, and cold-DRAM Nash-equilibrium token partitioning, a single M3 Max sustains \textbf{12.39\,TFLOPS} ($1.30\times$ above its single-GPU physical limit).
+  \item \textbf{Algebraic Graph Pruning and In-Place \texttt{Dense BF16} Views (\S\ref{sec:graph}):} We fuse projections in-place into zero-duplicate-RAM \texttt{Dense BF16} views driving hardware \texttt{simdgroup\_matrix} units at \textbf{8.95\,TFLOPS} ($1.77\times$ over \texttt{q8}), pair closure-captured \texttt{shapeless=True} SDPA graphs ($0.00$\,ms prompt-length recompilation) with custom Metal \texttt{QK-Norm+RoPE} kernels ($7.7\times$), and prove zero-bit-error final-layer dead caption pruning.
+  \item \textbf{Bit-Exact Exponent-Shifted Scale Equivariance (\S\ref{sec:vae}):} Exploiting the positive homogeneity of \texttt{RMSNorm}, we prove that injecting an exact radix-2 factor $\alpha = 2^{-5}$ across late VAE upsampling stages performs a lossless 5-bit FP16 exponent subtraction that preserves all 10 mantissa bits and cancels identically in \texttt{norm\_out}, achieving \textbf{61.31\,dB PSNR / 0.9998 SSIM} relative to FP32.
+  \item \textbf{Zero-Write NVMe Sliding-Window Tiering (\S\ref{sec:flash}):} Inspired by flash-tiered LLM inference~\cite{alizadeh2024llmflash} but eliminating custom weight repackaging and runtime SSD writes ($0$\,bytes TBW wear), we issue read-only \texttt{MADV\_SEQUENTIAL | MADV\_WILLNEED} hints over contiguous \texttt{.safetensors} shards ($\sim 6.5$\,GB/s) and evaluate text encoders in 4-layer sliding windows ($+0.88$\,GB peak, $0.00$\,GB during DiT), guaranteeing \textbf{0 kernel swapouts} and auto-scaling across 16\,GB Mac minis to 512\,GB Ultra workstations.
+  \item \textbf{Rigorous Evaluation and 13 Falsified Hypotheses (\S\ref{sec:eval}):} Beyond reporting $1.45\times$--$9.97\times$ end-to-end speedups across \texttt{Z-Image-Turbo} and \texttt{Qwen-Image-2.1-Turbo}, we document 13 plausible systems hypotheses---including 3-way \texttt{GPU+ANE+AMX} co-execution and hot-SLC slice tuning---that were quantitatively falsified on real silicon.
+\end{itemize}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.86\textwidth]{figures/fig1_roofline.pdf}
+  \caption{\textbf{Silicon Roofline Characterization on Apple M3 Max (30-Core GPU, 16-Core ANE, 36\,GB UMA).} (a) Sustained throughput across isolated and cross-layer workloads: concurrent \texttt{Metal BF16 + IOSurface ANE} achieves \textbf{12.39\,TFLOPS} ($99.80$\,ms/layer), breaking the 30-core GPU's $9.45$\,TFLOPS physical ceiling by $1.30\times$. (b) In 32-layer cold-DRAM sweeps, \texttt{Packed Q8} ($\text{group}=64$) hits a register/ALU dequantization wall at large sequence lengths ($5.06$\,TFLOPS at $S=4096$), whereas in-place \texttt{Dense BF16} sustains $8.95$\,TFLOPS ($1.77\times$ faster) and unlocks $2.45\times$ total heterogeneous layer speedup.}
+  \label{fig:roofline}
+\end{figure*}
+
+\section{Silicon Roofline Characterization on Apple M3 Max}
+\label{sec:roofline}
+
+Optimization guided by intuition from discrete GPUs frequently misidentifies bottlenecks on Unified Memory SoCs. Before modifying model execution paths, we calibrate the physical compute ceilings, memory-hierarchy effects, and multi-accelerator power contention of our primary evaluation platform: an Apple M3 Max (\texttt{applegpu\_g15s}, 14-core CPU with 10 P-cores + 4 E-cores and dual AMX units, 30-core Metal GPU, 16-core ANE, 36\,GB LPDDR5X UMA with a $28.1$\,GB macOS recommended wired working set, and internal NVMe SSD delivering $\sim 6.5$\,GB/s sequential read bandwidth). Table~\ref{tab:roofline} and Figure~\ref{fig:roofline} summarize the calibrated micro-benchmarks.
+
+\begin{table}[t]
+  \centering
+  \caption{Calibrated silicon roofline micro-benchmarks on Apple M3 Max (30-core GPU, 16-core ANE, 36\,GB UMA).}
+  \label{tab:roofline}
+  \resizebox{\columnwidth}{!}{%
+  \begin{tabular}{@{}llrr@{}}
+    \toprule
+    \textbf{Compute Path / Kernel} & \textbf{Workload} & \textbf{Latency} & \textbf{TFLOPS} \\
+    \midrule
+    MPSGraph FP16 Ceiling & $4096^3$ GEMM & $14.54$\,ms & $9.45$ \\
+    MLX \texttt{bf16/fp16} GEMM & $4096^3$ GEMM & $14.58$\,ms & \textbf{9.42} \\
+    MLX \texttt{Dense BF16} (32L) & QKV+FFN ($S{=}4096$) & $183.82$\,ms & \textbf{8.95} \\
+    MLX \texttt{Packed Q8} (32L) & QKV+FFN ($S{=}4096$) & $325.22$\,ms & $5.06$ \\
+    ANE XPC \texttt{MLMultiArray} & Conv1x1 ($S{=}896$) & $17.87$\,ms & $5.85$ \\
+    ANE Zero-Copy \texttt{IOSurface} & Conv1x1 ($S{=}896$) & $12.29$\,ms & \textbf{7.32} \\
+    CPU 10P + $2\times$ AMX (\texttt{sgemm}) & FFN ($S{=}320$) & $47.60$\,ms & $2.03$ \\
+    \midrule
+    \textbf{GPU BF16 + ANE Concurrent} & \textbf{FFN ($S{=}4096$)} & \textbf{99.80\,ms} & \textbf{12.39} \\
+    \bottomrule
+  \end{tabular}%
+  }
+\end{table}
+
+\subsection{GPU Ceiling vs.\ The \texorpdfstring{\texttt{q8}}{q8} Dequantization Wall}
+On an isolated $4096\times 4096\times 4096$ matrix multiplication ($137.44$\,GFLOPs), MLX \texttt{bfloat16} and \texttt{float16} kernels complete in $14.58$\,ms, achieving \textbf{9.42\,TFLOPS}---within $0.3\%$ of Apple MPSGraph's $9.45$\,TFLOPS hardware ceiling for the 30-core GPU. However, single-layer loops keep $100$--$300$\,MB weight matrices warm inside the SoC's System Level Cache (SLC) and GPU L2 cache. To reflect real DiT execution, we stream through all 32 distinct transformer layers of \texttt{Qwen-Image-2.1-Turbo} ($D=4096$, $D_{\text{qkv}}=12288$, $D_{\text{ffn}}=12288$), reading $11.5$\,GB (\texttt{BF16}) or $6.2$\,GB (\texttt{q8}) of cold DRAM weights per step.
+
+At $S=4096$ ($1024\times 1024$ latent grid with $16\times$ patchification), the operational intensity of a linear projection $X W^\top$ ($X \in \mathbb{R}^{S\times C_{\text{in}}}, W \in \mathbb{R}^{C_{\text{out}}\times C_{\text{in}}}$) in \texttt{BF16} is:
+\begin{equation}
+  \mathcal{I}_{\text{bf16}} = \frac{2 S C_{\text{in}} C_{\text{out}}}{2(S C_{\text{in}} + C_{\text{in}} C_{\text{out}} + S C_{\text{out}})} \approx 1365\;\text{FLOPs/Byte},
+\end{equation}
+which sits an order of magnitude above the M3 Max ridge point ($\sim 31.5$\,FLOPs/Byte at $300$\,GB/s DRAM bandwidth). Consequently, the 32-layer \texttt{Dense BF16} sweep is strictly compute-bound and sustains \textbf{8.95\,TFLOPS} ($183.82$\,ms/layer, $94.7\%$ of the isolated ceiling).
+
+Counter-intuitively, MLX's \texttt{QuantizedLinear} (\texttt{bits=8, group\_size=64}) drops to \textbf{5.06\,TFLOPS} ($325.22$\,ms/layer) on the exact same 32-layer sweep---making \texttt{Dense BF16} \textbf{$1.77\times$ faster} despite transferring $1.85\times$ more weight bytes from DRAM. The root cause is microarchitectural: in compute-bound large-$S$ tiles, \texttt{q8} kernels cannot feed \texttt{simdgroup\_matrix} units directly from memory. Every threadgroup must unpack four 8-bit integers per \texttt{uint32} word, convert to floating-point, broadcast per-64-element affine $(\text{scale}, \text{bias})$ pairs, and execute $\tilde{w} = s \cdot w_{q8} + b$ in vector ALUs before matrix accumulation. As $S$ grows from $1024$ ($512^2$) to $2304$ ($768^2$) and $4096$ ($1024^2$), register pressure and ALU instruction issue slots bottleneck tile throughput, yielding cross-layer \texttt{BF16}-over-\texttt{q8} speedups of $1.17\times$, $1.38\times$, and $1.77\times$, respectively (Figure~\ref{fig:roofline}b).
+
+\subsection{ANE XPC Penalty and 2-Way vs.\ 3-Way Power Walls}
+Mapping dense projections to $1\times 1$ convolutions (\texttt{Conv1x1}) with linear \texttt{INT8} weights and \texttt{FP16} activations targets the 16-core ANE's native tensor format $(1, C, 1, S)$. Yet standard CoreML \texttt{MLMultiArray} calls achieve only $5.85$\,TFLOPS ($17.87$\,ms at $S=896$, $4096\to 12288$) because \texttt{CoreML.framework} serializes heap buffers over XPC into \texttt{aned}. Eliminating XPC copies via shared \texttt{IOSurface} pages (\S\ref{sec:het}) lowers latency to $12.29$\,ms---\textbf{7.32\,TFLOPS} ($1.45\times$ speedup).
+
+When co-scheduling a single \texttt{Qwen-2.1} SwiGLU FFN layer ($4096\to 12288\to 4096$, $1.237$\,TFLOPs at $S=4096$) across Metal GPU ($S_{\text{gpu}}=2880$) and \texttt{IOSurface} ANE ($S_{\text{ane}}=1216$, or grid-searched $1536$), latency falls from $129.99$\,ms (GPU solo) to \textbf{99.80\,ms}, reaching \textbf{12.39\,TFLOPS} ($1.30\times$ above the GPU physical limit). Crucially, we also tested \emph{3-way} concurrency (\texttt{bench\_3way\_amx.swift}) by adding 10 P-cores + $2\times$ AMX via Accelerate \texttt{cblas\_sgemm} ($2.03$\,TFLOPS solo). Firing GPU + ANE + AMX simultaneously at $S=2304$ yielded $88.7$\,ms vs.\ $89.5$\,ms for 2-way GPU + ANE (a negligible $1.01\times$ gain): lighting up AMX draws $\sim 18$\,W of CPU package power and streams $604$\,MB/layer of FP32 weights across UMA, throttling GPU clock residency under the SoC thermal/power envelope. In contrast, the 16-core ANE consumes only $\sim 4$--$5$\,W and reads $4\times$ smaller \texttt{INT8} weights from dedicated SRAM tiles, making \textbf{2-way GPU + ANE} the strict Pareto optimum on Apple Silicon.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.86\textwidth]{figures/fig2_coschedule_nash.pdf}
+  \caption{\textbf{Zero-Copy Heterogeneous Co-Execution and Cross-Layer Nash Equilibrium.} (a) Intra-layer execution timeline: Python/MLX dispatches GPU kernels \emph{first} via \texttt{mx.async\_eval} before submitting \texttt{IOSurface} ANE work, while dedicated per-pool serial queues prefetch layer $(i+W)\bmod N$ asynchronously without colliding on \texttt{aned}'s global model-load IPC lock. (b) On \texttt{Z-Image-Turbo} ($768^2$), single-layer hot-SLC micro-benchmarks falsely favor $s_{\text{ane}}=448$, and non-zero GPU slice offsets (\texttt{[s\_a:]}) incur $+3.84$\,GB/step materialization copies ($3.42$\,s/step); true 30-layer cold-DRAM sweeps with offset-0 GPU views (\texttt{[:s\_g]}) reach Nash equilibrium at $s_{\text{ane}}=704$ (\textbf{2.80\,s/step}).}
+  \label{fig:coschedule}
+\end{figure*}
+
+\section{Zero-Copy GPU--ANE Co-Scheduling and Graph Co-Design}
+\label{sec:het}
+
+Translating isolated micro-benchmark gains into end-to-end 30- and 32-layer DiT speedups requires eliminating four runtime overheads: inter-process buffer copies, host submission bubbles, wired kernel-memory bloat across 60--64 compiled ANE models, and graph-compilation stalls.
+
+\subsection{Zero-Copy \texorpdfstring{\texttt{IOSurface} (\texttt{CVPixelBuffer} + \texttt{outputBackings})}{IOSurface (CVPixelBuffer + outputBackings)}}
+In \texttt{ane\_ffn\_bridge.swift}, we construct a native Swift shared library (\texttt{libhet\_ane.dylib}) invoked via Python \texttt{ctypes}. For each enumerated token slice $s_{\text{ane}} \in \{320, 448, 704, 960, 1216\}$ (FFN) and $\{384, 576, 896, 1152, 1536\}$ (QKV), the pool allocates persistent input and output \texttt{CVPixelBuffer} instances backed by kernel \texttt{IOSurface} shared physical memory pages (\texttt{kCVPixelBuffer\allowbreak IOSurface\allowbreak PropertiesKey}) using half-precision single-component format \texttt{kCVPixelFormatType\_\allowbreak OneComponent16Half} of dimensions $(W = s_{\text{ane}}, H = C)$.
+
+Both pixel buffers are wrapped into \texttt{MLMultiArray(\allowbreak pixelBuffer:\allowbreak shape:)} with rank-4 ANE tensor shape $[1, C, 1, s_{\text{ane}}]$, and the output array is bound to \texttt{MLPredictionOptions.\allowbreak outputBackings = ["y": outArr]}. Because \texttt{IOSurface} pages are wired into a kernel-managed Mach memory object mapped simultaneously into the user process and \texttt{aned}, the ANE DMA engine reads inputs and writes outputs directly into physical UMA pages without XPC serialization. Upon completion (\texttt{waitIOSurface}), Swift locks the output base address read-only (\texttt{CVPixelBuffer\allowbreak LockBaseAddress}) and returns the raw \texttt{UInt16} pointer and row stride (\texttt{CVPixelBuffer\allowbreak GetBytesPerRow} / 2, handling 64-byte IOSurface row-alignment padding) to Python, which constructs \texttt{mx.array} directly from the locked memory view before unlocking. Bit-level verification against standard \texttt{MLMultiArray} across $11{,}010{,}048$ FP16 elements confirms \textbf{0 bit mismatches}.
+
+To protect \texttt{Z-Image-Turbo}'s Layer 0 SwiGLU FFN---whose unscaled intermediate activations reach $\max |y| = 1.08\times 10^6$ and would overflow FP16 \texttt{IOSurface} output buffers---we fold a static headroom factor $\eta^{-1} = 1/64$ into the exported $W_3$ convolution weights ($1.08\times 10^6 / 64 = 16{,}896 < 65{,}504$) and multiply the ANE slice by $\eta = 64.0$ inside the fused GPU residual kernel.
+
+\subsection{GPU-First Dispatch and \texorpdfstring{Modulo-$K$}{Modulo-K} Serial Ring Prefetching}
+Submitting CoreML predictions before launching Metal GPU kernels exposes $0.4$--$0.8$\,ms of CPU/driver preparation latency per operator ($50$\,ms/step across 64 operators). As illustrated in Figure~\ref{fig:coschedule}a, \texttt{mlx-het-turbo} enforces a strict \emph{GPU-first} protocol on every layer $i \in [0, N-1]$:
+\begin{enumerate}
+  \item \textbf{Async GPU Launch:} Enqueue compiled GPU \texttt{QKV} (plus fused \texttt{QK-Norm+RoPE}) on prefix tokens $[0 : s_{\text{gpu}})$ via \texttt{mx.async\_eval}, immediately starting Metal command-buffer execution in the background.
+  \item \textbf{Concurrent ANE DMA:} Copy contiguous transposed suffix tokens $[s_{\text{gpu}} : S)$ into \texttt{pbIn} and dispatch \texttt{model.prediction} asynchronously onto \texttt{aneQueue} (\texttt{.userInteractive}).
+  \item \textbf{Explicit Stream Handshake:} Call \texttt{wait\_iosurface\_mx} followed immediately by an explicit \texttt{mx.eval} on the async GPU outputs. Omitting this explicit handshake causes MLX's default stream to stall behind ANE completion before scheduling downstream kernels, degrading $768^2$ step time from $2.98$\,s to $4.08$\,s (Hypothesis \#5).
+\end{enumerate}
+
+Pinning all 60--64 compiled \texttt{INT8} QKV and FFN \texttt{.mlmodelc} operators in \texttt{aned} simultaneously wires $\sim 12$\,GB of kernel memory, starving the GPU on 16--36\,GB Macs. Instead, \texttt{ANEFFNPool} maintains a sliding ring window of size $W \in \{2, 3, 4\}$ ($\sim 1.2$--$1.5$\,GB wired RAM). Immediately after layer $i$ finishes on \texttt{aneQueue}, \texttt{scheduleSlide} releases \texttt{models[i] = nil} and enqueues \texttt{MLModel(contentsOf:)} for layer $(i + W) \bmod N$. Crucially, our experiments uncovered a subtle OS lock constraint inside \texttt{aned}:
+\begin{itemize}
+  \item Making \texttt{prefetchQueue} \emph{concurrent} (\texttt{.concurrent}) degraded a 30-layer ANE sweep from \textbf{0.937\,s} to \textbf{1.534\,s} because \texttt{aned} serializes \texttt{MLModel} instantiation behind a global IPC lock that contenders hold while blocking active \texttt{prediction} threads (Hypothesis \#3).
+  \item Conversely, multiplexing both QKV and FFN pools onto a \emph{single} shared serial queue degraded the sweep to \textbf{1.736\,s} due to head-of-line blocking between QKV and FFN loads (Hypothesis \#4).
+\end{itemize}
+Assigning \emph{one dedicated serial \texttt{DispatchQueue} per pool} (\texttt{.userInitiated}) eliminates both lock thrashing and cross-pool head-of-line blocking, hiding $>96\%$ of model rotation latency on 36\,GB Macs (while 64\,GB+ Ultra systems set $W = N$ for zero-rotation residency).
+
+\subsection{Cold-DRAM Nash Partitioning and Zero-Offset Slicing}
+\label{sec:nash}
+Given sequence length $S$, let $s_{\text{ane}}$ tokens run on ANE and $s_{\text{gpu}} = S - s_{\text{ane}}$ run on Metal GPU. Latency is minimized at the Nash equilibrium where parallel branches finish simultaneously:
+\begin{equation}
+  T_{\text{gpu}}^{\text{cold}}(S - s_{\text{ane}}^\star) \;\approx\; T_{\text{host\_sub}} + T_{\text{ane}}^{\text{iosurf}}(s_{\text{ane}}^\star).
+\end{equation}
+A critical systems pitfall (Hypothesis \#13, Figure~\ref{fig:coschedule}b) arises if $s_{\text{ane}}^\star$ is calibrated using single-layer micro-benchmarks. In a 1-layer loop on \texttt{Z-Image-Turbo} ($D=3840, M=10240$), the layer's $236$\,MB \texttt{BF16} weights remain hot in the M3 Max's SLC/L2 cache, inflating GPU speed by $\sim 20\%$ and suggesting a small ANE slice ($s_{\text{ane}} = 448$). During real 30-layer denoising, however, streaming $9.8$\,GB of \texttt{BF16} weights per step evicts the SLC every layer, slowing the GPU branch while the ANE reads $4\times$ smaller \texttt{INT8} weights at constant throughput. Simultaneously, placing the ANE slice at the prefix (\texttt{ain[:, :s\_ane, :]}) forces the GPU slice (\texttt{ain[:, s\_ane:, :]}) onto a non-zero row offset; inside multi-output \texttt{@mx.compile} graphs, MLX materializes contiguous copies of non-zero-offset slices, silently writing an extra \textbf{3.84\,GB/step} to DRAM ($3.15$--$3.68$\,s/step). Keeping the GPU on zero-offset prefix views \texttt{ain[:, :s\_gpu, :]} (zero-copy pointer reuse) and assigning the suffix \texttt{[s\_gpu:]} to ANE establishes true cold-DRAM equilibria at $(s_{\text{ane}}^{\text{qkv}}, s_{\text{ane}}^{\text{ffn}}) = (896, 704)$ for $768^2$ (\textbf{2.80\,s/step}) and $(1536, 1216)$ for $1024^2$ (\textbf{5.32\,s/step}). For $S < 1536$ ($512^2$, where GPU \texttt{BF16} takes only $48$\,ms/layer), the 60 cross-device sync barriers exceed ANE offload savings ($1.97$\,s vs.\ $1.48$\,s/step, Hypothesis \#6), so the router automatically selects pure fused \texttt{BF16} GPU execution.
+
+\subsection{In-Place \texorpdfstring{\texttt{Dense BF16}, \texttt{shapeless}}{Dense BF16, shapeless} Graphs, and Layer-29 Pruning}
+\label{sec:graph}
+To unlock the $1.77\times$ \texttt{Dense BF16} advantage without doubling RAM during initialization, \texttt{qwen21\_ane\_ffn.py} and \texttt{zimage\_ane.py} unpack \texttt{QuantizedLinear} layers \emph{in-place} four blocks at a time: $W_{\text{bf16}} = \text{dequantize}(W_{q8}, s, b)$ is concatenated into fused $W_{\text{qkv}}$ and $W_{\text{gate\_up}}$ matrices, immediately evaluated, and split back via zero-copy views (\texttt{make\_linear\_view}) onto the parent module attributes before calling \texttt{gc.collect(); mx.clear\_cache()}, resulting in \textbf{0 bytes of duplicate weight residency}. We complement this with four graph-level optimizations:
+\begin{enumerate}
+  \item \textbf{Closure-Captured \texttt{shapeless} Compilation:} Passing weight tensors as explicit arguments to \texttt{@mx.compile} prevents constant folding and adds $+340$\,ms/step of metadata binding overhead; capturing weights in closures while compiling cross-attention SDPA with \texttt{shapeless=True} yields \textbf{0.00\,ms recompilation} across arbitrary prompt token lengths.
+  \item \textbf{Custom Metal Fused \texttt{QK-Norm+RoPE} Kernel:} For \texttt{Z-Image-Turbo} ($H=30, D_h=128, \epsilon=10^{-5}$), a custom \texttt{mx.fast.metal\_kernel} fuses per-head \texttt{simd\_sum} \texttt{RMSNorm}, \texttt{precise::rsqrt}, rotary embeddings, and head-major transpose $[B, L, H\cdot D_h] \to [B, H, L, D_h]$ in a single register pass ($7.7\times$ faster than eager ops).
+  \item \textbf{Stacked 30-Layer \texttt{BF16 adaLN} Precomputation:} Stacking all 30 \texttt{adaLN\_modulation} matrices into $W_{\text{adaln}} \in \mathbb{R}^{(30\cdot 4D)\times D_t}$ computes all 120 scale/gate vectors in a single step-prologue GEMM, eliminating 30 per-layer synchronization boundaries.
+\end{enumerate}
+
+\begin{proposition}[Zero-Bit-Error Final-Layer Caption Pruning]
+\label{prop:prune}
+Let $U^{(L-1)} = [X^{(L-1)} \,\|\, C^{(L-1)}] \in \mathbb{R}^{1\times (L_x + L_c)\times D}$ be the joint image-caption sequence entering the final DiT block $L-1$ (Layer 29 in \texttt{Z-Image-Turbo}), after which \texttt{unpatchify} discards indices $[L_x : L_x + L_c)$. Truncating the query tensor prior to scaled dot-product attention to $Q_x = Q_{[:, :, :L_x, :]}$ while retaining full keys and values $K_{[:, :, :L_x+L_c, :]}, V_{[:, :, :L_x+L_c, :]}$, and evaluating downstream \texttt{to\_out}, \texttt{RMSNorm}, \texttt{SwiGLU FFN}, and \texttt{FinalLayer} solely on $[:L_x]$, produces bit-identical output latents ($\| \hat{Z} - Z \|_\infty = 0$) while eliminating $\frac{L_c}{L_x + L_c}$ of final-block post-QKV FLOPs.
+\end{proposition}
+\begin{proof}
+In self-attention $O = \text{softmax}(Q K^\top / \sqrt{d_h}) V$, row $i \in [0, L_x)$ of $O$ depends exclusively on row $i$ of $Q$ and all $L_x + L_c$ rows of $K, V$; rows $[L_x, L_x + L_c)$ of $Q$ never enter the inner products or softmax normalizers of rows $[0, L_x)$. All subsequent final-block operators (\texttt{to\_out} projection, per-token \texttt{RMSNorm} over channel axis $-1$, token-wise \texttt{SwiGLU FFN}, residual gates, and \texttt{FinalLayer} \texttt{adaLN} + linear projection) act strictly point-wise across the sequence dimension without cross-token coupling. Because \texttt{unpatchify} indexes only $[:L_x]$, pruning $[L_x : L_x + L_c)$ at the SDPA query input preserves exact IEEE-754 bit identity on every output pixel.
+\end{proof}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.86\textwidth]{figures/fig4_vae_and_memory.pdf}
+  \caption{\textbf{Numerical Equivariance in High-Resolution VAEs and UMA Swap Governance.} (a) Peak tensor magnitudes across \texttt{Qwen21VAE} at $1024^2$: unscaled activations surge to $345{,}351$ in \texttt{up\_blocks[3..4]}, overflowing IEEE-754 FP16 ($65{,}504$). Injecting exact radix-2 scaling $\alpha = 2^{-5}$ keeps $\max|x| = 10{,}792$ via lossless 5-bit exponent subtraction and cancels identically in \texttt{RMSNorm} (\textbf{61.31\,dB PSNR / 0.9998 SSIM} vs.\ FP32). (b) 4-layer NVMe text streaming + staggered warmup caps $1024^2$ \texttt{Qwen-2.1} peak memory at $20.04$\,GB (well below the $28.1$\,GB safe wired limit), eliminating the $14$\,GB XNU \texttt{VM Compressor} spike with \textbf{0 swapouts}.}
+  \label{fig:vae_mem}
+\end{figure*}
+
+\section{Exponent-Shifted Scale Equivariance in FP16 VAEs}
+\label{sec:vae}
+
+In stock diffusion pipelines, high-resolution VAE decoding is a major secondary bottleneck ($14.3$\,s at $1024^2$ on \texttt{Qwen-Image-2.1} due to eager \texttt{FP32} \texttt{ChannelNorm} allocations and $30+$ \texttt{NCHW}$\leftrightarrow$\texttt{NHWC} full-frame transposes). Rewriting both \texttt{Qwen21VAE} and \texttt{ZImageVAE} in pure \texttt{NHWC} and folding \texttt{ChannelNorm} $y = \frac{x}{\sqrt{\sum_c x_c^2}} \sqrt{C} \odot \gamma = \frac{x}{\sqrt{\frac{1}{C}\sum_c x_c^2}} \odot \gamma$ into single-kernel \texttt{mx.fast.rms\_norm(x, gamma, 1e-12)} (and \texttt{GroupNorm(32)} into zero-FP32 \texttt{mx.fast.layer\_norm} with $\max\_\text{diff}=0.0$) cuts transpose traffic to zero, while 4-way query tiling in \texttt{ZImageVAE}'s mid-block attention ($S=16{,}384$ at $1024^2$) shrinks attention workspace from $1.6$\,GB to $268$\,MB (\textbf{52.31\,dB PSNR / 0.9989 SSIM} vs.\ FP32).
+
+However, dynamic-range telemetry on \texttt{Qwen21VAE} at $1024\times 1024$ reveals that cumulative residual additions across \texttt{up\_blocks[3..4]} drive feature magnitudes to $\max |x| = \mathbf{345{,}351}$ ($3.45\times 10^5$), exceeding the IEEE-754 \texttt{binary16} finite maximum ($65{,}504 = (2 - 2^{-10})\times 2^{15}$) and producing \texttt{Inf/NaN} black corruption (Figure~\ref{fig:vae_mem}a). Switching the decoder to \texttt{bfloat16} avoids overflow via its 8-bit exponent, but its 7-bit mantissa degrades reconstruction PSNR by $\sim 10$\,dB ($\sim 51$\,dB vs.\ $>61$\,dB). We resolve this dilemma algebraically without sacrificing a single mantissa bit.
+
+\begin{theorem}[Bit-Exact Exponent-Shifted Scale Equivariance in Homogeneous RMSNorm VAEs]
+\label{thm:vae}
+Consider the tail subgraph $\mathcal{G}_{3:K}$ of a residual decoder spanning stages $k \in \{3, \dots, K\}$ terminated by $\mathrm{RMSNorm}(x; \gamma, \epsilon) = \frac{x}{\sqrt{\frac{1}{C}\sum_{i=1}^C x_i^2 + \epsilon}} \odot \gamma$. Each residual block computes
+\begin{equation}
+  \begin{aligned}
+    \mathcal{R}_j(x) &= \mathcal{S}_j(x) + b_{j,2} + W_{j,2} * \phi\Big(\mathrm{RMSNorm}\big(W_{j,1} \\
+    &\quad * \phi(\mathrm{RMSNorm}(x; \gamma_{j,1}, \epsilon)) + b_{j,1};\, \gamma_{j,2}, \epsilon\big)\Big),
+  \end{aligned}
+\end{equation}
+where $\phi(u) = u \cdot \sigma(u)$ is SiLU and the shortcut $\mathcal{S}_j(x)$ is either $\mathrm{Identity}(x)$, $W_{j,s}*x + b_{j,s}$, or parameter-free spatial duplication $\mathrm{DupUp}(x)$, and upsamplers compute $\mathcal{U}_k(x, s) = (W_{k,u} * \mathrm{NearestUp}(x) + b_{k,u}) + s$. Let $\alpha = 2^{-m}$ with $m \in \mathbb{N}$ ($m=5, \alpha = 1/32$). Define the modified subgraph $\tilde{\mathcal{G}}_{3:K}$ by scaling the entry tensor $\tilde{x}^{(3)} = \alpha x^{(3)}$ and pre-scaling solely the additive residual output parameters $\tilde{W}_{j,2} = \alpha W_{j,2}$, $\tilde{b}_{j,2} = \alpha b_{j,2}$ and shortcut/upsampler biases $\tilde{b}_{j,s} = \alpha b_{j,s}$, $\tilde{b}_{k,u} = \alpha b_{k,u}$ (leaving $\tilde{W}_{j,1}=W_{j,1}, \tilde{b}_{j,1}=b_{j,1}, \tilde{W}_{j,s}=W_{j,s}, \tilde{W}_{k,u}=W_{k,u}$ unchanged). Then:
+\begin{enumerate}
+  \item \textbf{Exact Inductive Homogeneity:} In exact arithmetic (modulo $\epsilon \to \alpha^2\epsilon$), every intermediate state satisfies $\tilde{x}^{(k)} = \alpha x^{(k)}$, bounding peak magnitude to $\max |\tilde{x}| = 2^{-5} \cdot 345{,}351 = 10{,}792.2 < 65{,}504$, and $\mathrm{RMSNorm}(\tilde{x}^{(K)}; \gamma_{\mathrm{out}}, \epsilon) = \frac{x^{(K)}}{\sqrt{\frac{1}{C}\sum_i (x_i^{(K)})^2 + 2^{2m}\epsilon}} \odot \gamma_{\mathrm{out}}$.
+  \item \textup{\textbf{Zero-Rounding IEEE-754 \texttt{binary16} Exponent Shift:}} For every normal \textup{\texttt{binary16}} float $v = (-1)^s \cdot 2^{e-15} \cdot (1 + f \cdot 2^{-10})$ with biased exponent $e \in [m+1, 30]$, multiplication by $\alpha = 2^{-m}$ produces $(-1)^s \cdot 2^{(e-m)-15} \cdot (1 + f \cdot 2^{-10})$, subtracting $m$ from the 5-bit exponent field with \textbf{zero mantissa rounding error} ($\mathrm{fl}_{16}(2^{-m} v) = 2^{-m} v$ identically) while retaining all 10 precision bits.
+\end{enumerate}
+\end{theorem}
+\begin{proof}
+\emph{Base case:} At stage $3$ entry, $\tilde{x} = \alpha x$ with $\alpha > 0$. Inside the first \texttt{RMSNorm} of $\mathcal{R}_j$:
+\begin{equation}
+  \begin{aligned}
+    \mathrm{RMSNorm}(\alpha x; \gamma_{j,1}, \epsilon)
+    &= \frac{\alpha x}{\sqrt{\frac{1}{C}\sum_{i=1}^C \alpha^2 x_i^2 + \epsilon}} \odot \gamma_{j,1} \\
+    &= \frac{x}{\sqrt{\frac{1}{C}\sum_{i=1}^C x_i^2 + \alpha^{-2}\epsilon}} \odot \gamma_{j,1}.
+  \end{aligned}
+\end{equation}
+In \texttt{Qwen21VAE}, $\epsilon = 10^{-12}$, so for $\alpha = 2^{-5}$, $\alpha^{-2}\epsilon = 1024 \times 10^{-12} \approx 1.02\times 10^{-9}$. Because active high-amplitude stages satisfy $\frac{1}{C}\sum_i x_i^2 \in [10^2, 10^{10}]$, the relative perturbation to the denominator is $< 10^{-11}$, which is eight orders of magnitude smaller than half an FP16 unit in the last place ($\frac{1}{2}\mathrm{ulp}_{16}(1) = 2^{-11} \approx 4.88\times 10^{-4}$). Hence the normalized activation entering $W_{j,1}$ is bit-identical to the unscaled trajectory, so $W_{j,1} * \phi(\cdot) + b_{j,1}$, the second \texttt{RMSNorm}, and $\phi(\cdot)$ remain completely unscaled ($O(1)$ dynamic range). Multiplying the second convolution output and bias by $\tilde{W}_{j,2} = \alpha W_{j,2}, \tilde{b}_{j,2} = \alpha b_{j,2}$ scales the residual branch by $\alpha$. Meanwhile, linear convolution shortcuts satisfy $W_{j,s}*(\alpha x) + \alpha b_{j,s} = \alpha(W_{j,s}*x + b_{j,s})$, identity/duplication shortcuts satisfy $\mathrm{DupUp}(\alpha x) = \alpha\mathrm{DupUp}(x)$, and upsamplers satisfy $(W_{k,u}*\mathrm{NearestUp}(\alpha x) + \alpha b_{k,u}) + \alpha s = \alpha \mathcal{U}_k(x, s)$. By induction, $\tilde{x}^{(K)} = \alpha x^{(K)}$ arrives at \texttt{norm\_out}, where $\alpha$ cancels identically in $\mathrm{RMSNorm}(\alpha x^{(K)}; \gamma_{\mathrm{out}}, \epsilon)$, restoring the exact unscaled feature distribution prior to \texttt{conv\_out}. Finally, because $\alpha = 2^{-5}$ is an exact integer power of the IEEE-754 radix $2$, any normal \texttt{binary16} operand with $|v| \ge 2^{-9} \approx 1.95\times 10^{-3}$ ($e \ge 6$) undergoes pure exponent subtraction $e' = e - 5 \ge 1$ with unchanged 10-bit significand $f$.
+\end{proof}
+
+Empirically, Theorem~\ref{thm:vae} eliminates 100\% of \texttt{Inf/NaN} overflows across $512^2$--$1024^2$ while achieving \textbf{61.31\,dB PSNR and 0.9998 SSIM} against full \texttt{FP32} decoding in $0.35$--$0.44$\,s ($512^2$) and $1.06$--$1.99$\,s ($1024^2$)---up to $13.5\times$ faster than stock \texttt{mflux} ($14.3$\,s at $1024^2$). Note also that compiling per-ResBlock kernels with explicit \texttt{mx.eval(x)} boundaries prevents lazy graph accumulation of $256$--$512$\,MB feature maps (omitting \texttt{mx.eval} bloats $768^2$ VAE latency from $0.77$\,s to $3.33$\,s due to IOMMU page-table thrashing; Hypothesis \#9).
+
+\section{Page-Cache-Aware NVMe--DRAM--SRAM Tiering}
+\label{sec:flash}
+
+On a 36\,GB Apple Silicon machine, simultaneously holding a $14$\,GB \texttt{Dense BF16} DiT, an $8.8$\,GB \texttt{Qwen3-VL} text encoder (or $4.3$\,GB \texttt{Qwen3-4B}), a $1.5$\,GB wired ANE pool, and $3$--$4$\,GB of Metal intermediate buffers exceeds the $28.1$\,GB safe working set, triggering severe OS memory compression and SSD swap. Yet text conditioning executes \emph{only once} per novel prompt prior to denoising.
+
+\subsection{Zero-Write 4-Layer Sequential NVMe Text Streaming}
+In \texttt{ssd\_flash.py}, we decouple text conditioning from DiT residency along the temporal axis without incurring SSD wear:
+\begin{enumerate}
+  \item \textbf{Zero Runtime Writes \& Contiguous Prefetching:} Unlike offloading schemes that spill intermediate tensors to swapfiles or repackage weights into thousands of small per-neuron files, \texttt{advise\_sequential\_safetensors} opens existing multi-GB \texttt{.safetensors} shards read-only and issues \texttt{madvise(MADV\_SEQUENTIAL)} plus a $512$\,MB \texttt{MADV\_WILLNEED} lead-in hint. This engages XNU's hardware NVMe sequential prefetcher ($\sim 6.5$\,GB/s on M3 Max) with \textbf{0 bytes written to flash (0 TBW wear)} and zero extra disk footprint.
+  \item \textbf{4-Layer Sliding-Window Evaluation:} After lazy descriptor mapping ($20$--$25$\,ms), token embeddings are computed and \texttt{embed\_tokens} is immediately freed. The runner then strips fixed-length padding waste, executes native causal GQA ($32$ query heads, $8$ KV heads), and every 4 transformer layers calls \texttt{mx.eval(h)}, sets \texttt{te.layers[j] = None} for the completed 4-layer window, and invokes \texttt{mx.clear\_cache()}. This caps transient memory overhead to \textbf{+0.88\,GB} on \texttt{Qwen3-VL} (vs.\ $+8.8$\,GB) and \textbf{+0.48\,GB} on \texttt{Qwen3-4B} (vs.\ $+4.3$\,GB), dropping strictly to \textbf{0.00\,GB} before Step 0 of DiT denoising begins.
+  \item \textbf{32-Entry LRU, Staggered Warmup \& Page-Cache Eviction:} Encoded prompt embeddings (\texttt{<5\,MB} each) reside in a 32-entry in-memory LRU cache ($0.000$\,s warm latency). During engine startup, warmup prompt encoding and encoder reclamation complete \emph{before} expanding \texttt{BF16} DiT weights and ANE pools, eliminating the initialization dual-peak that otherwise spiked XNU \texttt{VM Compressor} to $14$\,GB (Hypothesis \#10, Figure~\ref{fig:vae_mem}b). On server shutdown (\texttt{mlx-het-turbo stop}), \texttt{evict\_os\_page\_cache} issues \texttt{MADV\_DONTNEED} across \texttt{.safetensors} and \texttt{.mlmodelc} files so OS file-cache pages return cleanly to free RAM.
+\end{enumerate}
+
+\subsection{Cross-Chip Adaptive Scaling \& Trajectory Extrapolation}
+Because every optimization targets architectural invariants of Apple Silicon rather than chip-specific hardcoded constants, \texttt{select\_flash\_memory\_policy} inspects \texttt{mx.device\_info()["memory\_size"]} at startup to adapt automatically across all M1--M4 tiers (Table~\ref{tab:tiers}). Notably, on entry-level 16--24\,GB systems such as the M4 Mac mini (10-core GPU paired with a 38-TOPS 16-core ANE), ANE accounts for an even larger fraction of total SoC throughput while NVMe text streaming reduces active footprints from $21$--$28$\,GB to $7.0$--$9.6$\,GB. Conversely, on 64--512\,GB M1/M2/M3 Ultra workstations ($800$\,GB/s bandwidth, 60--80 GPU cores, 32-core dual-die ANE), the policy keeps the text encoder and all $W=30/32$ ANE layers permanently resident in RAM ($<0.1$\,s cold prompt, zero ring-load overhead).
+
+\begin{table}[t]
+  \centering
+  \caption{Hardware-adaptive runtime policies across Apple Silicon unified memory tiers.}
+  \label{tab:tiers}
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabularx}{\columnwidth}{@{}l l X@{}}
+    \toprule
+    \textbf{UMA Tier} & \textbf{Systems} & \textbf{Active Co-Scheduling Profile} \\
+    \midrule
+    \textbf{16--24\,GB} & Mac mini / Air (M1--M4) & 4L NVMe Text Stream + \texttt{Packed Q8} DiT + $W{=}2..3$ \texttt{IOSurface} ANE + FP16 VAE ($7.0$--$9.6$\,GB active, 0 swap). \\
+    \addlinespace[2pt]
+    \textbf{32--48\,GB} & MacBook Pro / Studio (Pro/Max) & 4L NVMe Text Stream + \textbf{Full \texttt{Dense BF16} DiT} + $W{=}3$ Ring \texttt{IOSurface} ANE ($14.0$--$20.0$\,GB peak, 0 swap). \\
+    \addlinespace[2pt]
+    \textbf{64--512\,GB} & Mac Studio / Pro (M1--M3 Ultra) & \textbf{Resident Text Encoder} ($<0.1$\,s cold) + \textbf{\texttt{Dense BF16} DiT} + \textbf{Full Resident ANE} ($W{=}30/32$) + 10\,GB Metal Pool. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Finally, for latency-critical interactive previews on 8-step distilled \texttt{Qwen-Image-2.1-Turbo} schedules, naively truncating to a 4-step schedule degrades structural alignment ($\text{SSIM} = 0.8272$). Instead, \texttt{SigmaTaylorSeer} (\texttt{taylorseer.py}) evaluates anchor subsequence $\mathcal{A} = \{0, 2, 5, 7\}$ along the exact 8-step $\sigma$-trajectory and extrapolates skipped steps in $<1$\,ms via first-order finite differences in $\sigma$-space:
+\begin{equation}
+  \hat{v}(\sigma_k) = v(\sigma_1) + \frac{v(\sigma_1) - v(\sigma_0)}{\sigma_1 - \sigma_0} (\sigma_k - \sigma_1),
+\end{equation}
+concentrating exact DiT evaluations on high-curvature detail-forming tail steps ($5, 7$) and boosting 4-evaluation fidelity to \textbf{0.9110 SSIM} (and \textbf{0.9468 SSIM} on 6-evaluation Balanced presets).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.86\textwidth]{figures/fig3_end2end_latency.pdf}
+  \caption{\textbf{End-to-End Warm Generation Latency on Apple M3 Max (36\,GB UMA).} (a) \texttt{Z-Image-Turbo} (6.0B DiT) across $512^2$, $768^2$, and $1024^2$ against stock 4-step and 9-step \texttt{mflux} on the same M3 Max hardware (up to \textbf{$3.60\times$ speedup}). (b) \texttt{Qwen-Image-2.1-Turbo} (7.0B DiT) against resident and single-run stock \texttt{mflux} (up to \textbf{$9.97\times$ speedup}, with $>0.993$ SSIM on all Exact 8/8 runs).}
+  \label{fig:e2e}
+\end{figure*}
+
+\begin{table*}[t]
+  \centering
+  \caption{End-to-end isolated benchmark results on Apple M3 Max (30-core GPU, 16-core ANE, 36\,GB UMA, \texttt{swapouts = 0}). Stock baselines are measured on the identical M3 Max host using upstream \texttt{mflux} with identical random seeds.}
+  \label{tab:main_eval}
+  \renewcommand{\arraystretch}{0.92}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{@{}lllrrrrrrr@{}}
+    \toprule
+    \textbf{Model \& Res.} & \textbf{Configuration / Backend} & \textbf{Steps} & \textbf{Warm (Cold)} & \textbf{DiT Total} & \textbf{Steady/Step} & \textbf{VAE} & \textbf{Peak RAM} & \textbf{Speedup} & \textbf{PSNR / SSIM} \\
+    \midrule
+    \multicolumn{10}{@{}l}{\textbf{Z-Image-Turbo} \textit{(6.0B DiT + Qwen3-4B, 30 Main Layers + 4 Refiner Layers)}} \\
+    $512\times 512$ & Stock \texttt{mflux} (4s / 9s, M3 Max) & 4 / 9 & $8.34\,\text{s}$ / $20.46\,\text{s}$ & --- & --- & --- & $11.75$\,GB & $1.00\times$ & ref / $1.0000$ \\
+    $512\times 512$ & \textbf{\texttt{mlx-het-turbo} Fast (\texttt{BF16})} & 4/4 & \textbf{6.21\,s} ($7.63\,\text{s}$) & $5.95\,\text{s}$ & \textbf{1.48\,s} & $0.26\,\text{s}$ & $13.98$\,GB & \textbf{3.30$\times$} ($1.34\times$) & $33.17$\,dB$^\dagger$ / \textbf{0.9758} \\
+    $512\times 512$ & \textbf{\texttt{mlx-het-turbo} Exact (\texttt{BF16})} & 9/9 & \textbf{13.72\,s} ($14.21\,\text{s}$) & $13.45\,\text{s}$ & \textbf{1.48\,s} & $0.26\,\text{s}$ & $13.98$\,GB & \textbf{1.49$\times$} & $33.88$\,dB$^\dagger$ / \textbf{0.9820} \\
+    \addlinespace[1pt]
+    $768\times 768$ & Stock \texttt{mflux} (4 / 6 / 9s, M3 Max) & 4/6/9 & $20.33$ / $30.13$ / $43.63\,\text{s}$ & --- & --- & --- & $11.78$\,GB & $1.00\times$ & ref / $1.0000$ \\
+    $768\times 768$ & \textbf{\texttt{mlx-het-turbo} Fast (\texttt{BF16+ANE})} & 4/4 & \textbf{12.12\,s} ($12.52\,\text{s}$) & $11.37\,\text{s}$ & \textbf{2.80\,s} & $0.75\,\text{s}$ & $15.89$\,GB & \textbf{3.60$\times$} ($1.68\times$) & $32.44$\,dB / \textbf{0.9771} \\
+    $768\times 768$ & \textbf{\texttt{mlx-het-turbo} Balanced (\texttt{BF16+ANE})} & 6/6 & \textbf{17.93\,s} ($21.65\,\text{s}$) & $17.15\,\text{s}$ & \textbf{2.84\,s} & $0.78\,\text{s}$ & $15.89$\,GB & \textbf{2.43$\times$} ($1.68\times$) & $31.55$\,dB / \textbf{0.9679} \\
+    $768\times 768$ & \textbf{\texttt{mlx-het-turbo} Exact (\texttt{BF16+ANE})} & 9/9 & \textbf{27.23\,s} ($28.35\,\text{s}$) & $26.49\,\text{s}$ & \textbf{2.84\,s} & $0.74\,\text{s}$ & $15.89$\,GB & \textbf{1.60$\times$} & $30.51$\,dB / \textbf{0.9590} \\
+    \addlinespace[1pt]
+    $1024\times 1024$ & Stock \texttt{mflux} (4s / 9s, M3 Max) & 4 / 9 & $34.57\,\text{s}$ / $75.57\,\text{s}$ & $31.80\,\text{s}$ & $8.05\,\text{s}$ & $2.38\,\text{s}$ & $18.90$\,GB & $1.00\times$ & ref / $1.0000$ \\
+    $1024\times 1024$ & \textbf{\texttt{mlx-het-turbo} Fast (\texttt{BF16+ANE})} & 4/4 & \textbf{23.08\,s} ($25.25\,\text{s}$) & $21.57\,\text{s}$ & \textbf{5.32\,s} & $1.41\,\text{s}$ & $18.51$\,GB & \textbf{1.50$\times$} (\textbf{3.27$\times$}) & $31.92$\,dB / \textbf{0.9753} \\
+    $1024\times 1024$ & \textbf{\texttt{mlx-het-turbo} Exact (\texttt{BF16+ANE})} & 9/9 & \textbf{52.19\,s} ($53.79\,\text{s}$) & $50.46\,\text{s}$ & \textbf{5.46\,s} & $1.73\,\text{s}$ & $18.60$\,GB & \textbf{1.45$\times$} & $30.78$\,dB / \textbf{0.9665} \\
+    \midrule
+    \multicolumn{10}{@{}l}{\textbf{Qwen-Image-2.1-Turbo} \textit{(7.0B DiT + Qwen3-VL, 32 Joint/Cross Transformer Layers)}} \\
+    $512\times 512$ & Stock \texttt{mflux} (Resident / Single) & 8/8 & $71.70\,\text{s}$ ($33.78\,\text{s}$) & --- & --- & --- & $21.63$\,GB & $1.00\times$ & ref / $1.0000$ \\
+    $512\times 512$ & \textbf{\texttt{mlx-het-turbo} Fast \texttt{(0,2,5,7)}} & 4/8 & \textbf{7.19\,s} ($12.05\,\text{s}$) & $6.72\,\text{s}$ & \textbf{1.67\,s} & $0.45\,\text{s}$ & $16.17$\,GB & \textbf{9.97$\times$} ($4.70\times$) & $24.27$\,dB / \textbf{0.9110} \\
+    $512\times 512$ & \textbf{\texttt{mlx-het-turbo} Exact (\texttt{BF16})} & 8/8 & \textbf{13.83\,s} ($18.50\,\text{s}$) & $13.40\,\text{s}$ & \textbf{1.67\,s} & $0.44\,\text{s}$ & $16.12$\,GB & \textbf{5.18$\times$} ($2.44\times$) & \textbf{39.65\,dB} / \textbf{0.9950} \\
+    \addlinespace[1pt]
+    $768\times 768$ & Stock \texttt{mflux} (Resident / Single) & 8/8 & $109.88\,\text{s}$ ($39.81\,\text{s}$) & --- & --- & --- & $26.50$\,GB & $1.00\times$ & ref / $1.0000$ \\
+    $768\times 768$ & \textbf{\texttt{mlx-het-turbo} Fast (\texttt{BF16+ANE})} & 4/8 & \textbf{14.29\,s} ($20.82\,\text{s}$) & $13.36\,\text{s}$ & \textbf{3.32\,s} & $0.91\,\text{s}$ & $17.83$\,GB & \textbf{7.69$\times$} ($2.79\times$) & $16.52$\,dB / $0.7364$ \\
+    $768\times 768$ & \textbf{\texttt{mlx-het-turbo} Balanced (\texttt{BF16+ANE})} & 6/8 & \textbf{20.89\,s} ($28.35\,\text{s}$) & $19.96\,\text{s}$ & \textbf{3.32\,s} & $0.91\,\text{s}$ & $17.83$\,GB & \textbf{5.26$\times$} ($1.91\times$) & $22.58$\,dB / \textbf{0.9468} \\
+    $768\times 768$ & \textbf{\texttt{mlx-het-turbo} Exact (\texttt{BF16+ANE})} & 8/8 & \textbf{29.83\,s} ($34.28\,\text{s}$) & $27.86\,\text{s}$ & \textbf{3.36\,s} & $1.97\,\text{s}$ & $17.78$\,GB & \textbf{3.68$\times$} ($1.33\times$) & \textbf{41.75\,dB} / \textbf{0.9968} \\
+    \addlinespace[1pt]
+    $1024\times 1024$ & Stock \texttt{mflux} (8-step, M3 Max) & 8/8 & $123.73\,\text{s}$ & $109.40\,\text{s}$ & $13.68\,\text{s}$ & $14.30\,\text{s}$ & $28.40$\,GB & $1.00\times$ & ref / $1.0000$ \\
+    $1024\times 1024$ & \textbf{\texttt{mlx-het-turbo} Fast (\texttt{BF16+ANE})} & 4/8 & \textbf{36.08\,s} ($36.59\,\text{s}$) & $33.63\,\text{s}$ & \textbf{8.20\,s} & $2.43\,\text{s}$ & $20.04$\,GB & \textbf{3.43$\times$} & $21.33$\,dB / \textbf{0.9087} \\
+    $1024\times 1024$ & \textbf{\texttt{mlx-het-turbo} Exact (\texttt{BF16+ANE})} & 8/8 & \textbf{55.37\,s} ($57.44\,\text{s}$) & $53.36\,\text{s}$ & \textbf{6.23\,s} & $1.99\,\text{s}$ & $20.04$\,GB & \textbf{2.23$\times$} & \textbf{37.79\,dB} / \textbf{0.9936} \\
+    \bottomrule
+    \multicolumn{10}{@{}l}{\scriptsize $^\dagger$Against full \texttt{FP32} VAE, \texttt{mlx-het-turbo}'s 10-bit-mantissa FP16 \texttt{ZImageVAE} achieves \textbf{52.31\,dB PSNR / 0.9989 SSIM} (stock \texttt{LOW\_MEMORY} uses 7-bit \texttt{bfloat16}).}
+  \end{tabular}%
+  }
+\end{table*}
+
+\begin{table*}[t]
+  \centering
+  \caption{Complete archive of 13 plausible systems hypotheses prototyped and quantitatively falsified on Apple M3 Max.}
+  \label{tab:falsified}
+  \scriptsize
+  \renewcommand{\arraystretch}{0.92}
+  \setlength{\tabcolsep}{3.6pt}
+  \begin{tabularx}{\textwidth}{@{}l l X@{}}
+    \toprule
+    \textbf{ID \& Hypothesis} & \textbf{Measured Regression / Failure} & \textbf{Root Microarchitectural / OS Cause \& Final Decision} \\
+    \midrule
+    \textbf{H1.} 3-Way \texttt{GPU + ANE + CPU AMX} & $88.7$\,ms vs.\ $89.5$\,ms 2-way ($1.01\times$ @ $S{=}2304$) & $+18$\,W CPU/AMX power + $604$\,MB/L FP32 reads hit SoC power/UMA wall, throttling GPU clocks; keep 2-way \texttt{GPU+ANE}. \\
+    \textbf{H2.} Multi-bucket \texttt{@mx.compile} on 36L TE & Warmup $42.5$\,s; $+10.6$\,GB wired graph state & Short prompts ($15$--$90$ tok) amortize poorly; replaced with unpadded C++ causal GQA + 4L NVMe sliding window ($+0.88$\,GB). \\
+    \textbf{H3.} Concurrent \texttt{prefetchQueue} (\texttt{.concurrent}) & $512^2$ 30L ANE sweep $0.937\,\text{s} \to 1.534\,\text{s}$ & \texttt{aned} holds a global model-load IPC lock; concurrent \texttt{MLModel} loads stall active \texttt{prediction} threads. \\
+    \textbf{H4.} Shared single queue for QKV \& FFN & $512^2$ 30L ANE sweep $0.937\,\text{s} \to 1.736\,\text{s}$ & QKV and FFN loads queue behind one another, halving prefetch lead time; use one dedicated serial queue per pool. \\
+    \textbf{H5.} Omit explicit \texttt{mx.eval} after \texttt{async\_eval} & \texttt{Z-Image} $768^2$ step $2.98\,\text{s} \to 4.08\,\text{s}$ & Without an explicit stream handshake, MLX's default stream waits for ANE completion before launching join kernels. \\
+    \textbf{H6.} Force GPU + ANE split at $512^2$ ($S{=}1024$) & \texttt{Z-Image} $512^2$ step $1.97\,\text{s}$ vs.\ $1.475\,\text{s}$ GPU & At $48$\,ms/layer on \texttt{BF16} GPU, 60 CPU$\leftrightarrow$ANE sync barriers exceed ANE offload gains; route $S < 1536$ to pure GPU. \\
+    \textbf{H7.} Offload \texttt{attn.to\_out} ($4096{\to}4096$) to ANE & \texttt{Qwen-2.1} $768^2$ DiT $31.54\,\text{s}$ vs.\ $31.41\,\text{s}$ ($-4.3$\,dB) & Third per-layer sync + INT8 quantization boundary erases compute gain and drops PSNR $40.4 \to 36.1$\,dB; keep on GPU. \\
+    \textbf{H8.} Compiled Metal SDPA in \texttt{Qwen21VAE} ($C{=}384$) & Outputs corrupt with \texttt{NaN} & MLX compiled Metal SDPA fails on non-power-of-2 head dim $384$; at $64{\times}64{=}4096$ tokens, FP32 matmul takes $6$\,ms / $64$\,MB. \\
+    \textbf{H9.} Remove per-ResBlock \texttt{mx.eval} in VAE & \texttt{Qwen21VAE} $768^2$ $0.77\,\text{s} \to 3.33\,\text{s}$ & Lazy graph retains multi-GB $256$--$512$\,MB feature maps simultaneously, exceeding Metal cache pool and thrashing IOMMU. \\
+    \textbf{H10.} Expand \texttt{BF16} DiT before offloading TE & \texttt{VM Compressor} spikes to $14$\,GB ($+1.2$\,s VAE) & Overlapping warmup TE residency with \texttt{BF16} DiT expansion crosses $28.1$\,GB limit; solved via staggered warmup offload. \\
+    \textbf{H11.} Spatial Token Merging (ToMe) / latent upsample & Severe grid artifacts \& semantic collapse & Each $16\times$ patchified token carries high-frequency $16{\times}16$ pixel structure; violates zero-degradation design invariant. \\
+    \textbf{H12.} Truncate $1024^2$ ANE to 22L + 10L pure GPU & \texttt{Qwen-2.1} $1024^2$ $55.37\,\text{s} \to 59.87\,\text{s}$ & Running last 10 layers on pure GPU loses $\sim 65$\,ms/layer ($+0.65$\,s/step), exceeding page-cache rotation savings; keep all 32L. \\
+    \textbf{H13.} Tune $s_{\text{ane}}$ via 1L hot-SLC \& offset \texttt{[s\_a:]} & \texttt{Z-Image} $768^2$ step $2.80\,\text{s} \to 3.15$--$3.68\,\text{s}$ & 1L benchmark caches $236$\,MB weights in SLC (inflating GPU by $20\%$), and non-zero GPU slice \texttt{ain[:,s\_a:,:]} copies $3.84$\,GB/step. \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+\section{Comprehensive Evaluation and Falsified Hypotheses}
+\label{sec:eval}
+
+\subsection{Experimental Methodology}
+All benchmarks are executed in physically isolated OS processes on our 36\,GB Apple M3 Max testbed (preventing cross-model allocator contamination or reference-model residency interference). Every configuration is audited against stock \texttt{mflux}~\cite{strand2024mflux} under identical random seeds, recording warm (cached prompt) and cold (uncached NVMe-streamed prompt) wall-clock latencies, stage-wise DiT/step/VAE breakdowns, Metal peak memory, pure-NumPy PSNR/SSIM fidelity, and macOS \texttt{vm\_stat} swap deltas (\texttt{swapouts delta = 0} across all \texttt{mlx-het-turbo} runs).
+
+\subsection{End-to-End Performance \& Fidelity Analysis}
+Table~\ref{tab:main_eval} and Figure~\ref{fig:e2e} present end-to-end results across both model families:
+\begin{itemize}
+  \item \textbf{\texttt{Z-Image-Turbo} (6.0B DiT):} At $512^2$, pure fused \texttt{Dense BF16} with Layer-29 caption pruning reaches \textbf{6.21\,s} (Fast 4-step, $3.30\times$ faster than 9-step stock and $1.34\times$ faster than 4-step stock) and \textbf{13.72\,s} (Exact 9-step, $0.9820$ SSIM). At $768^2$ and $1024^2$, 30-layer \texttt{Metal BF16 + IOSurface ANE} co-execution drives steady-state steps to \textbf{2.80\,s/step} ($768^2$ Fast in \textbf{12.12\,s}, $3.60\times$ vs.\ 9-step stock and $1.68\times$ vs.\ 4-step stock, $0.9771$ SSIM; Balanced in \textbf{17.93\,s}; Exact in \textbf{27.23\,s}) and \textbf{5.32\,s/step} at $1024^2$ (\textbf{23.08\,s} Fast vs.\ $34.57$\,s 4-step / $75.57$\,s 9-step stock on M3 Max; \textbf{52.19\,s} Exact vs.\ $75.57$\,s stock). The small $\sim 30.5$--$33.9$\,dB PSNR delta against stock reflects linear \texttt{INT8} weight quantization on the $37\%$--$44\%$ ANE token slice plus our 10-bit FP16 VAE being \emph{more accurate} than stock's 7-bit \texttt{BF16} VAE ($52.31$\,dB vs.\ FP32).
+  \item \textbf{\texttt{Qwen-Image-2.1-Turbo} (7.0B DiT):} Because stock resident execution pins the $8.8$\,GB \texttt{Qwen3-VL} encoder alongside DiT ($21.63$--$28.40$\,GB), memory pressure severely throttles baseline runs ($71.70$\,s at $512^2$, $109.88$\,s at $768^2$, $123.73$\,s at $1024^2$). By combining 4-layer NVMe text streaming, in-place \texttt{Dense BF16}, 32-layer \texttt{IOSurface} ANE co-scheduling, and $\alpha=2^{-5}$ FP16 VAE decoding, \texttt{mlx-het-turbo} slashes Peak RAM by $5.5$--$8.7$\,GB ($16.12$--$20.04$\,GB) while achieving \textbf{13.83\,s} ($512^2$ Exact, $5.18\times$, $0.9950$ SSIM), \textbf{29.83\,s} ($768^2$ Exact, $3.68\times$, \textbf{41.75\,dB / 0.9968 SSIM}), and \textbf{55.37\,s} ($1024^2$ Exact, $2.23\times$, $37.79$\,dB / \textbf{0.9936 SSIM}). With \texttt{SigmaTaylorSeer} \texttt{(0,2,5,7)}, $512^2$ Fast completes in \textbf{7.19\,s} (\textbf{$9.97\times$} over resident stock, $4.70\times$ over single-run stock), $768^2$ Balanced in \textbf{20.89\,s} ($0.9468$ SSIM), and $1024^2$ Fast in \textbf{36.08\,s} ($3.43\times$).
+  \item \textbf{Controlled ANE Ablation:} Holding all GPU upgrades fixed (\texttt{ablation\_qwen21\_ane.json} and \texttt{ablation\_zimage\_ane.json}), enabling 30/32-layer \texttt{IOSurface} ANE co-execution accelerates exact $768^2$ DiT denoising from $40.11$\,s to $33.55$\,s ($1.20\times$ end-to-end DiT speedup, $44.7$\,dB PSNR / $0.9998$ SSIM vs.\ GPU-only) on \texttt{Qwen-2.1} and cuts steady $768^2$ \texttt{Z-Image} step times from $4.77$\,s to $3.45$\,s (\texttt{q8}) and $3.52$\,s to $2.80$\,s (\texttt{BF16}).
+\end{itemize}
+
+\subsection{Lessons from 13 Falsified Systems Hypotheses}
+Negative experimental outcomes rarely appear in systems papers, leading practitioners to repeat dead-end optimizations. Table~\ref{tab:falsified} archives all 13 hypotheses falsified during the development of \texttt{mlx-het-turbo}. Three cross-cutting systems principles emerge:
+\begin{enumerate}
+  \item \textbf{Single-Layer Micro-Benchmarks Lie on Large-SLC SoCs (H1, H12, H13):} Apple Max/Ultra chips feature $48$--$192$\,MB of SLC. Single-layer loops fit entirely in SLC and mispredict GPU--ANE partition ratios by up to $37\%$; multi-layer cold-DRAM sweeps are mandatory.
+  \item \textbf{Hidden OS Daemon Locks \& Stream Semantics Dominate Co-Scheduling (H3, H4, H5, H6, H7):} Treating \texttt{aned} or MLX lazy streams as idealized black boxes causes $1.4\times$--$1.8\times$ slowdowns; deterministic speedups require co-designing Swift queue topologies, zero-offset tensor views, and explicit stream barriers.
+  \item \textbf{Memory Lifecycle Governs Compute Speed on UMA (H2, H9, H10):} Crossing macOS's wired working-set threshold silently invokes kernel compression and IOMMU page-table stalls that penalize subsequent stages long after an allocation peak subsides.
+\end{enumerate}
+
+\section{Related Work}
+\label{sec:related}
+
+\textbf{Diffusion Systems on Apple Silicon.} Apple's \texttt{ml-stable-diffusion}~\cite{apple2022coremlsd} pioneered mapping UNet attention/convolutions onto CoreML ANE via \texttt{Conv1x1} layouts, and \texttt{mflux}~\cite{strand2024mflux} brought Flux, Z-Image, and Qwen-Image DiTs natively to MLX~\cite{hannun2023mlx}. However, prior engines execute exclusively on either GPU or static CoreML graphs; to our knowledge, \texttt{mlx-het-turbo} is the first diffusion runtime to co-schedule Metal \texttt{simdgroup\_matrix} BF16 kernels and zero-copy \texttt{IOSurface} ANE operators concurrently within every DiT layer to exceed the single-GPU TFLOPS ceiling.
+
+\textbf{Heterogeneous Mobile/Edge Co-Execution \& Flash Tiering.} PipeSwitch~\cite{bai2020pipeswitch}, CoDL~\cite{jia2022codl}, and PowerInfer~\cite{song2024powerinfer} explore CPU--GPU/NPU partitioning for DNNs and sparse LLMs, while \emph{LLM in a Flash}~\cite{alizadeh2024llmflash} streams FFN neurons from flash memory. Our work adapts flash tiering to dense multimodal diffusion conditioning without custom neuron-bundled files or SSD write wear, using read-only XNU \texttt{MADV\_SEQUENTIAL} prefetching and 4-layer sliding windows.
+
+\textbf{Quantization, Feature Caching, and Reduced-Precision VAEs.} Mixed-precision quantization~\cite{dettmers2022llmint8,lin2024awq} targets memory-bound $S=1$ decoding; we characterize the high-$S$ \texttt{q8} ALU dequantization wall on Apple GPUs. Trajectory caching methods such as DeepCache~\cite{ma2024deepcache} and TaylorSeer~\cite{liu2025taylorseer} accelerate multi-step DiTs; we formulate $\sigma$-space velocity extrapolation for ultra-short 8-step distilled schedules, while our $\alpha = 2^{-5}$ exponent-shifted RMSNorm proof eliminates FP16 VAE overflow without activation clipping or \texttt{BF16} precision loss.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have demonstrated that Unified Memory SoCs need not be bottlenecked by a single accelerator's roofline or constrained by resident memory bloat during 6B--7B Diffusion Transformer inference. By uniting zero-copy \texttt{IOSurface} (\texttt{CVPixelBuffer} + \texttt{outputBackings}) GPU--ANE co-scheduling, modulo-$K$ independent serial ring prefetchers, in-place \texttt{Dense BF16} \texttt{simdgroup\_matrix} execution, provably lossless $\alpha = 2^{-5}$ exponent-shifted FP16 VAE decoding, and zero-write 4-layer NVMe sequential streaming, \texttt{mlx-het-turbo} breaks the single-GPU ceiling ($12.39$\,TFLOPS vs.\ $9.45$\,TFLOPS on M3 Max) and delivers $1.45\times$--$9.97\times$ end-to-end speedups with zero kernel swapouts. The complete source code, native Swift ANE bridge, and reproducible \texttt{mlx-het-turbo bench} suite are released under Apache-2.0 at \PaperRepo.
+
+\begin{thebibliography}{13}
+\scriptsize
+\setlength{\itemsep}{0.5pt}
+
+\bibitem{peebles2023dit}
+W.~Peebles and S.~Xie, ``Scalable diffusion models with transformers,'' in \emph{Proc.\ IEEE/CVF Int.\ Conf.\ Comput.\ Vis.\ (ICCV)}, 2023, pp.~4195--4205.
+
+\bibitem{esser2024sd3}
+P.~Esser \emph{et al.}, ``Scaling rectified flow transformers for high-resolution image synthesis,'' in \emph{Proc.\ Int.\ Conf.\ Mach.\ Learn.\ (ICML)}, 2024.
+
+\bibitem{hannun2023mlx}
+A.~Hannun, J.~Digani, A.~Katharopoulos, and R.~Collobert, ``MLX: Efficient and flexible machine learning on Apple silicon,'' Apple Machine Learning Research, Software Repository, 2023. [Online]. Available: \url{https://github.com/ml-explore/mlx}
+
+\bibitem{strand2024mflux}
+F.~Strand \emph{et al.}, ``MFLUX: A line-by-line MLX port of modern diffusion transformers for Apple Silicon,'' Open-Source Repository, 2024--2026. [Online]. Available: \url{https://github.com/filipstrand/mflux}
+
+\bibitem{apple2022coremlsd}
+Apple Machine Learning Research, ``Stable Diffusion with Core ML on Apple Silicon,'' Technical Blog \& Repository, 2022. [Online]. Available: \url{https://github.com/apple/ml-stable-diffusion}
+
+\bibitem{alizadeh2024llmflash}
+K.~Alizadeh \emph{et al.}, ``LLM in a flash: Efficient large language model inference with limited memory,'' in \emph{Proc.\ Annu.\ Meeting Assoc.\ Comput.\ Linguist.\ (ACL)}, 2024.
+
+\bibitem{jia2022codl}
+F.~Jia \emph{et al.}, ``CoDL: Efficient CPU-GPU co-execution for deep learning inference on mobile devices,'' in \emph{Proc.\ ACM MobiSys}, 2022, pp.~209--221.
+
+\bibitem{bai2020pipeswitch}
+Z.~Bai, Z.~Zhang, Y.~Zhu, and X.~Jin, ``PipeSwitch: Fast pipelined context switching for deep learning applications,'' in \emph{Proc.\ USENIX OSDI}, 2020, pp.~499--514.
+
+\bibitem{song2024powerinfer}
+Y.~Song \emph{et al.}, ``PowerInfer: Fast large language model serving with a consumer-grade GPU,'' in \emph{Proc.\ ACM SOSP}, 2024, pp.~590--606.
+
+\bibitem{dettmers2022llmint8}
+T.~Dettmers, M.~Lewis, Y.~Belkada, and L.~Zettlemoyer, ``LLM.int8(): 8-bit matrix multiplication for transformers at scale,'' in \emph{Adv.\ Neural Inf.\ Process.\ Syst.\ (NeurIPS)}, 2022.
+
+\bibitem{lin2024awq}
+J.~Lin \emph{et al.}, ``AWQ: Activation-aware weight quantization for on-device LLM compression and acceleration,'' in \emph{Proc.\ MLSys}, 2024.
+
+\bibitem{ma2024deepcache}
+X.~Ma, G.~Fang, and X.~Wang, ``DeepCache: Accelerating diffusion models for free,'' in \emph{Proc.\ IEEE/CVF CVPR}, 2024, pp.~15762--15772.
+
+\bibitem{liu2025taylorseer}
+J.~Liu \emph{et al.}, ``From reusing to forecasting: Accelerating diffusion models with TaylorSeers,'' in \emph{Proc.\ IEEE/CVF ICCV}, 2025.
+
+\end{thebibliography}
+
+\end{document}

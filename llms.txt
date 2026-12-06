@@ -1,0 +1,64 @@
+# mlx-het-turbo
+
+> `mlx-het-turbo` is an Apache-2.0 heterogeneous Diffusion Transformer (DiT) inference engine and resident studio for Apple Silicon (`M1` / `M2` / `M3` / `M4`). By co-scheduling Metal `simdgroup_matrix` Dense BF16 GPU execution, zero-copy `IOSurface` 16/32-core Apple Neural Engine (ANE) DMA, and 4-layer sliding-window NVMe sequential streaming, it sustains **12.39 TFLOPS** per layer on a single 36 GB Apple M3 Max laptop (**1.30x above the 30-core GPU's 9.45 TFLOPS physical silicon ceiling**), accelerates 6B–7B image generation (`Z-Image-Turbo` and `Qwen-Image-2.1-Turbo`) by **3.60x to 9.97x** with **0 kernel swapouts**, preserves **61.3 dB PSNR / 0.9998 SSIM** lossless FP16 VAE decoding, and auto-scales from 16–24 GB Mac mini systems up to 64–512 GB M2/M3 Ultra workstations.
+
+- **Author**: Tianjie Liu <liu28719976@gmail.com>
+- **Hugging Face**: https://huggingface.co/Nickname4th
+- **Repository**: https://github.com/LiuTianjie/mlx-het-turbo
+- **License**: Apache-2.0
+
+## Verified Headline Metrics (Apple M3 Max · 30-Core GPU · 16-Core ANE · 36 GB UMA)
+
+- **Breaking the Single-Accelerator Roofline**: Metal GPU (`9.45 TFLOPS` ceiling) + CoreML ANE concurrent token-split execution achieves **12.39 TFLOPS** sustained layer throughput (`99.80 ms/layer` vs `129.99 ms/layer` GPU-only on `S = 4096` Qwen-2.1 SwiGLU FFN, **1.30x** hardware speedup).
+- **Zero-Copy `IOSurface` ANE Bridge**: Native Swift `CVPixelBuffer` (`kCVPixelFormatType_OneComponent16Half`) + `MLPredictionOptions.outputBackings` eliminates XPC `MLMultiArray` serialization into `aned`, boosting single-layer ANE `Conv1x1` throughput from `5.85 TFLOPS` to **7.32 TFLOPS** (**1.45x**) with **0 bit mismatches across 11,010,048 FP16 elements**.
+- **`Z-Image-Turbo` (6.0B DiT + Qwen3-4B)**:
+  - `512x512`: **6.21s** Fast (`1.48s/step`, **3.30x** vs `20.46s` 9-step stock, `1.34x` vs `8.34s` 4-step stock) | **13.72s** 9-step Exact (`33.88 dB PSNR` / **0.9820 SSIM**).
+  - `768x768`: **12.12s** Fast (`2.80s/step`, **3.60x** vs `43.63s` 9-step stock, `1.68x` vs `20.33s` 4-step stock, **0.9771 SSIM**) | **17.93s** Balanced (`2.84s/step`, `0.9679 SSIM`) | **27.23s** 9-step Exact (`0.9590 SSIM`).
+  - `1024x1024`: **23.08s** Fast (`5.32s/step`, **3.27x** vs `75.57s` 9-step stock, `1.50x` vs `34.57s` 4-step stock, **0.9753 SSIM**) | **52.19s** 9-step Exact (vs `75.57s` stock, `0.9665 SSIM`).
+- **`Qwen-Image-2.1-Turbo` (7.0B DiT + Qwen3-VL)**:
+  - `512x512`: **7.19s** Fast (**9.97x** vs `71.70s` resident stock / `4.70x` vs `33.78s` single-run stock, `0.9110 SSIM`) | **13.83s** 8-step Exact (**5.18x**, `39.65 dB PSNR` / **0.9950 SSIM**).
+  - `768x768`: **14.29s** Fast (**7.69x** vs `109.88s` resident stock) | **20.89s** Balanced (**5.26x**, **0.9468 SSIM**) | **29.83s** 8-step Exact (**3.68x**, **41.75 dB PSNR / 0.9968 SSIM**).
+  - `1024x1024`: **36.08s** Fast (**3.43x** vs `123.73s` stock, `0.9087 SSIM`) | **55.37s** 8-step Exact (**2.23x**, `37.79 dB PSNR` / **0.9936 SSIM**).
+- **Zero Swapouts (`swapouts = 0`)**: Verified via `vm_stat` across cold load, warmup, and multi-resolution runs.
+
+## Five Core Systems Innovations
+
+1. **Zero-Copy `IOSurface` GPU + ANE Nash-Equilibrium Co-Scheduling**: Dispatches Metal GPU `mx.async_eval` on prefix slice `x[:, :s_gpu, :]` ahead of ANE DMA submission on `x[:, s_gpu:, :]` across all 30/32 DiT blocks (`QKV` + `SwiGLU FFN`), backed by a modulo-`K` async ring prefetcher (`~1.2 GB` wired ANE RAM) with dedicated serial prefetch queues per pool to respect `aned` IPC lock serialization.
+2. **In-Place `Dense BF16` vs `Packed Q8` Cold-DRAM Sweep Law**: Multi-layer cold DRAM streaming (`S = 4096`) reveals `QuantizedLinear` (`q8`) degrades from `8.2 TFLOPS` (single-layer SLC cache) to `5.06 TFLOPS` (`325.22 ms/layer`) due to per-tile `uint32` bit-unpacking and group-scale ALU stalls. In-place affine unpacking into `Dense BF16` (`W_qkv`, `W_out`, `W_gate_up`, `W_down`) drives hardware `simdgroup_matrix` units at **8.95 TFLOPS** (`183.82 ms/layer`, **1.77x faster** at `1024^2`) with zero duplicate weight residency.
+3. **Exponent-Shifted ($\alpha = 2^{-5}$) Lossless Pure-NHWC FP16 VAE**: `Qwen21VAE` `up_blocks[3:]` residuals reach `345,351` (`3.45e5`) at `1024x1024`, overflowing IEEE-754 FP16 (`65,504` max) into `Inf`/`NaN`, while BF16 loses ~10 dB PSNR from its 7-bit mantissa. Multiplying `up_blocks[3:]` branch weights/biases by exact power-of-two $\alpha = 2^{-5} = 1/32$ shifts the FP16 exponent by `-5` with zero mantissa rounding (`max|x| = 10,792 < 65,504`) and cancels identically inside scale-invariant `norm_out` ($\text{RMSNorm}(\alpha x) \equiv \text{RMSNorm}(x)$), yielding **61.3 dB PSNR / 0.9998 SSIM** vs FP32 in `0.18–0.35s` (`512^2`) and `1.06–1.49s` (`1024^2`).
+4. **4-Layer Sliding-Window Read-Only NVMe Flash Text Streaming**: Issues `madvise(MADV_SEQUENTIAL | MADV_WILLNEED)` directly over contiguous `.safetensors` shards (~`6.5 GB/s` XNU sequential read-ahead, `0` runtime SSD writes / `0` TBW wear), evaluating 4 transformer layers at a time to cut transient text-encoder memory from `+8.8 GB` to **+0.88 GB** (`0.00 GB` during DiT denoising) with a `0.000s` 32-entry in-memory prompt LRU.
+5. **Layer-29 Dead Caption Pruning & Constant-Captured `shapeless` Graphs**: Eliminates 100% of discarded final-block (`Layer 29`) caption Query, Attention Out, SwiGLU FFN, and Head compute in joint-attention `Z-Image-Turbo` with **0 bit error**; closure-captures weights (`-340 ms/step`) with `shapeless=True` cross-attention (`0.00 ms` recompilation across variable prompt lengths) and trajectory-aware `(0, 2, 5, 7)` $\sigma$-Taylor extrapolation (`SigmaTaylorSeer`).
+
+## Hardware Auto-Scaling Matrix (`M1` – `M4`)
+
+- **16–24 GB UMA (`Mac mini M1/M2/M4`, `MacBook Air`)**: 4-Layer NVMe Text Stream + `Packed Q8` DiT + Compact `win=2..3` IOSurface ANE + Pure-NHWC FP16 VAE (`7.0–9.6 GB` active working set, zero swap; M4's 38 TOPS ANE shoulders an even higher compute share).
+- **32–48 GB UMA (`MacBook Pro` / `Mac Studio Pro & Max`, `Mac mini M4 Pro`)**: 4-Layer NVMe Text Stream + Full `Dense BF16` DiT + `win=3` Ring-Prefetched IOSurface ANE.
+- **64–512 GB UMA (`M1/M2/M3 Ultra`, 64 GB+ `Max`)**: Resident Text Encoder (`< 0.1s` cold) + Full `Dense BF16` DiT (`20–28 TFLOPS` across 60–80 GPU cores, `800 GB/s`) + Full 30/32-Layer Resident ANE Pool (`win=30/32`, zero model rotation overhead).
+
+## Quick Reproducibility & Production Interfaces
+
+- **One-Command Reproducible Benchmark**: `make bench` (or `mlx-het-turbo bench` / `mlx-het-turbo bench --summary-only`) prints COLD/WARM step telemetry, `PhysMem`/`compressor`/`swapouts` kernel deltas, chip tier policy, and optional `--compare-stock` pure-NumPy PSNR/SSIM verification.
+- **Drop-In Serving**: Resident Web Studio (`http://127.0.0.1:8088`), OpenAI-compatible REST endpoint (`POST /v1/images/generations`), and native stdio **MCP Server** (`mlx-het-turbo mcp`) for Claude Code, Cursor, Codex, and Antigravity.
+
+## Documentation & Paper
+
+- [README (English)](README.md): Architecture overview, roofline micro-benchmarks, end-to-end latency/PSNR/SSIM tables, adaptive tier scaling, and quick start.
+- [README (简体中文)](README.zh-CN.md): Full Chinese documentation, benchmark tables, and deployment guide.
+- [Technical Report (arXiv Preprint PDF)](paper/mlx_het_turbo_arxiv.pdf): Formal systems paper covering heterogeneous GPU+ANE roofline modeling, Nash-equilibrium token partitioning, $\alpha = 2^{-5}$ FP16 scale equivariance, and ablation studies.
+- [Optimization Methodology & 13 Falsified Hypotheses (ZH)](docs/OPTIMIZATION_METHODOLOGY.zh-CN.md): First-principles engineering log including SoC power-wall analysis (`GPU + ANE` vs `GPU + ANE + CPU AMX`), `aned` IPC lock contention, and SLC cache vs cold DRAM sweep traps.
+
+## Benchmarks & Core Source Modules
+
+- [Benchmark CLI (`make bench`)](src/mlx_het_turbo/bench_cli.py): Reproducible public benchmark harness with macOS `vm_stat` swapout auditing and pure-NumPy PSNR/SSIM verification.
+- [Isolated Z-Image-Turbo BF16+ANE Telemetry](benchmarks/results/isolated_zimage_bf16.json): Clean-process JSON benchmark results across `512^2`, `768^2`, and `1024^2`.
+- [Isolated Qwen-Image-2.1-Turbo BF16+ANE Telemetry](benchmarks/results/isolated_qwen21_bf16.json): Clean-process JSON benchmark results across `512^2`, `768^2`, and `1024^2`.
+- [Zero-Copy IOSurface Swift ANE Bridge](src/mlx_het_turbo/native/ane_ffn_bridge.swift): `CVPixelBuffer` (`kCVPixelFormatType_OneComponent16Half`) + `outputBackings` DMA pool and async modulo ring prefetcher.
+- [Scale-Equivariant NHWC FP16 VAE (`Qwen21VAE`)](src/mlx_het_turbo/optimizations/qwen21_fast_vae.py): Exact $\alpha = 1/32$ homogeneous scaling and single-kernel `mx.fast.rms_norm` folding.
+- [4-Layer NVMe Flash Streaming & Auto-Tier Policy](src/mlx_het_turbo/optimizations/ssd_flash.py): Read-only `madvise(MADV_SEQUENTIAL | MADV_WILLNEED)` streaming, zero-TBW text offload, and hardware tier selector.
+- [Trajectory-Aware SigmaTaylorSeer](src/mlx_het_turbo/optimizations/taylorseer.py): Anchor subsequence `(0, 2, 5, 7)` first-order $\sigma$-Taylor feature extrapolation.
+
+## Optional
+
+- [System Architecture Diagram](docs/assets/architecture.svg): Hardware co-scheduling topology across Metal GPU, IOSurface ANE, and NVMe sequential flash streaming.
+- [Benchmark Overview Chart](docs/assets/benchmark_overview.svg): Visual latency and heterogeneous roofline summary.
+- [Lossless FP16 VAE Visual Proof](docs/assets/pixel_diff_proof.png): Activation envelope and PSNR fidelity proof of $\alpha = 2^{-5}$ exponent-shifted FP16 vs naive FP16 overflow and FP32 reference.

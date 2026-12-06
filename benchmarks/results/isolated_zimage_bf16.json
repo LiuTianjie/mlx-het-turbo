@@ -1,0 +1,138 @@
+{
+  "512_fast": {
+    "cold_total_s": 7.628,
+    "cold_text_s": 1.116,
+    "warm_total_s": 6.209,
+    "warm_dit_s": 5.948,
+    "warm_vae_s": 0.26,
+    "per_step_s": [
+      1.495,
+      1.492,
+      1.479,
+      1.481
+    ],
+    "peak_memory_gb": 13.98,
+    "psnr_db": 33.17,
+    "ssim": 0.9758,
+    "backend": "Metal BF16 (Fused Prologue)"
+  },
+  "512_exact": {
+    "cold_total_s": 14.206,
+    "cold_text_s": 0.433,
+    "warm_total_s": 13.717,
+    "warm_dit_s": 13.454,
+    "warm_vae_s": 0.261,
+    "per_step_s": [
+      1.483,
+      1.509,
+      1.51,
+      1.483,
+      1.513,
+      1.499,
+      1.496,
+      1.477,
+      1.485
+    ],
+    "peak_memory_gb": 13.98,
+    "psnr_db": 33.88,
+    "ssim": 0.982,
+    "backend": "Metal BF16 (Fused Prologue)"
+  },
+  "768_fast": {
+    "cold_total_s": 12.519,
+    "cold_text_s": 0.462,
+    "warm_total_s": 12.117,
+    "warm_dit_s": 11.366,
+    "warm_vae_s": 0.749,
+    "per_step_s": [
+      2.795,
+      2.805,
+      2.895,
+      2.871
+    ],
+    "peak_memory_gb": 15.89,
+    "psnr_db": 32.44,
+    "ssim": 0.9771,
+    "backend": "Metal BF16 + ANE (QKV+FFN, 30L)"
+  },
+  "768_balanced": {
+    "cold_total_s": 21.653,
+    "cold_text_s": 1.13,
+    "warm_total_s": 17.931,
+    "warm_dit_s": 17.15,
+    "warm_vae_s": 0.78,
+    "per_step_s": [
+      2.844,
+      2.848,
+      2.843,
+      2.852,
+      2.884,
+      2.879
+    ],
+    "peak_memory_gb": 15.89,
+    "psnr_db": 31.55,
+    "ssim": 0.9679,
+    "backend": "Metal BF16 + ANE (QKV+FFN, 30L)"
+  },
+  "768_exact": {
+    "cold_total_s": 28.354,
+    "cold_text_s": 1.046,
+    "warm_total_s": 27.23,
+    "warm_dit_s": 26.493,
+    "warm_vae_s": 0.737,
+    "per_step_s": [
+      2.839,
+      2.865,
+      2.883,
+      2.901,
+      2.908,
+      2.966,
+      3.05,
+      3.078,
+      3.002
+    ],
+    "peak_memory_gb": 15.89,
+    "psnr_db": 30.51,
+    "ssim": 0.959,
+    "backend": "Metal BF16 + ANE (QKV+FFN, 30L)"
+  },
+  "1024_fast": {
+    "cold_total_s": 26.308,
+    "cold_text_s": 1.101,
+    "warm_total_s": 23.568,
+    "warm_dit_s": 22.154,
+    "warm_vae_s": 1.411,
+    "per_step_s": [
+      5.497,
+      5.513,
+      5.579,
+      5.565
+    ],
+    "peak_memory_gb": 18.59,
+    "psnr_db": 31.55,
+    "ssim": 0.9753,
+    "backend": "Metal BF16 + ANE (QKV+FFN, 30L)"
+  },
+  "1024_exact": {
+    "cold_total_s": 53.792,
+    "cold_text_s": 1.111,
+    "warm_total_s": 52.194,
+    "warm_dit_s": 50.464,
+    "warm_vae_s": 1.728,
+    "per_step_s": [
+      5.456,
+      5.531,
+      5.593,
+      5.603,
+      5.632,
+      5.599,
+      5.671,
+      5.689,
+      5.69
+    ],
+    "peak_memory_gb": 18.6,
+    "psnr_db": 30.78,
+    "ssim": 0.9665,
+    "backend": "Metal BF16 + ANE (QKV+FFN, 30L)"
+  }
+}

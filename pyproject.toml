@@ -4,7 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mlx-het-turbo"
-version = "0.1.0"
+version = "0.2.0"
+authors = [{ name = "Tianjie Liu", email = "liu28719976@gmail.com" }]
 description = "Apple Silicon MLX + ANE heterogeneous image generation studio with zero-loss optimizations for Qwen-Image-2.1-Turbo and Z-Image-Turbo."
 readme = "README.md"
 license = {text = "Apache-2.0"}

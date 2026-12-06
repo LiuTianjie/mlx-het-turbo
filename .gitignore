@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 *.pyo
 .DS_Store
+.env
+.env.*
 models/
 outputs/
 *.png
@@ -11,9 +13,14 @@ outputs/
 *.mlmodel
 *.mlmodelc/
 *.dylib
+*.aux
+*.log
+*.out
 benchmarks/bench_het_grid
 benchmarks/bench_het
+benchmarks/bench_3way_amx
 .pytest_cache/
 dist/
 build/
 *.egg-info/
+.mlx_het_turbo.pid
