@@ -12,6 +12,7 @@ import CoreML
 final class ANEFFNPool {
     let numLayers: Int
     let cIn: Int
+    let cOut: Int
     let windowSize: Int
     var modelPaths: [String?]
     var models: [MLModel?]
@@ -27,9 +28,10 @@ final class ANEFFNPool {
     var activeLayerIdx: Int = -1
     var isDestroyed: Bool = false
 
-    init(numLayers: Int, cIn: Int, windowSize: Int) {
+    init(numLayers: Int, cIn: Int, cOut: Int, windowSize: Int) {
         self.numLayers = numLayers
         self.cIn = cIn
+        self.cOut = cOut
         self.windowSize = max(1, min(windowSize, numLayers))
         self.modelPaths = Array(repeating: nil, count: numLayers)
         self.models = Array(repeating: nil, count: numLayers)
@@ -140,8 +142,8 @@ final class ANEFFNPool {
         guard layerIndex >= 0 && layerIndex < numLayers else { return -1 }
         guard let model = acquireModel(index: layerIndex) else { return -2 }
 
-        let numElems = cIn * sAne
-        let numBytes = numElems * MemoryLayout<UInt16>.size
+        let inBytes = cIn * sAne * MemoryLayout<UInt16>.size
+        let outBytes = cOut * sAne * MemoryLayout<UInt16>.size
 
         let pair: (MLMultiArray, MLDictionaryFeatureProvider)
         do {
@@ -155,7 +157,7 @@ final class ANEFFNPool {
         let inStrideC = inArr.strides[1].intValue
         let inBase = inArr.dataPointer.assumingMemoryBound(to: UInt16.self)
         if inStrideC == sAne {
-            memcpy(inBase, inPtr, numBytes)
+            memcpy(inBase, inPtr, inBytes)
         } else {
             let rowBytes = sAne * MemoryLayout<UInt16>.size
             for c in 0..<cIn {
@@ -182,10 +184,10 @@ final class ANEFFNPool {
                 let outStrideC = outArr.strides[1].intValue
                 let outBase = outArr.dataPointer.assumingMemoryBound(to: UInt16.self)
                 if outStrideC == sAne {
-                    memcpy(outPtr, outBase, numBytes)
+                    memcpy(outPtr, outBase, outBytes)
                 } else {
                     let rowBytes = sAne * MemoryLayout<UInt16>.size
-                    for c in 0..<self.cIn {
+                    for c in 0..<self.cOut {
                         memcpy(outPtr.advanced(by: c * sAne), outBase.advanced(by: c * outStrideC), rowBytes)
                     }
                 }
@@ -242,8 +244,13 @@ public func ane_compile_model(_ srcPath: UnsafePointer<CChar>, _ dstPath: Unsafe
 }
 
 @_cdecl("ane_pool_create")
-public func ane_pool_create(_ numLayers: Int32, _ cIn: Int32, _ windowSize: Int32) -> UnsafeMutableRawPointer {
-    let pool = ANEFFNPool(numLayers: Int(numLayers), cIn: Int(cIn), windowSize: Int(windowSize))
+public func ane_pool_create(
+    _ numLayers: Int32,
+    _ cIn: Int32,
+    _ cOut: Int32,
+    _ windowSize: Int32
+) -> UnsafeMutableRawPointer {
+    let pool = ANEFFNPool(numLayers: Int(numLayers), cIn: Int(cIn), cOut: Int(cOut), windowSize: Int(windowSize))
     return Unmanaged.passRetained(pool).toOpaque()
 }
 

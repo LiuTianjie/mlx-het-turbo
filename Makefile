@@ -21,7 +21,13 @@ bench-ablation:
 	$(VENV)/python benchmarks/run_ablation.py --model zimage
 
 export-ane:
-	$(VENV)/mlx-het-turbo export-ane --workers 4
+	$(VENV)/mlx-het-turbo export-ane --model all --workers 4
+
+export-ane-qwen:
+	$(VENV)/mlx-het-turbo export-ane --model qwen21 --workers 4
+
+export-ane-zimage:
+	$(VENV)/mlx-het-turbo export-ane --model zimage --workers 4
 
 bench-ane:
 	$(VENV)/mlx-het-turbo bench-ane

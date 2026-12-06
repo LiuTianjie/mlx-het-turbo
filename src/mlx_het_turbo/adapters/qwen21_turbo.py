@@ -222,7 +222,7 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
         seq_len = (width // 16) * (height // 16)
         used_ane = self._het_runner is not None and seq_len in SEQ_LEN_TO_ANE_TOKENS
         backend_label = (
-            f"Metal GPU + ANE ({self._het_runner.active_layers}L)" if used_ane and self._het_runner is not None else "Metal GPU"
+            self._het_runner.backend_summary if used_ane and self._het_runner is not None else "Metal GPU"
         )
         t_dit0 = time.perf_counter()
 

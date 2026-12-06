@@ -1,0 +1,148 @@
+{
+  "hardware": {
+    "chip": "Apple M3 Max",
+    "architecture": "applegpu_g15s",
+    "memory_gb": 36.0,
+    "recommended_working_set_gb": 28.1,
+    "metal_available": true,
+    "swiftc_available": true,
+    "ane_het_verified_speedup": "1.40x live FFN / 1.25x end-to-end 32L DiT (44.7 dB PSNR, 0.9998 SSIM)"
+  },
+  "seed": 2026,
+  "prompt": "一位25岁东亚年轻女性的自然光户外写实人像摄影，身穿米白色亚麻衬衫，站在午后京都鸭川河畔的树荫下，微风吹起几缕碎发，阳光透过树叶在脸颊洒下柔和斑驳光影。哈苏中画幅85mm f/1.4镜头，真实皮肤纹理与自然眼神光，电影级胶片色调。",
+  "architecture": "Custom Metal fused QK-Norm(1e-5)+RoPE + per-block compiled q8 + 30L ring-buffered GPU+ANE QKV+FFN (headroom=64)",
+  "768x768": {
+    "gpu_upgraded_exact_9step": {
+      "text_encode_s": 0.718,
+      "dit_s": 39.772,
+      "vae_s": 3.244,
+      "total_s": 43.736,
+      "peak_memory_gb": 19.12,
+      "computed_steps": 9,
+      "total_steps": 9,
+      "per_step_s": [
+        3.884,
+        3.74,
+        4.032,
+        4.255,
+        4.504,
+        4.772,
+        4.802,
+        4.892,
+        4.889
+      ],
+      "backend": "Metal GPU (Fused Prologue)"
+    },
+    "gpu_upgraded_fast_4step": {
+      "text_encode_s": 0.829,
+      "dit_s": 19.006,
+      "vae_s": 2.176,
+      "total_s": 22.013,
+      "peak_memory_gb": 20.26,
+      "computed_steps": 4,
+      "total_steps": 4,
+      "per_step_s": [
+        4.821,
+        4.676,
+        4.718,
+        4.791
+      ],
+      "backend": "Metal GPU (Fused Prologue)"
+    },
+    "gpu_ane_exact_9step": {
+      "text_encode_s": 0.783,
+      "dit_s": 34.932,
+      "vae_s": 2.423,
+      "total_s": 38.139,
+      "peak_memory_gb": 18.41,
+      "computed_steps": 9,
+      "total_steps": 9,
+      "per_step_s": [
+        4.805,
+        4.665,
+        3.671,
+        3.469,
+        3.453,
+        3.609,
+        3.718,
+        3.754,
+        3.788
+      ],
+      "backend": "Metal GPU + ANE (QKV+FFN, 30L)"
+    },
+    "gpu_ane_balanced_5step": {
+      "text_encode_s": 0.726,
+      "dit_s": 21.311,
+      "vae_s": 2.795,
+      "total_s": 24.835,
+      "peak_memory_gb": 18.41,
+      "computed_steps": 5,
+      "total_steps": 8,
+      "per_step_s": [
+        4.741,
+        0.0,
+        4.062,
+        0.002,
+        0.0,
+        4.144,
+        4.129,
+        4.232
+      ],
+      "backend": "Metal GPU + ANE (QKV+FFN, 30L)"
+    },
+    "gpu_ane_fast_4step": {
+      "text_encode_s": 1.023,
+      "dit_s": 18.442,
+      "vae_s": 2.875,
+      "total_s": 22.344,
+      "peak_memory_gb": 18.41,
+      "computed_steps": 4,
+      "total_steps": 4,
+      "per_step_s": [
+        5.065,
+        4.424,
+        4.462,
+        4.491
+      ],
+      "backend": "Metal GPU + ANE (QKV+FFN, 30L)"
+    },
+    "exact_psnr_db": 30.06,
+    "exact_ssim": 0.9935,
+    "dit_speedup_exact_vs_upgraded_gpu": 1.14,
+    "dit_speedup_exact_vs_old_baseline": 1.23
+  },
+  "512x512": {
+    "gpu_upgraded_fast_4step": {
+      "text_encode_s": 0.691,
+      "dit_s": 8.566,
+      "vae_s": 0.841,
+      "total_s": 10.104,
+      "peak_memory_gb": 20.17,
+      "computed_steps": 4,
+      "total_steps": 4,
+      "per_step_s": [
+        2.506,
+        2.075,
+        2.004,
+        1.982
+      ],
+      "backend": "Metal GPU (Fused Prologue)"
+    },
+    "gpu_ane_fast_4step": {
+      "text_encode_s": 1.092,
+      "dit_s": 9.626,
+      "vae_s": 1.022,
+      "total_s": 11.74,
+      "peak_memory_gb": 16.47,
+      "computed_steps": 4,
+      "total_steps": 4,
+      "per_step_s": [
+        3.163,
+        2.085,
+        2.131,
+        2.248
+      ],
+      "backend": "Metal GPU + ANE (QKV+FFN, 30L)"
+    }
+  }
+}

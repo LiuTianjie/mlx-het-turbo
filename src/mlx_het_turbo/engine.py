@@ -18,6 +18,7 @@ from mlx_het_turbo.adapters import ADAPTER_REGISTRY, MODEL_SPECS, BaseImageAdapt
 from mlx_het_turbo.optimizations.ane_het import get_hardware_info
 from mlx_het_turbo.optimizations.memory import configure_metal_memory, release_memory
 from mlx_het_turbo.optimizations.qwen21_ane_ffn import is_ane_cache_ready
+from mlx_het_turbo.optimizations.zimage_ane import is_zimage_ane_cache_ready
 
 _T = TypeVar("_T")
 
@@ -109,7 +110,7 @@ class ResidentEngine:
             "last_error": self._last_error,
             "last_traceback": self._last_traceback,
             "mcp_command": self._resolve_mcp_command(),
-            "ane_cache_ready": is_ane_cache_ready(self.models_root),
+            "ane_cache_ready": is_ane_cache_ready(self.models_root) or is_zimage_ane_cache_ready(self.models_root),
             "ane_active": ane_active,
             "hardware": asdict(self.hardware),
         }

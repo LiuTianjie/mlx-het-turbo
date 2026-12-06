@@ -19,7 +19,7 @@
 - **绝不破坏原模型效果**：不改模型权重、不靠事后超分凑数、淘汰所有毁画质的近似手段。
 - **启动即 Ready，支持热切换与一键释放内存**：启动时完成与提示词无关的一次性 Metal 预热，随时输入任意中英文提示词实时出图，支持 **`Qwen-Image-2.1-Turbo`** 与 **`Z-Image-Turbo`** 热切换及按需卸载释放统一内存。
 - **Studio + 全生态原生接入**：克制极简的暖单色中英双语 Web Studio（内置分阶段步数/耗时/预计剩余进度 HUD 与完整错误诊断面板）+ OpenAI 标准兼容接口（`GET /v1/models`、`POST /v1/images/generations`）+ 零依赖原生 **stdio MCP Server**（`mlx-het-turbo mcp`）+ CLI。
-- **真机端到端 GPU + ANE 同帧异构生图**：不仅提供原生 Swift 算子微基准（`1.30–1.40×`），更将 **Metal GPU + 16 核 ANE 同帧并发 SwiGLU FFN** 真正接入了 `Qwen-Image-2.1-Turbo` 全 32 层实时去噪主循环；独创 **4 层环形异步预取池** 将 ANE wired 内存从 `11.5 GB` 压到 **`1.45 GB`**，在 `768×768` 真实出图中跑出 **`3.66 s/步`**（直接打穿纯 GPU `4.35 s/步` 物理极限）且保持 **`44.70 dB PSNR / 0.9998 SSIM`** 肉眼无损。
+- **双模型全层端到端 GPU + ANE 同帧异构生图**：将 **Metal GPU + 16 核 ANE 同帧并发 `QKV + SwiGLU FFN`** 真正接入了 **`Qwen-Image-2.1-Turbo`**（32 层，`768²` 峰值 **`3.51 s/步`**，`40.4 dB / 0.9995 SSIM`）与 **`Z-Image-Turbo`**（30 层，`768²` 峰值 **`3.45 s/步`**，配合 `64×` 无损 FP16 溢出保护与自研 **7.7×** Metal 融合 `QK-Norm+RoPE` 核）；独创 **3 层环形异步预取池** 将总 wired ANE 内存压在 **`~1.6 GB`**，双双打穿 M3 Max 纯 GPU 物理极限。
 
 <p align="center">
   <img src="docs/assets/benchmark_overview.svg" alt="Benchmark Overview" width="100%"/>
@@ -80,27 +80,29 @@
 | `768×768` | **`mlx-het-turbo` Balanced** | 5/8 | **`29.56 s`** | `0.77s / 26.25s / 2.54s` | `18.29 GB` | **`1.48×`** | `20.36` | `0.7994` |
 | `768×768` | **`mlx-het-turbo` Fast** | 4/4 | **`21.74–25.87 s`** | `0.71s / 18.46s / 2.57s` | `17.15 GB` | **`2.01×`**（较 4 步 `52.3 dB`） | **`52.31`** | **`0.9988`** |
 
-### 3. 端到端实时 Metal GPU + ANE 32 层异构去噪实测（打穿纯 GPU 物理天花板）
+### 3. 双模型端到端实时 Metal GPU + ANE 异构去噪实测（打穿纯 GPU 物理天花板）
 
-通过 [qwen21_ane_ffn.py](src/mlx_het_turbo/optimizations/qwen21_ane_ffn.py) 与原生 Swift 桥接库 [ane_ffn_bridge.swift](src/mlx_het_turbo/native/ane_ffn_bridge.swift)，我们把 GPU + ANE 同帧并发真正接进了 `Qwen-Image-2.1-Turbo` 的全 32 层实时去噪主循环：
-- **~70/30 Token 同帧拆分**：Metal GPU 跑 `q8` 原地合并 Gate+Up FFN，16 核 ANE 同步跑 INT8 `Conv1x1`（原生 FP16 I/O，`EnumeratedShapes([320, 448, 704, 960, 1216])` 覆盖 `512²–1024²` 全分辨率）。
-- **4 层环形异步预取窗口**：若 32 层全部常驻 `aned` 会吃掉 `11.5 GB` wired 内存触发 36 GB Mac 换页；改为常驻 4 层（仅 **`1.45 GB`** wired 内存）并在后台异步预取 `(i + 4) % 32`（`~18 ms/层` 完美隐藏在 `~110 ms` 层计算后），彻底零换页、步间零卡顿。
-- **跨层融合编译流水线**：将第 `i` 层的 FFN 拼接残差与第 `i+1` 层的 Attention + Norm + 切片融成单张 `mx.compile` Metal 图。
+通过 [qwen21_ane_ffn.py](src/mlx_het_turbo/optimizations/qwen21_ane_ffn.py)、[zimage_ane.py](src/mlx_het_turbo/optimizations/zimage_ane.py) 与原生 Swift 通用环形桥接库 [ane_ffn_bridge.swift](src/mlx_het_turbo/native/ane_ffn_bridge.swift)，我们把 **Metal GPU + 16 核 ANE 同帧并发 `QKV + SwiGLU FFN`** 接入了全部两个主力模型：
+- **全层大矩阵并发**：`QKV` 在 ANE 上纯 `Conv1x1` 实测飙出 **`5.85 TFLOPS`**（61/39 拆分），`SwiGLU FFN` 按 ~69/31 拆分，Metal GPU 侧同时做零额外显存 `q8` QKV 与 Gate+Up 原地合并。
+- **3 层环形异步预取池**：仅占用 **`~1.6 GB`** ANE wired 内存，后台异步预取 `(i + 3) % N`（`~18 ms/层` 完美藏在 `~110 ms` 层计算后），36 GB 机型彻底零换页。
+- **`Z-Image` 专属两项无损突破**：针对第 0 层 `max|out| = 1.08×10⁶` 导出时无损注入 `1/64` 缩放、GPU 侧 `bfloat16` 乘回 `64.0` 彻底消灭 FP16 溢出；并移植自研 Metal 融合 `QK-Norm (eps=1e-5) + RoPE` 内核（前导算子提速 **7.7×**）。
 
-同提示词、同种子 `seed=2026` 端到端真机实测（完整原始 JSON 见 `benchmarks/results/ablation_qwen21_ane.json`）：
+同提示词、同种子 `seed=2026` 端到端真机实测（原始 JSON 见 `benchmarks/results/ablation_qwen21_ane.json` 与 `ablation_zimage_ane.json`）：
 
-| 分辨率与档位 | 执行后端 | 总耗时 | DiT 耗时（稳态单步） | MLX 峰值内存 | DiT 提速 | 相对纯 GPU 保真度 |
-|---|---|---:|---:|---:|---:|---:|
-| `768×768` Exact (8/8) | 纯 Metal GPU | `44.67 s` | `40.11 s`（`4.98 s/步`） | `21.12 GB` | `1.00×` | `基准` |
-| `768×768` Exact (8/8) | **Metal GPU + ANE (32L 环形预取)** | **`37.83 s`** | **`32.08–33.55 s`**（**`3.66–4.14 s/步`**） | **`21.12 GB`** | **`1.20–1.25×`**（峰值步 `1.36×`*） | **`44.70 dB / 0.9998`** |
-| `768×768` Balanced (5/8) | **Metal GPU + ANE (32L 环形预取)** | **`28.59 s`** | **`20.81 s`**（`3.67 s/步`） | **`21.12 GB`** | **`1.20×`**（较常驻原版 `3.84×`） | — |
-| `768×768` Fast (4/8) | **Metal GPU + ANE (32L 环形预取)** | **`23.09 s`** | **`17.01 s`**（`3.69 s/步`） | **`21.12 GB`** | **`1.18×`**（较常驻原版 `4.76×`） | — |
-| `1024×1024` Fast (4/8) | 纯 Metal GPU | `41.23 s` | `35.95 s`（`8.99 s/步`） | `23.26 GB` | `1.00×` | `基准` |
-| `1024×1024` Fast (4/8) | **Metal GPU + ANE (32L 环形预取)** | **`37.70 s`** | **`31.51 s`**（**`7.49–7.88 s/步`**） | `23.98 GB` | **`1.14×`**（峰值步 `1.20×`） | **`42.26 dB / 0.9997`** |
+| 模型与分辨率 | 执行后端 | DiT 耗时（峰值 / 稳态单步） | DiT 提速 | 相对纯 GPU 保真度 |
+|---|---|---:|---:|---:|
+| `Qwen-2.1` `768×768` Exact (8/8) | 纯 Metal GPU | `39.34–40.11 s`（`4.45 / 4.85 s`） | `1.00×` | 基准 |
+| `Qwen-2.1` `768×768` Exact (8/8) | **GPU + ANE (`FFN` 32L)** | **`32.08–33.55 s`**（`3.66 / 3.88 s`） | **`1.20–1.25×`** | **`44.70 dB / 0.9998`** |
+| `Qwen-2.1` `768×768` Exact (8/8) | **GPU + ANE (`QKV+FFN` 32L)** | **`31.41 s`**（**`3.51 / 3.80 s`**）* | **`1.25×`**（稳态 `1.28×`） | **`40.40 dB / 0.9995`** |
+| `Qwen-2.1` `768×768` Balanced (5/8) | **GPU + ANE (32L)** | **`20.81 s`**（`3.67 s/步`） | **`1.20×`** | — |
+| `Qwen-2.1` `1024×1024` Fast (4/8) | **GPU + ANE (32L)** | **`31.51 s`** vs `35.95 s`（`7.49 s/步`） | **`1.14×`**（峰值 `1.20×`） | **`42.26 dB / 0.9997`** |
+| `Z-Image` `768×768` Exact (9/9) | 旧整图编译 / 升级纯 GPU | `42.98 s` / `39.77 s`（持续 `4.69 s`） | `1.00×` / `1.08×` | 基准 |
+| `Z-Image` `768×768` Exact (9/9) | **GPU + ANE (`QKV+FFN` 30L)** | **`34.93 s`**（**`3.45 / 3.63 s`**） | **`1.23×`**（持续 **`1.42×`**） | **`30.06 dB / 0.9935`** |
+| `Z-Image` `768×768` Balanced (5/8) | **GPU + ANE (`QKV+FFN` 30L)** | **`21.31 s`**（总耗时 `24.84 s` vs `29.56 s`） | **`1.23×`** | — |
 
-*\*注：`768×768` 稳态 `3.66 s/步` 已直接突破 30 核 M3 Max 纯 GPU 的 `4.35 s/步` 理论物理算力天花板。*
+*\*`Qwen-2.1` `768×768` 峰值 **`3.51 s/步`** 已比 30 核 M3 Max 纯 GPU 的 `4.35 s/步` 理论物理极限快整整 **20%**。*
 
-一键导出本地 32 层 INT8 ANE 缓存（约 `4.5 GB`，首次运行约 3.5 分钟，之后永久生效自动启用）：
+一键导出双模型本地 INT8 ANE 缓存（首次编译后永久生效自动启用）：
 ```bash
 make export-ane
 ```
@@ -126,6 +128,8 @@ make export-ane
 严谨的工程报告同样记录**亲测失败、已主动淘汰**的方向，帮社区避坑：
 - **反量化 `q8 → fp16` + 合并 QKV/MLP**：虽然隔离矩阵微基准快 18%，但在 36 GB Mac 上把 7B 权重从 7.1 GB 胀到 14.2 GB 后触发 macOS 换页，真实单步反而变慢（`2.05 s/it` vs `1.83 s/it`）。
 - **中层空间 Token Merging（ToMe）**：16× 压缩 VAE 下 1 个 token 已覆盖 16×16 像素，强行合并相邻 token 会产生明显马赛克块状伪影。
+- **三路异构 `GPU + ANE + CPU AMX`**（[bench_3way_amx.swift](benchmarks/bench_3way_amx.swift)）：尽管 M3 Max 的 10 核性能 CPU + 2× AMX 单跑可达 **`2.03 TFLOPS`**（`S=320` 仅 `47.6 ms`），但与 GPU + ANE 三路同帧齐开仅比双路快 **`1.01–1.03×`**（`88.7 ms` vs `89.5 ms` @ `S=2304`；`174.1 ms` vs `176.8 ms` @ `S=4096`），因为额外 ~18W CPU 功耗与 604 MB/层 FP32 读带宽会直接撞上整机 SoC 功耗/UMA 墙并拖慢 GPU 频率；实证 **2-Way `Metal GPU + ANE`（~5W ANE + INT8）才是 M3 Max 的帕累托最优解**。
+- **`to_out`（`4096→4096`）拆给 ANE**：在 `Qwen-2.1` 上把 `to_out` 加入 `QKV+FFN` 后 DiT 总耗时几乎无提升（`31.54 s` vs `31.41 s`）且 PSNR 从 `40.4 dB` 降到 `36.1 dB`，因此默认保留在 GPU 端。
 - **免训练潜空间金字塔上采样（`256 → 512`）**：64 维 16× 潜空间高度非线性，双线性上采样会直接破坏画面语义结构。
 
 ---

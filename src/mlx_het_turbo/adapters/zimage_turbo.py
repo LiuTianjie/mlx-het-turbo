@@ -29,7 +29,12 @@ from mlx_het_turbo.optimizations.memory import (
     should_use_low_ram_text_encoder,
 )
 from mlx_het_turbo.optimizations.taylorseer import SigmaTaylorSeer
-from mlx_het_turbo.optimizations.zimage_fast import CompiledZImageRunner, build_fast_zimage_vae_decoder
+from mlx_het_turbo.optimizations.zimage_ane import (
+    Z_ANE_CACHE_SUBDIR,
+    ZImageFastHeterogeneousRunner,
+    is_zimage_ane_cache_ready,
+)
+from mlx_het_turbo.optimizations.zimage_fast import build_fast_zimage_vae_decoder
 
 ZIMAGE_SPEC = ModelSpec(
     id="z-image-turbo",
@@ -66,10 +71,10 @@ ZIMAGE_SPEC = ModelSpec(
     ),
     default_preset="balanced",
     optimizations=(
-        "Bit-exact maskless Flash SDPA across all 34 transformer layers",
-        "Static caching of cap_embedder, 2-layer context_refiner, and 3D RoPE tables",
-        "mx.compile on full 32-block image denoising path + per-block FP16 VAE",
-        "Adaptive 1–4 GB Metal allocator cache governance (zero-swap)",
+        "End-to-end Metal GPU + Apple Neural Engine (ANE) concurrent QKV + FFN (30L, FP16 headroom=64)",
+        "Custom Metal fused QK-Norm (eps=1e-5) + RoPE + transpose kernel (7.7x prologue speedup)",
+        "Per-block compiled DiT + packed q8 QKV/Gate+Up + maskless Flash SDPA (-5 GB RAM vs monolithic compile)",
+        "Static caching of cap_embedder, 2-layer context_refiner, 3D RoPE & per-block FP16 VAE",
     ),
 )
 
@@ -77,14 +82,23 @@ ZIMAGE_SPEC = ModelSpec(
 class ZImageTurboAdapter(BaseImageAdapter):
     spec = ZIMAGE_SPEC
 
-    def __init__(self, compress_text_encoder_4bit: bool | None = None) -> None:
+    def __init__(
+        self,
+        compress_text_encoder_4bit: bool | None = None,
+        use_ane_het: bool | None = None,
+    ) -> None:
         self._compress_text_encoder_4bit = (
             should_use_low_ram_text_encoder() if compress_text_encoder_4bit is None else compress_text_encoder_4bit
         )
+        self._use_ane_het = use_ane_het
         self._model: ZImage | None = None
-        self._runner: CompiledZImageRunner | None = None
+        self._runner: ZImageFastHeterogeneousRunner | None = None
         self._fast_vae: Callable[[mx.array], mx.array] | None = None
         self._presets = {p.id: p for p in self.spec.presets}
+
+    @property
+    def ane_active(self) -> bool:
+        return bool(self._runner is not None and self._runner.ane_active)
 
     def load(self, models_root: Path, progress_cb: Callable[[str], None] | None = None) -> None:
         configure_metal_memory()
@@ -107,9 +121,16 @@ class ZImageTurboAdapter(BaseImageAdapter):
                 progress_cb("Compressing resident text encoder to 4-bit...")
             requantize_module_linear_layers(self._model.text_encoder, target_bits=4, group_size=64)
 
-        if progress_cb:
-            progress_cb("Compiling maskless-SDPA DiT runner and FP16 VAE decoder...")
-        self._runner = CompiledZImageRunner(self._model.transformer)
+        want_ane = is_zimage_ane_cache_ready(models_root) if self._use_ane_het is None else self._use_ane_het
+        ane_dir = (models_root / Z_ANE_CACHE_SUBDIR) if (want_ane and is_zimage_ane_cache_ready(models_root)) else None
+        if ane_dir is not None:
+            mx.set_cache_limit(2048 * 1024 * 1024)
+            if progress_cb:
+                progress_cb("Loading 30-layer INT8 CoreML ANE QKV+FFN pool & fused Metal prologue...")
+        elif progress_cb:
+            progress_cb("Building fused-prologue per-block DiT runner & FP16 VAE decoder...")
+
+        self._runner = ZImageFastHeterogeneousRunner(self._model.transformer, ane_cache_dir=ane_dir)
         self._fast_vae = build_fast_zimage_vae_decoder(self._model.vae)
         release_memory()
 
@@ -177,6 +198,8 @@ class ZImageTurboAdapter(BaseImageAdapter):
 
         seer = SigmaTaylorSeer(set(preset.compute_steps))
         step_times: list[float] = []
+        used_ane = bool(self._runner.ane_active and (width // 16) * (height // 16) >= 1024)
+        backend_label = self._runner.backend_summary
         t_dit0 = time.perf_counter()
 
         for idx in range(preset.total_steps):
@@ -184,7 +207,8 @@ class ZImageTurboAdapter(BaseImageAdapter):
             s_cur = sigmas[idx]
             if seer.should_compute(idx):
                 if progress_cb:
-                    progress_cb(idx, preset.total_steps, f"DiT step {idx + 1}/{preset.total_steps}")
+                    tag = "GPU+ANE" if used_ane else "DiT"
+                    progress_cb(idx, preset.total_steps, f"{tag} step {idx + 1}/{preset.total_steps}")
                 sigma_t = cfg.scheduler.sigmas[idx].reshape((1,))
                 timestep = mx.ones_like(sigma_t) - sigma_t
                 velocity = self._runner(latents=latents, timestep=timestep, cap_feats=cap_feats)
@@ -238,12 +262,13 @@ class ZImageTurboAdapter(BaseImageAdapter):
                 computed_steps=len(preset.compute_steps),
                 total_steps=preset.total_steps,
                 per_step_s=step_times,
+                backend=backend_label,
             ),
         )
 
     def unload(self) -> None:
         if self._runner is not None:
-            self._runner.clear_cache()
+            self._runner.unload()
         self._runner = None
         self._fast_vae = None
         self._model = None

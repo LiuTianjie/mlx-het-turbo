@@ -973,10 +973,10 @@
               exact: { label: "精准 (8/8)", desc: "完整官方 8 步 sample_sigmas + 7.4× 无损 FP16 VAE（61.4 dB PSNR）。" },
             },
             optimizations: [
-              "端到端 Metal GPU + Apple Neural Engine (ANE) 同帧并发 SwiGLU FFN（~70/30 拆分）",
+              "端到端 Metal GPU + Apple Neural Engine (ANE) 全层并发 QKV + SwiGLU FFN（32L 环形预取）",
               "7.4× 数学无损 FP16 + 原生 NHWC + Flash SDPA 分块编译 VAE（61.4 dB PSNR）",
-              "σ-空间 TaylorSeer 轨迹外推 + 零额外显存 q8 Gate/Up 融合",
-              "自适应 1–4 GB Metal 缓冲池限流（彻底消除 36 GB 机型换页）",
+              "σ-空间 TaylorSeer 轨迹外推 + 零额外显存 q8 QKV / Gate+Up 原地融合",
+              "自适应 Metal 缓冲池限流（彻底消除 36 GB 机型换页）",
             ],
           },
           "z-image-turbo": {
@@ -987,10 +987,10 @@
               exact: { label: "精准 (9/9)", desc: "完整官方 9 步采样 + 无损底层优化（52.4 dB PSNR）。" },
             },
             optimizations: [
-              "全 34 层比特级无损无掩码 Flash SDPA 快速路径",
-              "cap_embedder、2 层 context_refiner 与 3D RoPE 按提示词单次静态缓存",
-              "全 32 层去噪主干 @mx.compile 图融合 + 逐块释放 FP16 VAE",
-              "自适应 1–4 GB Metal 缓冲池限流与安全模型热卸载",
+              "端到端 Metal GPU + Apple Neural Engine (ANE) 30 层并发 QKV + FFN（FP16 64× 溢出保护）",
+              "自定义 Metal 融合 QK-Norm (eps=1e-5) + RoPE + 转置核（前导算子提速 7.7×）",
+              "按层编译降显存 + 零额外显存 q8 QKV/Gate+Up 融合 + 无掩码 Flash SDPA",
+              "提示词前缀静态缓存 + 逐块释放 FP16 VAE 与安全模型热卸载",
             ],
           },
         },

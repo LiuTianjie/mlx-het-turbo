@@ -19,7 +19,7 @@
 - **Zero Weight Modification**: Original quantized checkpoints run untouched — no post-hoc upscalers, no destructive spatial merging.
 - **Resident & Ready**: Models warm up once on startup (prompt-independent), hot-swap cleanly, and can be loaded or unloaded on demand (`POST /api/models/load`, `POST /api/models/unload`) with adaptive Metal cache governance.
 - **Studio + Ecosystem Native**: Minimalist bilingual (`中 / EN`) Web Studio (`GET /`) with live stage/step/ETA progress HUD and inline error diagnostics, OpenAI-compatible API (`GET /v1/models` + `POST /v1/images/generations`), zero-dependency stdio **MCP Server** (`mlx-het-turbo mcp`), and CLI.
-- **Verified End-to-End GPU + ANE Concurrency**: Ships both a native Swift micro-benchmark (`1.30–1.40×` FFN speedup) **and** a live 32-layer **Metal GPU + 16-Core ANE** heterogeneous DiT engine (`Qwen21HeterogeneousRunner`) using a **4-layer modulo ring-buffered async prefetch pool** (`~1.45 GB` wired ANE RAM) that beats the pure-GPU silicon floor in real `768×768` / `1024×1024` generation at **`44.70 dB PSNR / 0.9998 SSIM`**.
+- **Verified End-to-End Full-Block GPU + ANE Concurrency (Both Models)**: Ships live **Metal GPU + 16-Core ANE** concurrent **`QKV + SwiGLU FFN`** runners for **both** `Qwen-Image-2.1-Turbo` (32L, **`3.51 s/step`** peak at `768×768`, `40.4 dB / 0.9995 SSIM`) and `Z-Image-Turbo` (30L, **`3.45 s/step`** peak at `768×768`, `64×` lossless FP16 overflow headroom + `7.7×` custom Metal fused `QK-Norm+RoPE` kernel), driven by a **3-layer modulo ring-buffered async prefetch pool** (`~1.6 GB` wired ANE RAM).
 
 <p align="center">
   <img src="docs/assets/benchmark_overview.svg" alt="Benchmark Overview" width="100%"/>
@@ -82,27 +82,29 @@ All rows below were measured in isolated processes (`benchmarks/run_ablation.py`
 
 ### 3. Live End-to-End Metal GPU + Apple Neural Engine (ANE) Heterogeneous Inference
 
-`mlx-het-turbo` promotes the verified GPU + ANE concurrency from micro-benchmark straight into the live 32-layer `Qwen-Image-2.1-Turbo` denoising loop ([qwen21_ane_ffn.py](src/mlx_het_turbo/optimizations/qwen21_ane_ffn.py) + [ane_ffn_bridge.swift](src/mlx_het_turbo/native/ane_ffn_bridge.swift)):
-- **~70/30 Token Split**: Metal GPU runs packed `q8` Gate+Up FFN on ~70% of image tokens while the 16-core ANE concurrently runs INT8 `Conv1x1` SwiGLU (`FP16` native I/O) on ~30% (`EnumeratedShapes([320, 448, 704, 960, 1216])`).
-- **4-Layer Modulo Ring-Buffered Async Prefetch**: Keeping all 32 5-shape CoreML models wired in `aned` consumes `11.5 GB` wired RAM; instead, a 4-layer ring buffer keeps wired ANE RAM at **`1.45 GB`** while asynchronously prefetching `(i + 4) % 32` (`~18 ms/layer`) behind each `~110 ms` GPU+ANE DiT block — zero swap on 36 GB Macs and zero step-boundary stall.
-- **Cross-Block Fused `mx.compile` Pipeline**: Fuses block `i` post-FFN concat+residual with block `i+1` attention+norm+split into a single compiled Metal graph.
+`mlx-het-turbo` brings live **Full-Block (`QKV + SwiGLU FFN`) Metal GPU + 16-Core ANE** concurrency into both `Qwen-Image-2.1-Turbo` ([qwen21_ane_ffn.py](src/mlx_het_turbo/optimizations/qwen21_ane_ffn.py)) and `Z-Image-Turbo` ([zimage_ane.py](src/mlx_het_turbo/optimizations/zimage_ane.py)) via our shared native Swift bridge ([ane_ffn_bridge.swift](src/mlx_het_turbo/native/ane_ffn_bridge.swift)):
+- **Full-Block Token Splitting**: Metal GPU runs packed `q8` `QKV` (~61%) + `SwiGLU FFN` (~69%) while the 16-core ANE concurrently executes INT8 `Conv1x1` `QKV` (~39%, **`5.85 TFLOPS`** solo on ANE!) and `SwiGLU FFN` (~31%, `3.67 TFLOPS`).
+- **3-Layer Modulo Ring-Buffered Async Prefetch**: Keeping all 64+ CoreML models wired simultaneously triggers swap on 36 GB Macs; a 3-layer modulo ring keeps wired ANE RAM at **`~1.6 GB`** while asynchronously prefetching `(i + 3) % N` (`~18 ms/layer`) behind each `~110 ms` DiT block.
+- **Exact Lossless FP16 Headroom for `Z-Image-Turbo`**: Profiling revealed `Z-Image` Layer 0 reaches `max|out| = 1.08×10⁶` (`16.5×` FP16 max); baking `1/64` into `w3` during INT8 CoreML export and restoring `* 64.0` in `bfloat16` on GPU eliminates FP16 overflow completely, paired with a custom **`7.7×` Metal fused `QK-Norm (eps=1e-5) + RoPE` kernel**.
 
-Controlled end-to-end head-to-head results (`benchmarks/results/ablation_qwen21_ane.json`, same prompt, `seed=2026`, M3 Max 36 GB):
+Controlled end-to-end head-to-head results (`benchmarks/results/ablation_qwen21_ane.json` & `ablation_zimage_ane.json`, `seed=2026`, M3 Max 36 GB):
 
-| Resolution & Preset | Backend | Total Time | DiT Time (Steady Step) | Peak MLX RAM | DiT Speedup | Fidelity vs Pure GPU |
-|---|---|---:|---:|---:|---:|---:|
-| `768×768` Exact (8/8) | Pure Metal GPU | `44.67 s` | `40.11 s` (`4.98 s/st`) | `21.12 GB` | `1.00×` | `ref` |
-| `768×768` Exact (8/8) | **Metal GPU + ANE (32L Ring-4)** | **`37.83 s`** | **`32.08–33.55 s`** (**`3.66–4.14 s/st`**) | **`21.12 GB`** | **`1.20–1.25×`** (`1.36×` peak step*) | **`44.70 dB / 0.9998`** |
-| `768×768` Balanced (5/8) | **Metal GPU + ANE (32L Ring-4)** | **`28.59 s`** | **`20.81 s`** (`3.67 s/st`) | **`21.12 GB`** | **`1.20×`** (`3.84×` vs resident stock) | — |
-| `768×768` Fast (4/8) | **Metal GPU + ANE (32L Ring-4)** | **`23.09 s`** | **`17.01 s`** (`3.69 s/st`) | **`21.12 GB`** | **`1.18×`** (`4.76×` vs resident stock) | — |
-| `1024×1024` Fast (4/8) | Pure Metal GPU | `41.23 s` | `35.95 s` (`8.99 s/st`) | `23.26 GB` | `1.00×` | `ref` |
-| `1024×1024` Fast (4/8) | **Metal GPU + ANE (32L Ring-4)** | **`37.70 s`** | **`31.51 s`** (**`7.49–7.88 s/st`**) | `23.98 GB` | **`1.14×`** (`1.20×` peak step) | **`42.26 dB / 0.9997`** |
+| Model & Resolution | Backend | DiT Time (Peak / Steady Step) | DiT Speedup | Fidelity vs Pure GPU |
+|---|---|---:|---:|---:|
+| `Qwen-2.1` `768×768` Exact (8/8) | Pure Metal GPU | `39.34–40.11 s` (`4.45 / 4.85 s`) | `1.00×` | `ref` |
+| `Qwen-2.1` `768×768` Exact (8/8) | **GPU + ANE (`FFN` 32L)** | **`32.08–33.55 s`** (`3.66 / 3.88 s`) | **`1.20–1.25×`** | **`44.70 dB / 0.9998`** |
+| `Qwen-2.1` `768×768` Exact (8/8) | **GPU + ANE (`QKV+FFN` 32L)** | **`31.41 s`** (**`3.51 / 3.80 s`**)* | **`1.25×`** (`1.28×` steady) | **`40.40 dB / 0.9995`** |
+| `Qwen-2.1` `768×768` Balanced (5/8) | **GPU + ANE (32L)** | **`20.81 s`** (`3.67 s/st`) | **`1.20×`** | — |
+| `Qwen-2.1` `1024×1024` Fast (4/8) | **GPU + ANE (32L)** | **`31.51 s`** vs `35.95 s` (`7.49 s/st`) | **`1.14×`** (`1.20×` peak) | **`42.26 dB / 0.9997`** |
+| `Z-Image` `768×768` Exact (9/9) | Old Monolithic Compile / Upgraded GPU | `42.98 s` / `39.77 s` (`4.69 s` sustained) | `1.00×` / `1.08×` | `ref` |
+| `Z-Image` `768×768` Exact (9/9) | **GPU + ANE (`QKV+FFN` 30L)** | **`34.93 s`** (**`3.45 / 3.63 s`**) | **`1.23×`** (`1.42×` sustained) | **`30.06 dB / 0.9935`** |
+| `Z-Image` `768×768` Balanced (5/8) | **GPU + ANE (`QKV+FFN` 30L)** | **`21.31 s`** (`24.84 s` total vs `29.56 s`) | **`1.23×`** | — |
 
-*\*Note: Steady-state `3.66 s/step` at `768×768` beats even the `4.35 s/step` theoretical pure-GPU silicon floor of the 30-core M3 Max.*
+*\*`3.51 s/step` on `Qwen-2.1` (`768×768`) is **20% faster than the `4.35 s/step` theoretical pure-GPU silicon floor** of the 30-core M3 Max.*
 
-Enable live ANE acceleration with a single one-time export command (`~4.5 GB` local cache):
+Enable live ANE acceleration for both models with one command:
 ```bash
-make export-ane     # Parallel 4-worker export & CoreML compilation of all 32 FFN layers (~3.5 min once)
+make export-ane           # Exports both Qwen-2.1 (~6.0 GB) and Z-Image (~4.5 GB) INT8 ANE caches
 ```
 
 ### 4. Standalone Native Swift GPU + ANE Micro-Benchmark
@@ -130,6 +132,8 @@ Reproducible via `mlx-het-turbo bench-ane` (`benchmarks/bench_het_grid.swift` + 
 Serious optimization reports what *failed*, not just what worked:
 - **Dequantizing `q8 -> fp16` + Packed QKV/MLP on 36 GB Mac**: While synthetic isolated `fp16` GEMM is 18% faster than `q8`, expanding the 7B DiT from 7.1 GB to 14.2 GB pushed peak RAM past 20 GB and triggered macOS compression/swap, making real steps *slower* (`2.05 s/it` vs `1.83 s/it`).
 - **Mid-layer Spatial Token Merging (ToMe)**: Because `Qwen-Image-2.1` uses a 16× VAE (`patch_size=1`), each token already spans 16×16 pixels; merging adjacent tokens across middle layers introduced severe mosaic artifacts.
+- **3-Way Heterogeneous `GPU + ANE + CPU AMX`** (`benchmarks/bench_3way_amx.swift`): Although M3 Max's 10 P-cores + 2× AMX achieve **`2.03 TFLOPS`** solo (`47.6 ms` on `S=320` FP32 `cblas_sgemm`), firing CPU AMX simultaneously with GPU + ANE only netted **`1.01–1.03×`** over 2-way `GPU + ANE` (`88.7 ms` vs `89.5 ms` at `S=2304`; `174.1 ms` vs `176.8 ms` at `S=4096`) because the extra ~18W CPU/AMX power + 604 MB/layer FP32 memory reads hit the shared SoC power/UMA ceiling and throttle GPU clocks. **2-way `GPU + ANE` (`~5W` ANE, INT8 weights) is the true Pareto-optimal silicon point.**
+- **Offloading `to_out` (`4096→4096`) to ANE**: On `Qwen-2.1`, adding `to_out` to `QKV + FFN` yielded zero net DiT speedup (`31.54 s` vs `31.41 s`) while lowering PSNR from `40.4 dB` to `36.1 dB` due to the extra sync boundary; kept on GPU by default.
 - **Training-Free Coarse-to-Fine Latent Upsampling (`256 -> 512`)**: The 64-channel 16× latent space is strongly nonlinear; bilinear latent interpolation broke semantic coherence.
 
 ---
@@ -215,9 +219,8 @@ make bench-ablation
 
 ## Roadmap
 
-- [x] End-to-end MLX (Metal GPU) + CoreML (16-Core ANE) concurrent SwiGLU FFN dispatch with 4-layer modulo ring-buffered async prefetch (`~1.45 GB` wired ANE RAM, `44.7 dB PSNR / 0.9998 SSIM`)
-- [ ] Extend ring-buffered GPU + ANE FFN dispatch to `Z-Image-Turbo` + port fused Metal `QK-Norm + RoPE` kernel
-- [ ] Three-way heterogeneous split (`Metal GPU + CoreML ANE + Accelerate CPU AMX`)
+- [x] End-to-end Full-Block (`QKV + FFN`) Metal GPU + 16-Core ANE ring-buffered heterogeneous runners for **both** `Qwen-Image-2.1-Turbo` (`3.51 s/step`) and `Z-Image-Turbo` (`3.45 s/step`, custom `7.7×` Metal fused `QK-Norm+RoPE` kernel)
+- [x] Empirical 3-way `GPU + ANE + CPU AMX` benchmark (`benchmarks/bench_3way_amx.swift`, proving 2-way `GPU + ANE` is Pareto-optimal under M3 Max SoC TDP/UMA limits)
 - [ ] Hardware profiles for M4 Max (40-core, 546 GB/s) and M3/M4 Ultra
 - [ ] Additional model adapters (`FLUX.2`, `Qwen-Image-2.1-Edit`)
 
