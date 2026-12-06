@@ -1,0 +1,210 @@
+"""Resident multi-model engine with safe unloading, warm-up Ready state, and telemetry."""
+
+from __future__ import annotations
+
+import json
+import secrets
+import threading
+import time
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from mlx_het_turbo.adapters import ADAPTER_REGISTRY, MODEL_SPECS, BaseImageAdapter, GenerationResult
+from mlx_het_turbo.optimizations.ane_het import get_hardware_info
+from mlx_het_turbo.optimizations.memory import configure_metal_memory, release_memory
+
+
+class ResidentEngine:
+    """Thread-safe resident inference manager.
+
+    Keeps exactly one model resident in unified memory at a time. Switching models cleanly
+    unloads the active adapter, clears the Metal allocator pool, loads the requested adapter,
+    and executes a prompt-independent warm-up before transitioning back to `ready`.
+    """
+
+    def __init__(self, project_root: Path) -> None:
+        self.project_root = project_root
+        self.models_root = project_root / "models"
+        self.outputs_root = project_root / "outputs"
+        self.outputs_root.mkdir(parents=True, exist_ok=True)
+
+        configure_metal_memory()
+        self._lock = threading.Lock()
+        self._adapter: BaseImageAdapter | None = None
+        self._active_model_id: str | None = None
+        self._state: str = "idle"  # idle | loading | warming | ready | generating | error
+        self._status_detail: str = "Engine initialized"
+        self._progress: dict[str, Any] = {"step": 0, "total": 0, "stage": ""}
+        self._warmup_s: float | None = None
+        self._last_error: str | None = None
+        self.hardware = get_hardware_info()
+
+    def is_model_downloaded(self, model_id: str) -> bool:
+        adapter_cls = ADAPTER_REGISTRY.get(model_id)
+        if adapter_cls is None:
+            return False
+        return (self.models_root / adapter_cls.spec.local_dir).exists()
+
+    def list_models(self) -> list[dict[str, Any]]:
+        items = []
+        for spec in MODEL_SPECS:
+            items.append({
+                "id": spec.id,
+                "name": spec.name,
+                "tagline": spec.tagline,
+                "hf_repo": spec.hf_repo,
+                "parameters": spec.parameters,
+                "downloaded": (self.models_root / spec.local_dir).exists(),
+                "active": spec.id == self._active_model_id,
+                "default_width": spec.default_width,
+                "default_height": spec.default_height,
+                "supported_sizes": [{"width": w, "height": h} for w, h in spec.supported_sizes],
+                "default_preset": spec.default_preset,
+                "presets": [asdict(p) for p in spec.presets],
+                "optimizations": list(spec.optimizations),
+            })
+        return items
+
+    def get_status(self) -> dict[str, Any]:
+        return {
+            "state": self._state,
+            "detail": self._status_detail,
+            "active_model": self._active_model_id,
+            "warmup_s": round(self._warmup_s, 2) if self._warmup_s is not None else None,
+            "progress": dict(self._progress),
+            "last_error": self._last_error,
+            "hardware": asdict(self.hardware),
+        }
+
+    def load_model(self, model_id: str) -> dict[str, Any]:
+        if model_id not in ADAPTER_REGISTRY:
+            raise ValueError(f"Unknown model_id: {model_id}")
+
+        with self._lock:
+            if self._active_model_id == model_id and self._adapter is not None and self._state == "ready":
+                return self.get_status()
+
+            self._last_error = None
+            self._state = "loading"
+            self._status_detail = f"Switching to {model_id}..."
+
+            try:
+                if self._adapter is not None:
+                    self._status_detail = f"Unloading {self._active_model_id}..."
+                    self._adapter.unload()
+                    self._adapter = None
+                    self._active_model_id = None
+                    release_memory()
+
+                adapter = ADAPTER_REGISTRY[model_id]()
+
+                def _on_load(msg: str) -> None:
+                    self._status_detail = msg
+
+                adapter.load(self.models_root, progress_cb=_on_load)
+                self._state = "warming"
+                self._status_detail = f"Warming up Metal pipelines for {adapter.spec.name}..."
+                self._warmup_s = adapter.warmup()
+
+                self._adapter = adapter
+                self._active_model_id = model_id
+                self._state = "ready"
+                self._status_detail = f"{adapter.spec.name} ready ({self._warmup_s:.1f}s warm-up)"
+                return self.get_status()
+            except Exception as exc:
+                self._state = "error"
+                self._last_error = str(exc)
+                self._status_detail = f"Load failed: {exc}"
+                raise
+
+    def generate(
+        self,
+        prompt: str,
+        model_id: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        preset_id: str | None = None,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        target_model = model_id or self._active_model_id
+        if target_model is None:
+            # Pick first downloaded model
+            for spec in MODEL_SPECS:
+                if self.is_model_downloaded(spec.id):
+                    target_model = spec.id
+                    break
+        if target_model is None:
+            raise RuntimeError("No downloaded models found under models/.")
+
+        if target_model != self._active_model_id or self._adapter is None:
+            self.load_model(target_model)
+
+        with self._lock:
+            assert self._adapter is not None
+            spec = self._adapter.spec
+            w = width or spec.default_width
+            h = height or spec.default_height
+            actual_seed = seed if seed is not None and seed >= 0 else secrets.randbelow(2**31 - 1)
+
+            self._state = "generating"
+            self._status_detail = f"Generating {w}x{h} with {spec.name}..."
+            self._progress = {"step": 0, "total": 0, "stage": "Starting"}
+
+            def _on_step(step: int, total: int, stage: str) -> None:
+                self._progress = {"step": step, "total": total, "stage": stage}
+                self._status_detail = stage
+
+            try:
+                result: GenerationResult = self._adapter.generate(
+                    prompt=prompt,
+                    width=w,
+                    height=h,
+                    seed=actual_seed,
+                    preset_id=preset_id,
+                    progress_cb=_on_step,
+                )
+                record = self._persist_result(result)
+                self._state = "ready"
+                self._status_detail = f"Completed in {result.telemetry.total_s:.2f}s"
+                self._progress = {"step": result.telemetry.total_steps, "total": result.telemetry.total_steps, "stage": "Done"}
+                return record
+            except Exception as exc:
+                self._state = "error"
+                self._last_error = str(exc)
+                self._status_detail = f"Generation failed: {exc}"
+                raise
+
+    def _persist_result(self, result: GenerationResult) -> dict[str, Any]:
+        ts = int(time.time() * 1000)
+        image_id = f"{ts}_{result.model_id}_{result.seed}"
+        filename = f"{image_id}.png"
+        image_path = self.outputs_root / filename
+        meta_path = self.outputs_root / f"{image_id}.json"
+
+        result.image.save(image_path)
+        record = {
+            "id": image_id,
+            "filename": filename,
+            "url": f"/outputs/{filename}",
+            "created_at": ts,
+            "model_id": result.model_id,
+            "preset_id": result.preset_id,
+            "prompt": result.prompt,
+            "width": result.width,
+            "height": result.height,
+            "seed": result.seed,
+            "telemetry": asdict(result.telemetry),
+        }
+        meta_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        return record
+
+    def list_gallery(self, limit: int = 30) -> list[dict[str, Any]]:
+        metas = sorted(self.outputs_root.glob("*.json"), reverse=True)[:limit]
+        items = []
+        for path in metas:
+            try:
+                items.append(json.loads(path.read_text(encoding="utf-8")))
+            except Exception:
+                continue
+        return items

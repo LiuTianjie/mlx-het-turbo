@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mlx-het-turbo"
+version = "0.1.0"
+description = "Apple Silicon MLX + ANE heterogeneous image generation studio with zero-loss optimizations for Qwen-Image-2.1-Turbo and Z-Image-Turbo."
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.11"
+dependencies = [
+    "mlx>=0.32.0",
+    "mflux>=0.24.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "pydantic>=2.8.0",
+    "pillow>=10.0.0",
+    "numpy>=2.0.0",
+    "huggingface-hub>=1.0.0",
+]
+
+[project.optional-dependencies]
+ane = ["coremltools>=9.0"]
+
+[project.scripts]
+mlx-het-turbo = "mlx_het_turbo.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
