@@ -6,6 +6,7 @@ import json
 import secrets
 import threading
 import time
+import traceback
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,7 @@ class ResidentEngine:
         self._progress: dict[str, Any] = {"step": 0, "total": 0, "stage": ""}
         self._warmup_s: float | None = None
         self._last_error: str | None = None
+        self._last_traceback: str | None = None
         self.hardware = get_hardware_info()
 
     def is_model_downloaded(self, model_id: str) -> bool:
@@ -74,8 +76,23 @@ class ResidentEngine:
             "warmup_s": round(self._warmup_s, 2) if self._warmup_s is not None else None,
             "progress": dict(self._progress),
             "last_error": self._last_error,
+            "last_traceback": self._last_traceback,
             "hardware": asdict(self.hardware),
         }
+
+    def unload_model(self) -> dict[str, Any]:
+        with self._lock:
+            if self._adapter is not None:
+                self._adapter.unload()
+                self._adapter = None
+                self._active_model_id = None
+            release_memory()
+            self._state = "idle"
+            self._warmup_s = None
+            self._last_error = None
+            self._last_traceback = None
+            self._status_detail = "Model unloaded; unified memory released"
+            return self.get_status()
 
     def load_model(self, model_id: str) -> dict[str, Any]:
         if model_id not in ADAPTER_REGISTRY:
@@ -86,6 +103,7 @@ class ResidentEngine:
                 return self.get_status()
 
             self._last_error = None
+            self._last_traceback = None
             self._state = "loading"
             self._status_detail = f"Switching to {model_id}..."
 
@@ -114,8 +132,10 @@ class ResidentEngine:
                 return self.get_status()
             except Exception as exc:
                 self._state = "error"
-                self._last_error = str(exc)
-                self._status_detail = f"Load failed: {exc}"
+                self._last_error = f"{type(exc).__name__}: {exc}"
+                self._last_traceback = traceback.format_exc()
+                self._status_detail = f"Load failed: {self._last_error}"
+                traceback.print_exc()
                 raise
 
     def generate(
@@ -147,6 +167,8 @@ class ResidentEngine:
             h = height or spec.default_height
             actual_seed = seed if seed is not None and seed >= 0 else secrets.randbelow(2**31 - 1)
 
+            self._last_error = None
+            self._last_traceback = None
             self._state = "generating"
             self._status_detail = f"Generating {w}x{h} with {spec.name}..."
             self._progress = {"step": 0, "total": 0, "stage": "Starting"}
@@ -171,8 +193,10 @@ class ResidentEngine:
                 return record
             except Exception as exc:
                 self._state = "error"
-                self._last_error = str(exc)
-                self._status_detail = f"Generation failed: {exc}"
+                self._last_error = f"{type(exc).__name__}: {exc}"
+                self._last_traceback = traceback.format_exc()
+                self._status_detail = f"Generation failed: {self._last_error}"
+                traceback.print_exc()
                 raise
 
     def _persist_result(self, result: GenerationResult) -> dict[str, Any]:

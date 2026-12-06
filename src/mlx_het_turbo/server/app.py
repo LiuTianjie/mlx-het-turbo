@@ -67,14 +67,21 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
         return {"models": engine.list_models(), "status": engine.get_status()}
 
     @app.post("/api/models/load")
-    async def load_model(req: LoadModelRequest):
+    def load_model(req: LoadModelRequest):
         try:
             return engine.load_model(req.model_id)
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=400,
+                detail={"message": f"{type(exc).__name__}: {exc}", "traceback": engine._last_traceback},
+            ) from exc
+
+    @app.post("/api/models/unload")
+    def unload_model():
+        return engine.unload_model()
 
     @app.post("/api/generate")
-    async def generate(req: GenerateRequest):
+    def generate(req: GenerateRequest):
         try:
             return engine.generate(
                 prompt=req.prompt,
@@ -85,14 +92,17 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
                 seed=req.seed,
             )
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=500,
+                detail={"message": f"{type(exc).__name__}: {exc}", "traceback": engine._last_traceback},
+            ) from exc
 
     @app.get("/api/gallery")
     async def gallery(limit: int = 30):
         return {"items": engine.list_gallery(limit=limit)}
 
     @app.post("/v1/images/generations")
-    async def openai_images_generations(req: OpenAIImageRequest):
+    def openai_images_generations(req: OpenAIImageRequest):
         """OpenAI-compatible image generation endpoint."""
         try:
             w_str, h_str = req.size.lower().split("x")

@@ -425,6 +425,81 @@
       transition: width 220ms cubic-bezier(0.16, 1, 0.3, 1);
     }
 
+    .error-banner {
+      display: none;
+      border: 1px solid #E7B8BA;
+      background: var(--red-bg);
+      color: var(--red-ink);
+      border-radius: 6px;
+      padding: 12px 14px;
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+
+    .error-banner.visible { display: block; }
+
+    .error-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 6px;
+    }
+
+    .error-title {
+      font-weight: 600;
+      font-size: 13px;
+    }
+
+    .error-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .error-btn {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid rgba(155, 44, 42, 0.3);
+      background: rgba(255, 255, 255, 0.6);
+      color: var(--red-ink);
+      cursor: pointer;
+    }
+
+    .error-btn:hover { background: #FFFFFF; }
+
+    .error-msg {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      word-break: break-word;
+    }
+
+    .error-trace {
+      margin-top: 8px;
+    }
+
+    .error-trace summary {
+      cursor: pointer;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      opacity: 0.85;
+    }
+
+    .error-trace pre {
+      margin-top: 6px;
+      padding: 10px;
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid rgba(155, 44, 42, 0.18);
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.45;
+      overflow-x: auto;
+      max-height: 220px;
+      white-space: pre-wrap;
+    }
+
     .canvas-frame {
       background: var(--bg);
       border: 1px solid var(--border);
@@ -582,7 +657,10 @@
       <div>
         <div class="section-label">
           <span id="lblModel">模型选择</span>
-          <span id="lblModelHint">常驻热切换</span>
+          <span style="display:inline-flex;gap:6px;align-items:center;">
+            <button type="button" class="starter-btn" id="btnStartModel" style="padding:2px 7px;">启动/预热</button>
+            <button type="button" class="starter-btn" id="btnUnloadModel" style="padding:2px 7px;">释放内存</button>
+          </span>
         </div>
         <div class="model-list" id="modelList"></div>
       </div>
@@ -630,6 +708,21 @@
     <section class="stage-col">
       <div class="panel stage-panel">
         <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+
+        <div class="error-banner" id="errorBanner" role="alert">
+          <div class="error-head">
+            <span class="error-title" id="errorTitle">运行出错</span>
+            <div class="error-actions">
+              <button type="button" class="error-btn" id="btnCopyErr">复制</button>
+              <button type="button" class="error-btn" id="btnCloseErr">关闭</button>
+            </div>
+          </div>
+          <div class="error-msg" id="errorMsg"></div>
+          <details class="error-trace" id="errorTraceWrap" style="display:none;">
+            <summary id="errorTraceSummary">查看完整堆栈信息</summary>
+            <pre id="errorTrace"></pre>
+          </details>
+        </div>
 
         <div class="canvas-frame" id="canvasFrame">
           <div class="empty-state">
@@ -816,7 +909,8 @@
 
       el("brandSub").textContent = L.brandSub;
       el("lblModel").textContent = L.lblModel;
-      el("lblModelHint").textContent = L.lblModelHint;
+      el("btnStartModel").textContent = lang === "zh" ? "启动/预热" : "Load";
+      el("btnUnloadModel").textContent = lang === "zh" ? "释放内存" : "Unload";
       el("lblPrompt").textContent = L.lblPrompt;
       el("lblPromptHint").textContent = L.lblPromptHint;
       el("promptInput").placeholder = L.promptPlaceholder;
@@ -938,8 +1032,43 @@
       });
     }
 
+    function extractApiError(payload, fallback) {
+      if (!payload) return { message: fallback, traceback: "" };
+      const d = payload.detail;
+      if (typeof d === "string") return { message: d, traceback: "" };
+      if (d && typeof d === "object") {
+        if (d.message) return { message: d.message, traceback: d.traceback || "" };
+        return { message: JSON.stringify(d), traceback: "" };
+      }
+      return { message: fallback, traceback: "" };
+    }
+
+    let currentErrorText = "";
+    function showError(message, trace = "") {
+      if (!message) return;
+      currentErrorText = trace ? `${message}\n\n${trace}` : message;
+      el("errorTitle").textContent = lang === "zh" ? "执行出错 — 详细原因" : "Execution Error";
+      el("btnCopyErr").textContent = lang === "zh" ? "复制详情" : "Copy";
+      el("btnCloseErr").textContent = lang === "zh" ? "关闭" : "Dismiss";
+      el("errorTraceSummary").textContent = lang === "zh" ? "展开完整 Python 堆栈" : "Show full traceback";
+      el("errorMsg").textContent = message;
+      if (trace) {
+        el("errorTrace").textContent = trace;
+        el("errorTraceWrap").style.display = "block";
+      } else {
+        el("errorTraceWrap").style.display = "none";
+      }
+      el("errorBanner").classList.add("visible");
+    }
+
+    function clearError() {
+      currentErrorText = "";
+      el("errorBanner").classList.remove("visible");
+    }
+
     async function switchModel(modelId) {
       isBusy = true;
+      clearError();
       updateBusyUI();
       try {
         const res = await fetch("/api/models/load", {
@@ -948,11 +1077,14 @@
           body: JSON.stringify({ model_id: modelId }),
         });
         if (!res.ok) {
-          const err = await res.json();
-          throw new Error(err.detail || "Failed to load model");
+          const payload = await res.json().catch(() => null);
+          const err = extractApiError(payload, `HTTP ${res.status}`);
+          showError(err.message, err.traceback);
+          throw new Error(err.message);
         }
         await refreshModels();
       } catch (e) {
+        if (!currentErrorText) showError(e.message);
         el("stageDetail").textContent = `${lang === "zh" ? "切换失败" : "Switch error"}: ${e.message}`;
       } finally {
         isBusy = false;
@@ -1010,6 +1142,7 @@
       const seed = parseInt(el("seedInput").value, 10);
 
       isBusy = true;
+      clearError();
       updateBusyUI();
       el("progressFill").style.width = "8%";
       try {
@@ -1026,8 +1159,10 @@
           }),
         });
         if (!res.ok) {
-          const err = await res.json();
-          throw new Error(err.detail || "Generation failed");
+          const payload = await res.json().catch(() => null);
+          const err = extractApiError(payload, `HTTP ${res.status}`);
+          showError(err.message, err.traceback);
+          throw new Error(err.message);
         }
         const rec = await res.json();
         el("progressFill").style.width = "100%";
@@ -1035,6 +1170,7 @@
         await refreshModels();
         await refreshGallery();
       } catch (e) {
+        if (!currentErrorText) showError(e.message);
         el("stageDetail").textContent = `${lang === "zh" ? "生成失败" : "Error"}: ${e.message}`;
       } finally {
         isBusy = false;
@@ -1064,6 +1200,9 @@
           ? ` (${st.progress.step + 1}/${st.progress.total})`
           : "";
         el("statusText").textContent = `${label}${stepInfo}`;
+      }
+      if (st.state === "error" && st.last_error && !currentErrorText) {
+        showError(st.last_error, st.last_traceback || "");
       }
       if (st.state === "generating" && st.progress && st.progress.total > 0) {
         const pct = Math.min(95, Math.round(((st.progress.step + 0.5) / st.progress.total) * 100));
@@ -1095,6 +1234,33 @@
       renderModelControls();
     }
 
+    el("btnStartModel").onclick = async () => {
+      if (!selectedModelId || isBusy) return;
+      await switchModel(selectedModelId);
+    };
+    el("btnUnloadModel").onclick = async () => {
+      if (isBusy) return;
+      isBusy = true;
+      clearError();
+      updateBusyUI();
+      try {
+        await fetch("/api/models/unload", { method: "POST" });
+        await refreshModels();
+        await pollStatus();
+      } finally {
+        isBusy = false;
+        updateBusyUI();
+      }
+    };
+    el("btnCloseErr").onclick = clearError;
+    el("btnCopyErr").onclick = async () => {
+      if (!currentErrorText) return;
+      try {
+        await navigator.clipboard.writeText(currentErrorText);
+        el("btnCopyErr").textContent = lang === "zh" ? "已复制" : "Copied";
+        setTimeout(() => { el("btnCopyErr").textContent = lang === "zh" ? "复制详情" : "Copy"; }, 1200);
+      } catch (_) {}
+    };
     el("btnZh").onclick = () => { lang = "zh"; localStorage.setItem("mlx_het_turbo_lang", lang); applyLanguage(); };
     el("btnEn").onclick = () => { lang = "en"; localStorage.setItem("mlx_het_turbo_lang", lang); applyLanguage(); };
     el("generateBtn").onclick = generate;
