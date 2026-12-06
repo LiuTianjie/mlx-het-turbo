@@ -71,3 +71,41 @@ def test_mcp_stdio_handshake_and_tools(monkeypatch):
     tool_names = [t["name"] for t in responses[1]["result"]["tools"]]
     assert tool_names == ["list_image_models", "generate_local_image"]
     assert responses[2]["error"]["code"] == -32601
+
+
+def test_engine_pins_mlx_compiled_ops_to_single_worker_thread(tmp_path: Path):
+    """Regression test for `RuntimeError: There is no Stream(cpu, 1) in current thread`."""
+    import threading
+    import mlx.core as mx
+    from mlx_het_turbo.engine import ResidentEngine
+
+    (tmp_path / "models").mkdir()
+    engine = ResidentEngine(tmp_path)
+    tids: list[int] = []
+    compiled_fn = None
+
+    def _compile_step():
+        nonlocal compiled_fn
+        tids.append(threading.get_ident())
+        compiled_fn = mx.compile(lambda x: x * 2.0 + 1.0)
+        out = compiled_fn(mx.ones((4, 4)))
+        mx.eval(out)
+        return float(out[0, 0].item())
+
+    def _run_step():
+        tids.append(threading.get_ident())
+        out = compiled_fn(mx.ones((4, 4)) * 3.0)
+        mx.eval(out)
+        return float(out[0, 0].item())
+
+    results: list[float] = []
+    t1 = threading.Thread(target=lambda: results.append(engine._run_on_worker(_compile_step)))
+    t1.start()
+    t1.join()
+    t2 = threading.Thread(target=lambda: results.append(engine._run_on_worker(_run_step)))
+    t2.start()
+    t2.join()
+
+    assert results == [3.0, 7.0]
+    assert tids[0] == tids[1] == engine._worker_tid
+

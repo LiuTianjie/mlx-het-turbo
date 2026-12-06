@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import secrets
 import shutil
@@ -11,12 +12,14 @@ import time
 import traceback
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 from mlx_het_turbo.adapters import ADAPTER_REGISTRY, MODEL_SPECS, BaseImageAdapter, GenerationResult
 from mlx_het_turbo.optimizations.ane_het import get_hardware_info
 from mlx_het_turbo.optimizations.memory import configure_metal_memory, release_memory
 from mlx_het_turbo.optimizations.qwen21_ane_ffn import is_ane_cache_ready
+
+_T = TypeVar("_T")
 
 
 class ResidentEngine:
@@ -33,8 +36,14 @@ class ResidentEngine:
         self.outputs_root = project_root / "outputs"
         self.outputs_root.mkdir(parents=True, exist_ok=True)
 
-        configure_metal_memory()
         self._lock = threading.Lock()
+        # Pin ALL MLX/Metal/ANE operations (load, warmup, generate, unload) to ONE dedicated
+        # OS worker thread so mx.compile() thread-local streams never collide across FastAPI
+        # threadpool workers (`RuntimeError: There is no Stream(cpu, 1) in current thread`).
+        self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-engine")
+        self._worker_tid: int | None = None
+        self._run_on_worker(self._init_worker_thread)
+
         self._adapter: BaseImageAdapter | None = None
         self._active_model_id: str | None = None
         self._state: str = "idle"  # idle | loading | warming | ready | generating | error
@@ -45,6 +54,15 @@ class ResidentEngine:
         self._last_error: str | None = None
         self._last_traceback: str | None = None
         self.hardware = get_hardware_info()
+
+    def _init_worker_thread(self) -> None:
+        self._worker_tid = threading.get_ident()
+        configure_metal_memory()
+
+    def _run_on_worker(self, fn: Callable[..., _T], *args: Any, **kwargs: Any) -> _T:
+        if self._worker_tid is not None and threading.get_ident() == self._worker_tid:
+            return fn(*args, **kwargs)
+        return self._executor.submit(fn, *args, **kwargs).result()
 
     def is_model_downloaded(self, model_id: str) -> bool:
         adapter_cls = ADAPTER_REGISTRY.get(model_id)
@@ -97,6 +115,9 @@ class ResidentEngine:
         }
 
     def unload_model(self) -> dict[str, Any]:
+        return self._run_on_worker(self._unload_model_impl)
+
+    def _unload_model_impl(self) -> dict[str, Any]:
         with self._lock:
             if self._adapter is not None:
                 self._adapter.unload()
@@ -111,6 +132,9 @@ class ResidentEngine:
             return self.get_status()
 
     def load_model(self, model_id: str) -> dict[str, Any]:
+        return self._run_on_worker(self._load_model_impl, model_id)
+
+    def _load_model_impl(self, model_id: str) -> dict[str, Any]:
         if model_id not in ADAPTER_REGISTRY:
             raise ValueError(f"Unknown model_id: {model_id}")
 
@@ -162,6 +186,25 @@ class ResidentEngine:
                 raise
 
     def generate(
+        self,
+        prompt: str,
+        model_id: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        preset_id: str | None = None,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        return self._run_on_worker(
+            self._generate_impl,
+            prompt=prompt,
+            model_id=model_id,
+            width=width,
+            height=height,
+            preset_id=preset_id,
+            seed=seed,
+        )
+
+    def _generate_impl(
         self,
         prompt: str,
         model_id: str | None = None,
