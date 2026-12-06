@@ -186,7 +186,7 @@ make test           # 运行单元、API、MCP 与基准 CLI 测试套件
 ```bibtex
 @techreport{liu2026mlxhetturbo,
   title       = {Breaking the Single-Accelerator Roofline on Unified Memory: Zero-Copy GPU--ANE Co-Scheduling, Scale-Equivariant FP16 Decoding, and Flash-Tiered Diffusion Inference on Apple Silicon},
-  author      = {Liu, Tianjie},
+  author      = {Liu, Tao},
   institution = {mlx-het-turbo Open Source Project},
   year        = {2026},
   doi         = {10.5281/zenodo.24894431},
@@ -198,4 +198,4 @@ make test           # 运行单元、API、MCP 与基准 CLI 测试套件
 
 源码采用 **Apache-2.0** 协议发布（[LICENSE](LICENSE)）；模型权重遵循各自上游模型许可证。
 
-作者：Tianjie Liu (<liu28719976@gmail.com>) · Hugging Face：[@Nickname4th](https://huggingface.co/Nickname4th)
+作者：Tao Liu (<liu28719976@gmail.com>) · Hugging Face：[@Nickname4th](https://huggingface.co/Nickname4th)

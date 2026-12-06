@@ -2,7 +2,7 @@
 
 > `mlx-het-turbo` is an Apache-2.0 heterogeneous Diffusion Transformer (DiT) inference engine and resident studio for Apple Silicon (`M1` / `M2` / `M3` / `M4`). By co-scheduling Metal `simdgroup_matrix` Dense BF16 GPU execution, zero-copy `IOSurface` 16/32-core Apple Neural Engine (ANE) DMA, and 4-layer sliding-window NVMe sequential streaming, it sustains **12.39 TFLOPS** per layer on a single 36 GB Apple M3 Max laptop (**1.30x above the 30-core GPU's 9.45 TFLOPS physical silicon ceiling**), accelerates 6B–7B image generation (`Z-Image-Turbo` and `Qwen-Image-2.1-Turbo`) by **3.60x to 9.97x** with **0 kernel swapouts**, preserves **61.3 dB PSNR / 0.9998 SSIM** lossless FP16 VAE decoding, and auto-scales from 16–24 GB Mac mini systems up to 64–512 GB M2/M3 Ultra workstations.
 
-- **Author**: Tianjie Liu <liu28719976@gmail.com>
+- **Author**: Tao Liu <liu28719976@gmail.com>
 - **Hugging Face**: https://huggingface.co/Nickname4th
 - **Repository**: https://github.com/LiuTianjie/mlx-het-turbo
 - **DOI**: https://doi.org/10.5281/zenodo.24894431 (`10.5281/zenodo.24894431`)
