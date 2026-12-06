@@ -4,8 +4,9 @@
 
 **Apple Silicon Heterogeneous Diffusion Inference Engine · Metal GPU + Apple Neural Engine + NVMe Co-Scheduling**
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Technical Report (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [Methodology & Experiment Archive (ZH)](docs/OPTIMIZATION_METHODOLOGY.zh-CN.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [Technical Report (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [Hugging Face Blog](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max) · [Methodology & Experiment Archive (ZH)](docs/OPTIMIZATION_METHODOLOGY.zh-CN.md)
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24894431.svg)](https://doi.org/10.5281/zenodo.24894431)
 [![Platform](https://img.shields.io/badge/Apple%20Silicon-M1%20%7C%20M2%20%7C%20M3%20%7C%20M4-141413?style=flat-square)](https://github.com/ml-explore/mlx)
 [![Backend](https://img.shields.io/badge/Compute-Metal%20BF16%20%2B%20CoreML%20ANE%20IOSurface-2E5B32?style=flat-square)](#core-architecture)
 [![Report](https://img.shields.io/badge/Paper-Technical%20Report%20(PDF)-1E40AF?style=flat-square)](paper/mlx_het_turbo_arxiv.pdf)
@@ -188,7 +189,8 @@ make test           # Unit, API, MCP & benchmark CLI test suite
   author      = {Liu, Tianjie},
   institution = {mlx-het-turbo Open Source Project},
   year        = {2026},
-  url         = {https://github.com/LiuTianjie/mlx-het-turbo}
+  doi         = {10.5281/zenodo.24894431},
+  url         = {https://doi.org/10.5281/zenodo.24894431}
 }
 ```
 

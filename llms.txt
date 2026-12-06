@@ -5,6 +5,7 @@
 - **Author**: Tianjie Liu <liu28719976@gmail.com>
 - **Hugging Face**: https://huggingface.co/Nickname4th
 - **Repository**: https://github.com/LiuTianjie/mlx-het-turbo
+- **DOI**: https://doi.org/10.5281/zenodo.24894431 (`10.5281/zenodo.24894431`)
 - **License**: Apache-2.0
 
 ## Verified Headline Metrics (Apple M3 Max · 30-Core GPU · 16-Core ANE · 36 GB UMA)
@@ -44,7 +45,8 @@
 
 - [README (English)](README.md): Architecture overview, roofline micro-benchmarks, end-to-end latency/PSNR/SSIM tables, adaptive tier scaling, and quick start.
 - [README (简体中文)](README.zh-CN.md): Full Chinese documentation, benchmark tables, and deployment guide.
-- [Technical Report (arXiv Preprint PDF)](paper/mlx_het_turbo_arxiv.pdf): Formal systems paper covering heterogeneous GPU+ANE roofline modeling, Nash-equilibrium token partitioning, $\alpha = 2^{-5}$ FP16 scale equivariance, and ablation studies.
+- [Technical Report (PDF)](paper/mlx_het_turbo_arxiv.pdf): Formal systems paper covering heterogeneous GPU+ANE roofline modeling, Nash-equilibrium token partitioning, $\alpha = 2^{-5}$ FP16 scale equivariance, and ablation studies (DOI: https://doi.org/10.5281/zenodo.24894431).
+- [Hugging Face Blog](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max): Engineering post on heterogeneous Metal BF16 + zero-copy IOSurface ANE co-scheduling and lossless FP16 VAE decoding on Apple Silicon.
 - [Optimization Methodology & 13 Falsified Hypotheses (ZH)](docs/OPTIMIZATION_METHODOLOGY.zh-CN.md): First-principles engineering log including SoC power-wall analysis (`GPU + ANE` vs `GPU + ANE + CPU AMX`), `aned` IPC lock contention, and SLC cache vs cold DRAM sweep traps.
 
 ## Benchmarks & Core Source Modules
