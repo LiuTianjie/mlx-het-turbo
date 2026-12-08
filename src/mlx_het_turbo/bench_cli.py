@@ -756,6 +756,7 @@ def run_live_benchmark(
     seed: int,
     compare_stock: bool = False,
     json_out: str | None = None,
+    submit_json: str | None = None,
 ) -> int:
     """Execute live COLD vs WARM benchmark with `[Before Load]` / `[After Warmup]` / `[After Bench]` probes."""
     from mlx_het_turbo.adapters import ADAPTER_REGISTRY
@@ -890,6 +891,27 @@ def run_live_benchmark(
         out_path.write_text(json.dumps(final_json, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"\n  Saved JSON benchmark report -> {out_path}")
 
+    if submit_json:
+        from mlx_het_turbo.core.chip import detect_chip_profile
+        from mlx_het_turbo.core.tuner import load_calibrated_profile
+
+        sub_path = Path(submit_json)
+        if not sub_path.is_absolute():
+            sub_path = (root / sub_path).resolve()
+        sub_path.parent.mkdir(parents=True, exist_ok=True)
+        chip = detect_chip_profile()
+        cal = load_calibrated_profile(chip)
+        submission = {
+            "schema": "mlx-het-turbo.leaderboard.v1",
+            "toolkit_version": "0.4.0",
+            "submitted_at": int(time.time()),
+            "chip": asdict(chip),
+            "calibrated_nash": asdict(cal) if cal is not None else None,
+            "benchmarks": all_payloads,
+        }
+        sub_path.write_text(json.dumps(submission, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"  Saved Apple Silicon Leaderboard submission -> {sub_path}")
+
     print("=" * 112)
     return 0
 
@@ -937,6 +959,11 @@ def add_bench_parser(subparsers: argparse._SubParsersAction) -> argparse.Argumen
         help="Write structured benchmark + VM swap telemetry JSON to this path",
     )
     p_bench.add_argument(
+        "--submit-json",
+        default=None,
+        help="Write a standardized Apple Silicon Heterogeneous Leaderboard submission JSON to this path",
+    )
+    p_bench.add_argument(
         "--summary-only",
         action="store_true",
         help="Format & print saved JSON benchmark results + host hardware/VM tier without loading models",
@@ -966,4 +993,5 @@ def run_bench_from_args(args: argparse.Namespace, root: Path) -> int:
         seed=args.seed,
         compare_stock=bool(args.compare_stock),
         json_out=args.json_out,
+        submit_json=getattr(args, "submit_json", None),
     )

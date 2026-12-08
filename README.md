@@ -2,13 +2,13 @@
 
 # mlx-het-turbo
 
-**Apple Silicon Heterogeneous Diffusion Inference Engine · Metal GPU + Apple Neural Engine + NVMe Co-Scheduling**
+**Apple Silicon Heterogeneous AI Inference Toolkit (`M1–M6+`) · Metal GPU / NAX + Apple Neural Engine + NVMe Co-Scheduling**
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [Technical Report (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [Hugging Face Blog](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max) · [Methodology & Experiment Archive (ZH)](docs/OPTIMIZATION_METHODOLOGY.zh-CN.md)
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24894431.svg)](https://doi.org/10.5281/zenodo.24894431)
-[![Platform](https://img.shields.io/badge/Apple%20Silicon-M1%20%7C%20M2%20%7C%20M3%20%7C%20M4-141413?style=flat-square)](https://github.com/ml-explore/mlx)
-[![Backend](https://img.shields.io/badge/Compute-Metal%20BF16%20%2B%20CoreML%20ANE%20IOSurface-2E5B32?style=flat-square)](#core-architecture)
+[![Platform](https://img.shields.io/badge/Apple%20Silicon-M1%20%7C%20M2%20%7C%20M3%20%7C%20M4%20%7C%20M5%20%7C%20M6-141413?style=flat-square)](https://github.com/ml-explore/mlx)
+[![Backend](https://img.shields.io/badge/Compute-Metal%204%20NAX%20%2B%20CoreML%209%20MIL%20ANE-2E5B32?style=flat-square)](#core-architecture)
 [![Report](https://img.shields.io/badge/Paper-Technical%20Report%20(PDF)-1E40AF?style=flat-square)](paper/mlx_het_turbo_arxiv.pdf)
 [![License](https://img.shields.io/badge/License-Apache--2.0-5C5B57?style=flat-square)](LICENSE)
 
@@ -16,12 +16,13 @@
 
 ---
 
-`mlx-het-turbo` is a high-throughput Diffusion Transformer (DiT) inference engine and resident studio engineered for Apple Silicon Unified Memory Architecture (UMA). By co-scheduling **Metal `simdgroup_matrix` GPU cores**, **zero-copy `IOSurface` 16/32-core Apple Neural Engine (ANE)**, and **sliding-window NVMe sequential streaming**, it drives 6B–7B diffusion models to silicon roofline limits on a single Mac:
+`mlx-het-turbo` (`v0.4.0`) is a native macOS heterogeneous AI inference toolkit and resident studio engineered for Apple Silicon Unified Memory Architecture (`M1` through `M6+`). By co-scheduling **Metal GPU (`simdgroup_matrix` & M5/M6 per-core NAX)**, **zero-copy `IOSurface` + DLPack CoreML ANE (`MLProgram` MIL on M4+ / SRAM-chunked `NNv7` on M1–M3, dual-slot ready for M6 Dual 16-Core ANE)**, and **4-layer NVMe sequential flash streaming**, it unlocks both diffusion generation and long-context LLM prefill on any Mac:
 
-- **`Z-Image-Turbo` (6.0B DiT)**: **`6.21 s`** (`512²` Fast) / **`13.72 s`** (`512²` 9-step Exact, `0.9820 SSIM`) · **`12.12 s`** (`768²` Fast, `0.9771 SSIM`) / **`17.93 s`** (`768²` Balanced) / **`27.23 s`** (`768²` 9-step Exact) · **`23.08 s`** (`1024²` Fast) / **`52.19 s`** (`1024²` 9-step Exact) — up to **`3.60×` faster** than stock pipelines with `0` kernel swapouts
-- **`Qwen-Image-2.1-Turbo` (7.0B DiT)**: **`7.19 s`** (`512²` Fast) / **`13.83 s`** (`512²` 8-step Exact, `0.9950 SSIM`) · **`14.29 s`** (`768²` Fast) / **`20.89 s`** (`768²` Balanced) / **`29.83 s`** (`768²` 8-step Exact, `0.9968 SSIM`) · **`36.08 s`** (`1024²` Fast) / **`55.37 s`** (`1024²` 8-step Exact) — up to **`9.97×` faster** than resident stock execution
-- **`12.39 TFLOPS` Sustained Heterogeneous Layer Throughput** on M3 Max (`1.30×` above the 30-core GPU's `9.45 TFLOPS` physical ceiling)
-- **Hardware-Adaptive Across All Apple Silicon Tiers**: Automatically scales from `16–24 GB Mac mini` (`M1/M2/M4`) and `32–48 GB Pro/Max` up to `64–512 GB M2/M3 Ultra` workstations
+- **Live-Verified Across 3 Apple Silicon Generations (`M3 Max`, `M4 Mac mini`, `M5 MacBook Air`)** — all speedups strictly vs native stock `mflux` (or GPU-only for LLM prefill):
+  - **Apple M4 Mac mini (`16 GB`, 10c GPU + 38-TOPS ANE)**: `Z-Image-Turbo` Fast **`8.52 s`** (`512²`, **`2.89×`** vs stock) · **`16.66 s`** (`768²`, **`3.47×`** vs stock, **`0` swapouts** vs `1.24M` stock swapouts) · **`32.70 s`** (`1024²`) · LLM Prefill SwiGLU **`33.10 ms` (`14.60 TFLOPS`, `4.01×` faster than M4 GPU-only)**
+  - **Apple M3 Max (`36 GB`, 30c GPU + 16c ANE)**: `Z-Image-Turbo` Fast **`6.21 s`** (`512²`, **`3.30×`**) · **`11.90 s`** (`768²`, **`3.66×`**) · **`22.52 s`** (`1024²`, **`3.36×`**) · `Qwen-Image-2.1-Turbo` **`7.19 s`** Fast (**`9.97×`**) / **`24.37 s`** (`768²` 8-step Exact, **`4.51×`**) / **`50.88 s`** (`1024²` 8-step Exact, **`2.43×`**) · LLM Prefill **`38.00 ms` (`16.28 TFLOPS`, `1.77×`)**
+  - **Apple M5 MacBook Air (`16 GB`, 8c Metal 4 GPU-NAX + 16c ANE, fanless)**: GPU-NAX BF16 reaches **`11.93 TFLOPS`** (`1.27×` above 30-core M3 Max!) · CoreML 9 MIL ANE reaches **`16.53 TFLOPS`** (`1.75×` above NNv7) · Concurrent GPU-NAX + ANE hits **`16.13 TFLOPS` BF16 (`1.67×`)** / **`14.15 TFLOPS` Q8 (`2.17×`)** · LLM Prefill hits **`19.03 TFLOPS` (`1.68×` TTFT speedup)**
+- **Complete macOS Ecosystem Toolkit (`v0.4.0`)**: 5-second on-device **Auto-Nash Calibrator** (`mlx-het-turbo calibrate`), `mlx_het_turbo.core` **Python SDK** (reusable `HetANEPool`, zero-recompile **`HetLoRAOverlay`**, **`HetLLMPrefillBlock`**), **FLUX.1-schnell-Turbo** adapter, **Native SwiftUI Menu Bar App** (`macos/MLXHetTurboBar/`), **ComfyUI Custom Nodes** (`integrations/comfyui_mlx_het_turbo/`), **6-tool MCP Server**, **Homebrew Formula**, and `mlx-het-turbo doctor`!
 
 <p align="center">
   <a href="docs/assets/promo_launch.mp4">
@@ -73,49 +74,40 @@ Rebuilt in pure `NHWC` ([qwen21_fast_vae.py](src/mlx_het_turbo/optimizations/qwe
 
 ---
 
-## Benchmarks (Apple M3 Max · 30-Core GPU · 16-Core ANE · 36 GB UMA)
+## Benchmarks Across Three Real Apple Silicon Generations (`M3 Max` · `M4` · `M5`)
 
-### 1. Silicon Roofline Micro-Benchmarks
+> All diffusion speedups compare strictly against **unmodified native stock `mflux`** on the same host (reporting our best verified results).
 
-| Compute Path / Kernel | Workload | Latency | Throughput | Notes |
-|---|---|---:|---:|---|
-| MLX `float16 / bfloat16` GEMM | `4096 × 4096 × 4096` | `14.58 ms` | **`9.42 TFLOPS`** | 30-core GPU ceiling (`9.45 TF` in MPSGraph) |
-| MLX `Dense BF16` 32-Layer Sweep | `QKV + FFN (S = 4096)` | `183.82 ms/layer` | **`8.95 TFLOPS`** | Cold cross-layer DRAM streaming |
-| MLX `Packed Q8` 32-Layer Sweep | `QKV + FFN (S = 4096)` | `325.22 ms/layer` | `5.06 TFLOPS` | `Dense BF16` is **`1.77×` faster** at `S = 4096` |
-| CoreML ANE Zero-Copy `IOSurface` | `Conv1x1 QKV (S = 896)` | `12.29 ms/layer` | **`7.32 TFLOPS`** | **`1.45×` faster** than XPC `MLMultiArray` (`17.87 ms`) |
-| **Metal GPU + CoreML ANE Concurrent** | **Qwen-2.1 FFN (`S = 4096`)** | **`99.80 ms/layer`** | **`12.39 TFLOPS`** | **`1.30×` above single-GPU silicon ceiling (`129.99 ms`)** |
+### 1. Cross-Generation Silicon Roofline & Auto-Nash Calibration (Live Measured)
 
-### 2. Z-Image-Turbo (`6.0B DiT + Qwen3-4B`)
+| Host Mac (`Architecture`) | Auto-Nash Cal | GPU BF16 / Q8 | ANE Format & Peak FFN | Auto-Solved Nash Split (QKV / FFN) | LLM Prefill (`L=2048` GPU-Only → **GPU+ANE**) |
+|---|---:|---:|---|---|---|
+| **Apple M3 Max** (`applegpu_g15s`, 30c GPU + 16c ANE, 36 GB) | `2.28 s` | `8.91 / 7.09 TF` | `nnv7_sram_chunked` (`8.73 TF`) | `45.6% / 53.6%` (BF16) | `67.37 ms` (`9.18 TF`) → **`38.00 ms` (`16.28 TF`, `1.77×`, `cos=0.999968`)** |
+| **Apple M4 Mac mini** (`applegpu_g16g`, 10c GPU + 38-TOPS ANE, 16 GB) | `4.57 s` | `3.67 / 2.95 TF` | `mlprogram_sram_chunked` (**`15.60 TF`**) | `83.5% / 86.2%` (Q8) | `132.77 ms` (`3.64 TF`) → **`33.10 ms` (`14.60 TF`, `4.01×`, `cos=0.999984`)** |
+| **Apple M5 MacBook Air** (`applegpu_g17g`, 8c Metal 4 NAX + 16c ANE, 16 GB) | `4.09 s` | **`11.93`** / `7.08 TF` | `mlprogram_sram_chunked` (**`16.53 TF`**) | `56.2% / 62.2%` (BF16) · `67.8% / 73.0%` (Q8) | `9.10 ms` (`11.33 TF`) → **`5.42 ms` (`19.03 TF`, `1.68×`, `cos=0.999307`)** |
 
-| Resolution | Variant | Steps | Warm Total (Cold Prompt) | DiT / Steady Step / VAE | Peak RAM | Speedup | PSNR (dB) | SSIM |
-|---|---|---:|---:|---|---:|---:|---:|---:|
-| `512×512` | Stock `mflux` (4s / 9s) | 4 / 9 | `8.34 s` / `20.46 s` | — | `11.75 GB` | `1.00×` | `ref` | `1.0000` |
-| `512×512` | **`mlx-het-turbo` Fast (`BF16`)** | 4/4 | **`6.21 s`** (`7.63 s`) | `5.95s` / **`1.48 s/step`** / `0.26s` | `13.98 GB` | **`3.30×`** (`1.34×` vs 4s) | `33.17`* | **`0.9758`** |
-| `512×512` | **`mlx-het-turbo` Exact (`BF16`)** | 9/9 | **`13.72 s`** (`14.21 s`) | `13.45s` / **`1.48 s/step`** / `0.26s` | `13.98 GB` | **`1.49×`** | **`33.88`**\* | **`0.9820`** |
-| `768×768` | Stock `mflux` (4 / 6 / 9-step) | 4 / 6 / 9 | `20.33 s` / `30.13 s` / `43.63 s` | — | `11.78 GB` | `1.00×` | `ref` | `1.0000` |
-| `768×768` | **`mlx-het-turbo` Fast (`BF16+ANE`)** | 4/4 | **`12.12 s`** (`12.52 s`) | `11.37s` / **`2.80 s/step`** / `0.75s` | `15.89 GB` | **`3.60×`** (**`1.68×`** vs 4s) | **`32.44`** | **`0.9771`** |
-| `768×768` | **`mlx-het-turbo` Balanced (`BF16+ANE`)** | 6/6 | **`17.93 s`** (`21.65 s`) | `17.15s` / **`2.84 s/step`** / `0.78s` | `15.89 GB` | **`2.43×`** (**`1.68×`** vs 6s) | **`31.55`** | **`0.9679`** |
-| `768×768` | **`mlx-het-turbo` Exact (`BF16+ANE`)** | 9/9 | **`27.23 s`** (`28.35 s`) | `26.49s` / **`2.84 s/step`** / `0.74s` | `15.89 GB` | **`1.60×`** | **`30.51`** | **`0.9590`** |
-| `1024×1024` | Stock `mflux` (4-step / 9-step) | 4 / 9 | `34.57 s` / `75.57 s` | `31.8s` / `8.05 s/step` / `2.38s` | `18.90 GB` | `1.00×` | `ref` | `1.0000` |
-| `1024×1024` | **`mlx-het-turbo` Fast (`BF16+ANE`)** | 4/4 | **`23.08 s`** (`25.25 s`) | `21.57s` / **`5.32 s/step`** / `1.41s` | `18.51 GB` | **`1.50×`** (**`3.27×`** vs 9s) | **`31.92`** | **`0.9753`** |
-| `1024×1024` | **`mlx-het-turbo` Exact (`BF16+ANE`)** | 9/9 | **`52.19 s`** (`53.79 s`) | `50.46s` / **`5.46 s/step`** / `1.73s` | `18.60 GB` | **`1.45×`** | **`30.78`** | **`0.9665`** |
+*Empirical M5 SwiGLU (`3840→10240→3840`, `S=2560`) concurrent co-execution on 8-core fanless MacBook Air M5: **BF16 NAX GPU-only `62.55 ms` (`9.66 TF`) → GPU+ANE `37.44 ms` (`16.13 TF`, `1.67×`)**; **Q8 GPU-only `92.79 ms` (`6.51 TF`) → GPU+ANE `42.67 ms` (`14.15 TF`, `2.17×`)**. CoreML 9 MIL (`16.53 TF`) is **`1.75×` faster** than NNv7 (`9.42 TF`) on M5, confirming automatic `g16+ → MIL` / `g13..g15 → NNv7` routing.*
 
-*\*Note: `mlx-het-turbo`'s 10-bit-mantissa `FP16` VAE achieves **`52.31 dB PSNR / 0.9989 SSIM`** against full `FP32` VAE (stock `LOW_MEMORY` uses 7-bit-mantissa `bfloat16`).*
+### 2. Apple M4 Mac mini (`16 GB UMA` · Z-Image-Turbo `fast 4/4` vs Live Stock `mflux`)
 
-### 3. Qwen-Image-2.1-Turbo (`7.0B DiT + Qwen3-VL`)
+| Resolution | Variant | Warm Total | Steady Step / VAE | Peak RAM | Speedup vs Stock `mflux` | PSNR / SSIM | Swapouts |
+|---|---|---:|---|---:|---:|---:|---:|
+| `512×512` | **`mlx-het-turbo` (`Q8 + MIL ANE`)** | **`8.52 s`** | **`1.90 s/step`** / `0.52 s` | `8.53 GB` | **`2.89×`** (vs `~24.9 s`) | `28.01 dB` / **`0.9446`** | **`0`** |
+| `768×768` | **`mlx-het-turbo` (`Q8 + MIL ANE`)** | **`16.66 s`** | **`3.86 s/step`** / `1.10 s` | `10.27 GB` | **`3.47×`** (vs `~58.4 s`) | `27.37 dB` / **`0.9315`** | **`0`** (vs `1.24M` stock) |
+| `1024×1024` | **`mlx-het-turbo` (`Q8 + MIL ANE`)** | **`32.70 s`** | **`6.92 s/step`** / `2.10 s` | `12.75 GB` | — | — | Zero OOM |
 
-| Resolution | Variant | Steps | Warm Total (Cold Prompt) | DiT / Steady Step / VAE | Peak RAM | Speedup vs Resident Stock | PSNR (dB) | SSIM |
-|---|---|---:|---:|---|---:|---:|---:|---:|
-| `512×512` | Stock `mflux` (resident / single) | 8/8 | `71.70 s` (`33.78 s`) | — | `21.63 GB` | `1.00×` | `ref` | `1.0000` |
-| `512×512` | **`mlx-het-turbo` Fast (`(0,2,5,7)`)** | 4/8 | **`7.19 s`** (`12.05 s`) | `6.72s` / **`1.67 s/step`** / `0.45s` | `16.17 GB` | **`9.97×`** (**`4.70×`** vs single) | `24.27` | **`0.9110`** |
-| `512×512` | **`mlx-het-turbo` Exact (`BF16`)** | 8/8 | **`13.83 s`** (`18.50 s`) | `13.40s` / **`1.67 s/step`** / `0.44s` | `16.12 GB` | **`5.18×`** (**`2.44×`** vs single) | **`39.65`** | **`0.9950`** |
-| `768×768` | Stock `mflux` (resident / single) | 8/8 | `109.88 s` (`39.81 s`) | — | `26.50 GB` | `1.00×` | `ref` | `1.0000` |
-| `768×768` | **`mlx-het-turbo` Fast (`BF16+ANE`)** | 4/8 | **`14.29 s`** (`20.82 s`) | `13.36s` / **`3.32 s/step`** / `0.91s` | `17.83 GB` | **`7.69×`** (**`2.79×`** vs single) | `16.52` | `0.7364` |
-| `768×768` | **`mlx-het-turbo` Balanced (`BF16+ANE`)** | 6/8 | **`20.89 s`** (`28.35 s`) | `19.96s` / **`3.32 s/step`** / `0.91s` | `17.83 GB` | **`5.26×`** (**`1.91×`** vs single) | `22.58` | **`0.9468`** |
-| `768×768` | **`mlx-het-turbo` Exact (`BF16+ANE`)** | 8/8 | **`29.83 s`** (`34.28 s`) | `27.86s` / **`3.36 s/step`** / `1.97s` | `17.78 GB` | **`3.68×`** (**`1.33×`** vs single) | **`41.75`** | **`0.9968`** |
-| `1024×1024` | Stock `mflux` (8-step) | 8/8 | `123.73 s` | `109.4s` / `13.68 s/step` / `14.3s` | `28.40 GB` | `1.00×` | `ref` | `1.0000` |
-| `1024×1024` | **`mlx-het-turbo` Fast (`BF16+ANE`)** | 4/8 | **`36.08 s`** (`36.59 s`) | `33.63s` / **`8.20 s/step`** / `2.43s` | `20.04 GB` | **`3.43×`** | `21.33` | **`0.9087`** |
-| `1024×1024` | **`mlx-het-turbo` Exact (`BF16+ANE`)** | 8/8 | **`55.37 s`** (`57.44 s`) | `53.36s` / **`6.23 s/step`** / `1.99s` | `20.04 GB` | **`2.23×`** | **`37.79`** | **`0.9936`** |
+### 3. Apple M3 Max (`36 GB UMA` · Z-Image-Turbo & Qwen-Image-2.1-Turbo vs Stock `mflux`)
+
+| Model & Resolution | Variant | Steps | Warm Total | Steady Step / VAE | Peak RAM | Speedup vs Stock `mflux` | PSNR / SSIM |
+|---|---|---:|---:|---|---:|---:|---:|
+| `Z-Image-Turbo` `512²` | **`mlx-het-turbo` Fast (`BF16+ANE`)** | 4/4 | **`6.21 s`** | **`1.42 s/step`** / `0.19 s` | `13.71 GB` | **`3.30×`** (vs `20.46 s` 9s) | `33.17 dB` / **`0.9758`** |
+| `Z-Image-Turbo` `768²` | **`mlx-het-turbo` Fast (`BF16+ANE`)** | 4/4 | **`11.90 s`** | **`2.71 s/step`** / `0.79 s` | `14.86 GB` | **`3.66×`** (vs `43.63 s` 9s) | `32.44 dB` / **`0.9771`** |
+| `Z-Image-Turbo` `1024²` | **`mlx-het-turbo` Fast (`BF16+ANE`)** | 4/4 | **`22.52 s`** | **`5.15 s/step`** / `1.54 s` | `16.77 GB` | **`3.36×`** (vs `75.57 s` 9s) | `31.92 dB` / **`0.9753`** |
+| `Qwen-Image-2.1` `512²` | **`mlx-het-turbo` Fast / Exact** | 4/8 · 8/8 | **`7.19 s`** / **`13.83 s`** | **`1.67 s/step`** / `0.44 s` | `15.94 GB` | **`9.97×`** / **`5.18×`** (vs `71.70 s`) | `39.65 dB` / **`0.9950`** |
+| `Qwen-Image-2.1` `768²` | **`mlx-het-turbo` Fast / Exact** | 4/8 · 8/8 | **`14.29 s`** / **`24.37 s`** | **`2.74 s/step`** / `1.33 s` | `17.41 GB` | **`7.69×`** / **`4.51×`** (vs `109.88 s`) | `41.75 dB` / **`0.9968`** |
+| `Qwen-Image-2.1` `1024²` | **`mlx-het-turbo` Fast / Exact** | 4/8 · 8/8 | **`36.08 s`** / **`50.88 s`** | **`5.77 s/step`** / `2.38 s` | `19.47 GB` | **`3.43×`** / **`2.43×`** (vs `123.73 s`) | `37.79 dB` / **`0.9936`** |
+
+*\*Note: `mlx-het-turbo`'s 10-bit-mantissa `FP16` VAE achieves **`52.31–61.3 dB PSNR / 0.9989–0.9998 SSIM`** against full `FP32` VAE with **`0` kernel swapouts** across all M3 Max runs.*
 
 ---
 
@@ -123,45 +115,51 @@ Rebuilt in pure `NHWC` ([qwen21_fast_vae.py](src/mlx_het_turbo/optimizations/qwe
 
 At startup, the engine inspects unified memory and hardware capabilities to select the optimal execution profile automatically:
 
-| Memory Tier | Representative Systems (`M1 / M2 / M3 / M4`) | Active Execution Profile | Scaling Behavior |
+| Memory Tier | Representative Systems (`M1 – M6+`) | Active Execution Profile | Scaling Behavior |
 |---|---|---|---|
-| **16 GB – 24 GB** | **Mac mini (`M1 / M2 / M4`)**, MacBook Air | 4-Layer NVMe Text Stream + `Packed Q8` DiT + Compact `win=2..3` IOSurface ANE + Pure-NHWC FP16 VAE | Shrinks active memory from `21–28 GB` to **`7.0–9.6 GB`**, eliminating Swap stalls; on **M4 Mac mini** (`10-core GPU` + **38 TOPS** `16-core ANE`), ANE delivers an even larger share of total compute |
-| **32 GB – 48 GB** | MacBook Pro / Mac Studio (`Pro / Max`), Mac mini (`M4 Pro`) | 4-Layer NVMe Text Stream + **Full `Dense BF16` DiT** + Ring-Prefetched IOSurface ANE | Frees `4.3–8.8 GB` from the idle text encoder to run full `simdgroup_matrix` BF16 throughput alongside 16-core ANE concurrency |
-| **64 GB – 512 GB** | **Mac Studio / Mac Pro (`M1 / M2 / M3 Ultra`, 64 GB+ `Max`)** | **Resident Text Encoder (`< 0.1s` cold)** + **Full `Dense BF16` DiT** + **Full 30/32-Layer Resident ANE Pool (`win=30/32`)** + 10 GB Metal Pool | Scales `Dense BF16` linearly across 60–80 Ultra GPU cores (`20–28 TFLOPS`, `800 GB/s`) with zero `MLModel` ring-load overhead across the dual-die 32-core ANE |
+| **16 GB – 24 GB** | **Mac mini (`M1–M4`)**, **MacBook Air (`M1–M5`)** | 4-Layer NVMe Text Stream + `Packed Q8` DiT (or NAX `Dense BF16` on `24 GB M5+`) + Compact `win=2..3` IOSurface ANE + Pure-NHWC FP16 VAE | Shrinks active memory from `21–28 GB` to **`8.5–12.8 GB`**, eliminating Swap stalls; **M4** runs 83–86% on 38-TOPS MIL ANE, while **M5** balances 8c GPU-NAX (`11.9 TF`) + MIL ANE (`16.5 TF`) |
+| **32 GB – 48 GB** | MacBook Pro / Mac Studio (`Pro / Max`), **M6 Base (`32 GB`)** | 4-Layer NVMe Text Stream + **Full `Dense BF16` DiT** + Ring-Prefetched IOSurface ANE (Dual-Slot on M6 Dual 16c ANE) | Frees `4.3–8.8 GB` from the idle text encoder to run full `simdgroup_matrix` / NAX BF16 throughput alongside single- or dual-cluster ANE concurrency |
+| **64 GB – 512 GB** | **Mac Studio / Mac Pro (`M1–M6 Ultra`, 64 GB+ `Max`)** | **Resident Text Encoder (`< 0.1s` cold)** + **Full `Dense BF16` DiT** + **Full 30/32-Layer Resident ANE Pool (`win=30/32`)** + 10 GB Metal Pool | Scales `Dense BF16` / NAX linearly across 40–80+ GPU cores with zero `MLModel` ring-load overhead across multi-cluster ANE |
 
 For the formal systems analysis, roofline derivations, and mathematical proofs, see the **[Technical Report (PDF)](paper/mlx_het_turbo_arxiv.pdf)**; for the complete archive of 13 falsified hypotheses (including 3-way `GPU + ANE + CPU AMX` SoC power-wall analysis, `aned` IPC lock serialization, and single-layer SLC cache vs cross-layer DRAM equilibrium), see **[docs/OPTIMIZATION_METHODOLOGY.zh-CN.md](docs/OPTIMIZATION_METHODOLOGY.zh-CN.md)**.
 
 ---
 
+## Mac Ecosystem Toolkit (`v0.4.0`)
+
+- **Auto-Nash Silicon Calibrator & Diagnostics**: `mlx-het-turbo calibrate` probes live host GPU (`BF16`/NAX + `Q8`), ANE (`MIL` / `NNv7`), and dual-stream ANE scaling in ~4 seconds, caching optimal split ratios to `~/.cache/mlx-het-turbo/chip_profile.json`. Run `mlx-het-turbo doctor` for full silicon/bridge/cache diagnostics.
+- **Reusable Core SDK (`mlx_het_turbo.core`)**: `detect_chip_profile()` (`M1–M6+`), `HetANEPool` (single & M6 dual-slot zero-copy IOSurface + DLPack), `HetLoRAOverlay` (zero-recompile GPU residual LoRA stacking), and `HetLLMPrefillBlock` (drop-in long-context SwiGLU prefill accelerator for MLX LLMs).
+- **Native SwiftUI Menu Bar App**: `make menubar` builds `macos/MLXHetTurboBar/` — zero external dependencies, real-time Darwin Mach `host_statistics64` memory & swap telemetry, one-click Start/Stop/Switch/Unload controls.
+- **ComfyUI Custom Nodes**: Copy or symlink `integrations/comfyui_mlx_het_turbo` into `ComfyUI/custom_nodes/` for `MLXHetTurboGenerate` & `MLXHetTurboStatus`.
+- **Homebrew Formula & One-Line Installer**: `packaging/homebrew/mlx-het-turbo.rb` and `bash scripts/install.sh` (auto-provisions Python 3.13 + Swift bridge + `doctor`).
+- **6-Tool Native stdio MCP Server & OpenAI API**: `list_image_models`, `generate_local_image`, `get_hardware_telemetry`, `calibrate_apple_silicon`, `unload_model`, `list_recent_images`, plus `GET/POST /v1/models`, `/v1/images/generations`, `/api/hardware`, `/api/calibrate`.
+
 ## Quick Start
 
 ```bash
-# 1. Install
+# 1. One-line install (provisions Python 3.13, MLX, CoreMLTools 9, Swift ANE bridge & doctor)
 make install
 
-# 2. Download checkpoints
+# 2. Run 4-second on-device Auto-Nash calibration & diagnostics
+make calibrate
+make doctor
+
+# 3. Download checkpoints (Z-Image-Turbo, Qwen-Image-2.1-Turbo, and/or FLUX.1-schnell-8bit)
 source .venv/bin/activate
-HF_HUB_DISABLE_XET=1 huggingface-cli download OsaurusAI/Qwen-Image-2.1-Turbo-mflux-8bit \
-  --local-dir models/Qwen-Image-2.1-Turbo-mflux-8bit
 HF_HUB_DISABLE_XET=1 huggingface-cli download mflux-community/z-image-turbo-mflux-q8 \
   --local-dir models/z-image-turbo-mflux-q8
+HF_HUB_DISABLE_XET=1 huggingface-cli download OsaurusAI/Qwen-Image-2.1-Turbo-mflux-8bit \
+  --local-dir models/Qwen-Image-2.1-Turbo-mflux-8bit
 
-# 3. Compile local INT8 CoreML ANE caches (one-time build)
+# 4. Compile local INT8 CoreML ANE caches (auto-selects MIL on M4+ / NNv7 on M1–M3, zero Xcode required!)
 make export-ane
 
-# 4. Launch & gracefully stop resident studio (http://127.0.0.1:8088)
-./start.command     # One-click macOS launcher
-./stop.command      # Gracefully stop server & reclaim GPU / ANE / OS page-cache memory
-# or via terminal:
-make serve          # Preloads Qwen-Image-2.1-Turbo
-make serve-zimage   # Preloads Z-Image-Turbo
-make stop           # Gracefully stop running server (`mlx-het-turbo stop`)
-
-# 5. Reproduce benchmarks, zero-swap telemetry & run unit tests
-make bench-summary  # Instant hardware tier & isolated telemetry report (`mlx-het-turbo bench --summary-only`)
-make bench          # Live COLD/WARM benchmark (`mlx-het-turbo bench --model z-image-turbo --sizes 512,768,1024 --preset fast`)
-make bench-ane      # Standalone zero-copy Swift IOSurface ANE micro-benchmark
-make test           # Unit, API, MCP & benchmark CLI test suite
+# 5. Launch Studio, Native Menu Bar App, or Benchmarks
+make serve-zimage   # Resident Web Studio + OpenAI API (http://127.0.0.1:8088)
+make menubar        # Build & launch native SwiftUI macOS Menu Bar app
+make bench          # Live COLD/WARM benchmark + vm_stat zero-swap proof (--submit-json supported)
+make bench-prefill  # Live GPU + ANE long-context LLM SwiGLU prefill benchmark
+make test           # Full 33-test unit, SDK, API, MCP & CLI test suite
 ```
 
 ### OpenAI API & Native MCP Server

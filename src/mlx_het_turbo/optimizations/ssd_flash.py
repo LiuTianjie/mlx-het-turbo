@@ -110,10 +110,13 @@ def select_flash_memory_policy(model_kind: str = "qwen21") -> tuple[bool, bool, 
         use_bf16 = True
         ane_win = 4
     else:
-        # 16–24 GB Mac mini / MacBook Air/Pro: 4-layer NVMe text streaming + Packed Q8 DiT.
-        # Z-Image Q8 DiT is only 4.7 GB active -> win=4 enables 3-way concurrent ANE prefetching with zero swap!
+        # 16–24 GB Mac mini / MacBook Air/Pro: 4-layer NVMe text streaming.
+        # On M5/M6+ (applegpu_g17+ with GPU NAX), 24 GB Macs unlock Dense BF16 for Z-Image (12 GB) to hit 4x NAX!
+        from mlx_het_turbo.core.chip import detect_chip_profile
+
+        chip = detect_chip_profile()
         stream_te = True
-        use_bf16 = False
+        use_bf16 = bool(chip.prefer_bf16_for_nax and model_kind == "zimage" and mem_gb >= 23.0)
         ane_win = 3 if (model_kind == "zimage" and mem_gb >= 15.0) else (2 if (0 < mem_gb < 20.0) else 3)
 
     if env_bf16 is not None:

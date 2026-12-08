@@ -1,3 +1,3 @@
-"""Apple Silicon MLX + ANE heterogeneous image generation engine."""
+"""Apple Silicon (M1–M6+) MLX Metal + CoreML ANE heterogeneous AI inference toolkit."""
 
-__version__ = "0.2.0"
+__version__ = "0.4.0"

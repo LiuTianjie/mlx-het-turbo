@@ -1,4 +1,4 @@
-.PHONY: install serve serve-qwen serve-zimage stop export-ane bench bench-summary bench-ablation bench-ane test clean
+.PHONY: install doctor calibrate serve serve-qwen serve-zimage stop menubar export-ane export-ane-qwen export-ane-zimage bench bench-summary bench-ablation bench-ane bench-prefill test clean
 
 VENV := .venv/bin
 MODEL ?= z-image-turbo
@@ -7,9 +7,17 @@ PRESET ?= fast
 BENCH_ARGS ?=
 
 install:
-	python3 -m venv .venv
-	$(VENV)/pip install -U pip
-	$(VENV)/pip install -e ".[ane]"
+	bash scripts/install.sh
+
+doctor:
+	$(VENV)/mlx-het-turbo doctor
+
+calibrate:
+	$(VENV)/mlx-het-turbo calibrate
+
+menubar:
+	bash macos/MLXHetTurboBar/build.sh
+	open macos/MLXHetTurboBar/build/MLXHetTurboBar.app
 
 serve:
 	$(VENV)/mlx-het-turbo serve --host 127.0.0.1 --port 8088 --model qwen-image-2.1-turbo
@@ -45,8 +53,11 @@ export-ane-zimage:
 bench-ane:
 	$(VENV)/mlx-het-turbo bench-ane
 
+bench-prefill:
+	$(VENV)/mlx-het-turbo bench-prefill
+
 test:
 	$(VENV)/pytest -q
 
 clean:
-	rm -rf benchmarks/ffn_ane_*.mlmodel benchmarks/bench_het_grid .pytest_cache src/*.egg-info
+	rm -rf benchmarks/ffn_ane_*.mlmodel benchmarks/bench_het_grid .pytest_cache src/*.egg-info macos/MLXHetTurboBar/build

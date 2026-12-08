@@ -19,7 +19,7 @@ from typing import Any
 TOOLS = [
     {
         "name": "list_image_models",
-        "description": "List available local Apple Silicon image generation models (Qwen-Image-2.1-Turbo, Z-Image-Turbo) and engine status.",
+        "description": "List available local Apple Silicon image generation models (Qwen-Image-2.1-Turbo, Z-Image-Turbo, FLUX.1-schnell-Turbo) and engine status.",
         "inputSchema": {
             "type": "object",
             "properties": {},
@@ -37,9 +37,9 @@ TOOLS = [
                 },
                 "model_id": {
                     "type": "string",
-                    "enum": ["qwen-image-2.1-turbo", "z-image-turbo"],
+                    "enum": ["qwen-image-2.1-turbo", "z-image-turbo", "flux1-schnell-turbo"],
                     "default": "qwen-image-2.1-turbo",
-                    "description": "Model to use. Qwen-Image-2.1-Turbo excels at typography and realism; Z-Image-Turbo is fastest.",
+                    "description": "Model to use. Qwen-Image-2.1-Turbo excels at typography/realism; Z-Image-Turbo is fastest; FLUX.1-schnell-Turbo is 4-step FLUX.",
                 },
                 "preset_id": {
                     "type": "string",
@@ -51,6 +51,44 @@ TOOLS = [
                 "seed": {"type": "integer", "default": -1},
             },
             "required": ["prompt"],
+        },
+    },
+    {
+        "name": "get_hardware_telemetry",
+        "description": "Inspect live Apple Silicon chip microarchitecture (M1–M6+, GPU-NAX, Dual-ANE), active model state, ANE cache status, and calibrated Nash split ratios.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
+        "name": "calibrate_apple_silicon",
+        "description": "Run the 5-second on-device Auto-Nash calibrator measuring live Metal GPU (incl. M5/M6 NAX) and CoreML ANE throughput, updating optimal GPU/ANE split ratios.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
+        "name": "unload_model",
+        "description": "Immediately unload the resident image generation model from Apple Silicon Unified Memory and release GPU/ANE caches.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
+        "name": "list_recent_images",
+        "description": "List recently generated local images from the Studio gallery with prompts, seeds, resolutions, and latency telemetry.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer",
+                    "default": 10,
+                    "description": "Maximum number of recent gallery records to return (1–50).",
+                },
+            },
         },
     },
 ]
@@ -103,7 +141,7 @@ def serve_mcp_stdio(server_url: str = "http://127.0.0.1:8088", outputs_dir: str 
                 "result": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "mlx-het-turbo", "version": "0.2.0"},
+                    "serverInfo": {"name": "mlx-het-turbo", "version": "0.4.0"},
                 },
             })
         elif method == "notifications/initialized":
@@ -120,6 +158,19 @@ def serve_mcp_stdio(server_url: str = "http://127.0.0.1:8088", outputs_dir: str 
                 elif tool_name == "generate_local_image":
                     res = _http_json(f"{base}/api/generate", payload=args)
                     res["local_path"] = f"{outputs_dir.rstrip('/')}/{res['filename']}"
+                    text = json.dumps(res, ensure_ascii=False, indent=2)
+                elif tool_name == "get_hardware_telemetry":
+                    res = _http_json(f"{base}/api/hardware")
+                    text = json.dumps(res, ensure_ascii=False, indent=2)
+                elif tool_name == "calibrate_apple_silicon":
+                    res = _http_json(f"{base}/api/calibrate", payload={})
+                    text = json.dumps(res, ensure_ascii=False, indent=2)
+                elif tool_name == "unload_model":
+                    res = _http_json(f"{base}/api/models/unload", payload={})
+                    text = json.dumps(res, ensure_ascii=False, indent=2)
+                elif tool_name == "list_recent_images":
+                    limit = max(1, min(50, int(args.get("limit", 10))))
+                    res = _http_json(f"{base}/api/gallery?limit={limit}")
                     text = json.dumps(res, ensure_ascii=False, indent=2)
                 else:
                     raise ValueError(f"Unknown tool: {tool_name}")

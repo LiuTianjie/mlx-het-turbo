@@ -61,7 +61,7 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
             engine.shutdown()
             pid_file.unlink(missing_ok=True)
 
-    app = FastAPI(title="mlx-het-turbo", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="mlx-het-turbo", version="0.4.0", lifespan=lifespan)
     app.mount("/outputs", StaticFiles(directory=str(engine.outputs_root)), name="outputs")
     static_dir = Path(__file__).parent / "static"
 
@@ -72,6 +72,32 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
     @app.get("/api/status")
     async def status():
         return engine.get_status()
+
+    @app.get("/api/hardware")
+    def hardware_info():
+        from dataclasses import asdict
+        from mlx_het_turbo.core.chip import detect_chip_profile
+        from mlx_het_turbo.core.tuner import load_calibrated_profile
+
+        chip = detect_chip_profile()
+        calibrated = load_calibrated_profile(chip)
+        return {
+            "chip": asdict(chip),
+            "chip_label": chip.label,
+            "calibrated": asdict(calibrated) if calibrated is not None else None,
+            "status": engine.get_status(),
+        }
+
+    @app.post("/api/calibrate")
+    def calibrate_silicon():
+        from dataclasses import asdict
+        from mlx_het_turbo.core.tuner import calibrate_host_silicon
+
+        try:
+            prof = engine._run_on_worker(calibrate_host_silicon, engine.models_root, True)
+            return {"ok": True, "profile": asdict(prof)}
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}") from exc
 
     @app.get("/api/models")
     async def models():

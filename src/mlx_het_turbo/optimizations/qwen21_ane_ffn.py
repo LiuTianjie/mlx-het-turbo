@@ -79,21 +79,18 @@ _IOSURFACE_KEEPALIVE: dict[int, list[np.ndarray]] = {}
 
 
 def _detect_chip_ane_ratio(use_bf16: bool = True, is_mil_v3: bool = False) -> tuple[float, float, bool]:
-    """Return initial `(qkv_ane_frac, ffn_ane_frac, enable_512)` calibrated to host GPU vs ANE throughput."""
+    """Return `(qkv_ane_frac, ffn_ane_frac, enable_512)` using live Auto-Nash profile if calibrated,
+    otherwise chip-generation defaults spanning M1–M6+ (including M5 NAX & M6 Dual 16-Core ANE)."""
     if not is_mil_v3:
         return (0.375, 0.30, False)
-    info = mx.device_info()
-    arch = str(info.get("architecture", "")).lower()
-    name = str(info.get("device_name", "")).lower()
-    # M4 base (`applegpu_g16g`, 10c GPU ~3.6 TF vs MIL 16c ANE ~15.5 TF -> ANE ~75-80%!)
-    if "ultra" in name or arch.endswith("d"):
-        return (0.42, 0.45, False)
-    if "max" in name or arch.endswith("s"):
-        return (0.42 if use_bf16 else 0.52, 0.50 if use_bf16 else 0.58, True)
-    if "pro" in name or arch.endswith("p"):
-        return (0.60 if use_bf16 else 0.66, 0.62 if use_bf16 else 0.68, True)
-    # Base M1/M2/M3/M4 (8-10c GPU ~3.5 TF vs 16c MIL ANE ~15.5 TF -> ANE dominates!)
-    return (0.81, 0.88, True)
+    from mlx_het_turbo.core.chip import detect_chip_profile
+    from mlx_het_turbo.core.tuner import load_calibrated_profile
+
+    chip = detect_chip_profile()
+    cal = load_calibrated_profile(chip)
+    if cal is not None:
+        return cal.ratios_for(use_bf16=use_bf16)
+    return chip.default_ane_ratios(use_bf16=use_bf16, is_v3=True)
 
 
 def pick_nearest_valid_shape(target: int, avail: tuple[int, ...], max_exclusive: int) -> int:
@@ -249,8 +246,25 @@ def ensure_ane_bridge() -> ctypes.CDLL:
             ctypes.c_int32,
         ]
         lib.ane_pool_submit_iosurface_ex.restype = ctypes.c_int32
+    if hasattr(lib, "ane_pool_submit_iosurface_slot"):
+        lib.ane_pool_submit_iosurface_slot.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_void_p,
+            ctypes.c_int32,
+            ctypes.c_int32,
+        ]
+        lib.ane_pool_submit_iosurface_slot.restype = ctypes.c_int32
     lib.ane_pool_wait_iosurface.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int32)]
     lib.ane_pool_wait_iosurface.restype = ctypes.c_void_p
+    if hasattr(lib, "ane_pool_wait_iosurface_slot"):
+        lib.ane_pool_wait_iosurface_slot.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_int32),
+        ]
+        lib.ane_pool_wait_iosurface_slot.restype = ctypes.c_void_p
     lib.ane_pool_release_iosurface.argtypes = [ctypes.c_void_p]
     lib.ane_pool_release_iosurface.restype = None
     lib.ane_pool_submit_async.argtypes = [

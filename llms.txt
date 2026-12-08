@@ -1,6 +1,6 @@
 # mlx-het-turbo
 
-> `mlx-het-turbo` is an Apache-2.0 heterogeneous Diffusion Transformer (DiT) inference engine and resident studio for Apple Silicon (`M1` / `M2` / `M3` / `M4`). By co-scheduling Metal `simdgroup_matrix` Dense BF16 GPU execution, zero-copy `IOSurface` 16/32-core Apple Neural Engine (ANE) DMA, and 4-layer sliding-window NVMe sequential streaming, it sustains **12.39 TFLOPS** per layer on a single 36 GB Apple M3 Max laptop (**1.30x above the 30-core GPU's 9.45 TFLOPS physical silicon ceiling**), accelerates 6B–7B image generation (`Z-Image-Turbo` and `Qwen-Image-2.1-Turbo`) by **3.60x to 9.97x** with **0 kernel swapouts**, preserves **61.3 dB PSNR / 0.9998 SSIM** lossless FP16 VAE decoding, and auto-scales from 16–24 GB Mac mini systems up to 64–512 GB M2/M3 Ultra workstations.
+> `mlx-het-turbo` (`v0.4.0`) is an Apache-2.0 heterogeneous AI inference toolkit and resident macOS studio for Apple Silicon (`M1` / `M2` / `M3` / `M4` / `M5` / `M6+`). By co-scheduling Metal GPU (`simdgroup_matrix` & M5/M6 per-core NAX), zero-copy `IOSurface` + DLPack Apple Neural Engine (CoreML 9 MIL `MLProgram` on M4+ / SRAM-chunked `NNv7` on M1–M3, dual-slot ready for M6 Dual 16-Core ANE), and 4-layer NVMe sequential flash streaming, it accelerates both diffusion generation (`Z-Image-Turbo`, `Qwen-Image-2.1-Turbo`, `FLUX.1-schnell-Turbo`) and long-context LLM SwiGLU prefill (`HetLLMPrefillBlock`, up to **4.01x** TTFT speedup on M4 and **19.03 TFLOPS / 1.68x** on fanless M5 Air), ships a 4-second on-device **Auto-Nash Calibrator**, zero-recompile **HetLoRAOverlay**, native **SwiftUI Menu Bar App**, **ComfyUI Custom Nodes**, **6-tool MCP Server**, and **Homebrew Formula**.
 
 - **Author**: Tao Liu <liu28719976@gmail.com>
 - **Hugging Face**: https://huggingface.co/Nickname4th
@@ -8,19 +8,20 @@
 - **DOI**: https://doi.org/10.5281/zenodo.24894431 (`10.5281/zenodo.24894431`)
 - **License**: Apache-2.0
 
-## Verified Headline Metrics (Apple M3 Max · 30-Core GPU · 16-Core ANE · 36 GB UMA)
+## Verified 3-Generation Apple Silicon Matrix (`M3 Max` · `M4 Mac mini` · `M5 MacBook Air`)
 
-- **Breaking the Single-Accelerator Roofline**: Metal GPU (`9.45 TFLOPS` ceiling) + CoreML ANE concurrent token-split execution achieves **12.39 TFLOPS** sustained layer throughput (`99.80 ms/layer` vs `129.99 ms/layer` GPU-only on `S = 4096` Qwen-2.1 SwiGLU FFN, **1.30x** hardware speedup).
-- **Zero-Copy `IOSurface` ANE Bridge**: Native Swift `CVPixelBuffer` (`kCVPixelFormatType_OneComponent16Half`) + `MLPredictionOptions.outputBackings` eliminates XPC `MLMultiArray` serialization into `aned`, boosting single-layer ANE `Conv1x1` throughput from `5.85 TFLOPS` to **7.32 TFLOPS** (**1.45x**) with **0 bit mismatches across 11,010,048 FP16 elements**.
-- **`Z-Image-Turbo` (6.0B DiT + Qwen3-4B)**:
-  - `512x512`: **6.21s** Fast (`1.48s/step`, **3.30x** vs `20.46s` 9-step stock, `1.34x` vs `8.34s` 4-step stock) | **13.72s** 9-step Exact (`33.88 dB PSNR` / **0.9820 SSIM**).
-  - `768x768`: **12.12s** Fast (`2.80s/step`, **3.60x** vs `43.63s` 9-step stock, `1.68x` vs `20.33s` 4-step stock, **0.9771 SSIM**) | **17.93s** Balanced (`2.84s/step`, `0.9679 SSIM`) | **27.23s** 9-step Exact (`0.9590 SSIM`).
-  - `1024x1024`: **23.08s** Fast (`5.32s/step`, **3.27x** vs `75.57s` 9-step stock, `1.50x` vs `34.57s` 4-step stock, **0.9753 SSIM**) | **52.19s** 9-step Exact (vs `75.57s` stock, `0.9665 SSIM`).
-- **`Qwen-Image-2.1-Turbo` (7.0B DiT + Qwen3-VL)**:
-  - `512x512`: **7.19s** Fast (**9.97x** vs `71.70s` resident stock / `4.70x` vs `33.78s` single-run stock, `0.9110 SSIM`) | **13.83s** 8-step Exact (**5.18x**, `39.65 dB PSNR` / **0.9950 SSIM**).
-  - `768x768`: **14.29s** Fast (**7.69x** vs `109.88s` resident stock) | **20.89s** Balanced (**5.26x**, **0.9468 SSIM**) | **29.83s** 8-step Exact (**3.68x**, **41.75 dB PSNR / 0.9968 SSIM**).
-  - `1024x1024`: **36.08s** Fast (**3.43x** vs `123.73s` stock, `0.9087 SSIM`) | **55.37s** 8-step Exact (**2.23x**, `37.79 dB PSNR` / **0.9936 SSIM**).
-- **Zero Swapouts (`swapouts = 0`)**: Verified via `vm_stat` across cold load, warmup, and multi-resolution runs.
+- **Apple M5 MacBook Air (`applegpu_g17g`, 8c Metal 4 NAX + 16c ANE, 16 GB UMA, macOS 26.5)**:
+  - GPU-NAX BF16 GEMM: **11.93 TFLOPS** (`1.27x` above 30-core M3 Max!) · Q8: **7.08 TFLOPS** · Q4: **7.85 TFLOPS**.
+  - CoreML 9 MIL ANE (`mlprogram_sram_chunked`, zero-Xcode): **16.53 TFLOPS** at `S=1536` (**1.75x** faster than NNv7 `9.42 TFLOPS`).
+  - Concurrent GPU-NAX + ANE MIL SwiGLU (`S=2560`): BF16 **16.13 TFLOPS (1.67x)**; Q8 **14.15 TFLOPS (2.17x)**.
+  - Long-Context LLM Prefill (`HetLLMPrefillBlock`, `L=2048`): **19.03 TFLOPS (1.68x)** vs GPU-only (`11.33 TFLOPS`), `cos=0.999307`.
+- **Apple M4 Mac mini (`applegpu_g16g`, 10c GPU + 38-TOPS ANE, 16 GB UMA, macOS 27.2.1)**:
+  - `Z-Image-Turbo` Fast: `512^2` **8.52s (2.89x vs stock `mflux`, `0.9446 SSIM`)** · `768^2` **16.66s (3.47x vs stock, `0.9315 SSIM`, `0` swapouts vs `1.24M` stock)** · `1024^2` **32.70s**.
+  - Long-Context LLM Prefill (`L=2048`, `3840->10240`): **33.10 ms (14.60 TFLOPS, 4.01x)** vs GPU-only (`132.77 ms`), `cos=0.999984`.
+- **Apple M3 Max (`applegpu_g15s`, 30c GPU + 16c ANE, 36 GB UMA, macOS 26.7)**:
+  - `Z-Image-Turbo` Fast: `512^2` **6.21s (3.30x)** · `768^2` **11.90s (3.66x)** · `1024^2` **22.52s (3.36x)**, `0` swapouts.
+  - `Qwen-Image-2.1-Turbo`: `512^2` **7.19s Fast (9.97x)** / **13.83s Exact (5.18x)** · `768^2` **14.29s Fast (7.69x)** / **24.37s Exact (4.51x)** · `1024^2` **36.08s Fast (3.43x)** / **50.88s Exact (2.43x)**.
+  - Long-Context LLM Prefill (`L=2048`, `4096->12288`): **38.00 ms (16.28 TFLOPS, 1.77x)** vs GPU-only (`67.37 ms`), `cos=0.999968`.
 
 ## Five Core Systems Innovations
 

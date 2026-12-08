@@ -14,34 +14,34 @@ import CoreVideo
 ///    constructs `mx.array` directly from the ANE DMA buffer with zero Swift/NumPy output `memcpy`.
 /// 3. Keeps a sliding ring window (`windowSize = 3..4`, ~1.5 GB wired ANE RAM) and prefetches
 ///    `(i + windowSize) % N` asynchronously behind layer compute.
-final class ANEFFNPool {
-    final class IOSurfaceSlot {
-        let pbIn: CVPixelBuffer
+final class ANEFFNPool: @unchecked Sendable {
+    final class IOSurfaceSlot: @unchecked Sendable {
+        let pbIn: [CVPixelBuffer]
         let pbOut: [CVPixelBuffer]
-        let inArr: MLMultiArray
+        let inArr: [MLMultiArray]
         let outArr: [MLMultiArray]
-        let provider: MLDictionaryFeatureProvider
+        let providers: [MLDictionaryFeatureProvider]
         let options: [MLPredictionOptions]
-        let inRowElems: Int
+        let inRowElems: [Int]
         let outRowElems: [Int]
         var outLocked: [Bool] = [false, false]
         var nextBuf: Int = 0
 
         init(
-            pbIn: CVPixelBuffer,
+            pbIn: [CVPixelBuffer],
             pbOut: [CVPixelBuffer],
-            inArr: MLMultiArray,
+            inArr: [MLMultiArray],
             outArr: [MLMultiArray],
-            provider: MLDictionaryFeatureProvider,
+            providers: [MLDictionaryFeatureProvider],
             options: [MLPredictionOptions],
-            inRowElems: Int,
+            inRowElems: [Int],
             outRowElems: [Int]
         ) {
             self.pbIn = pbIn
             self.pbOut = pbOut
             self.inArr = inArr
             self.outArr = outArr
-            self.provider = provider
+            self.providers = providers
             self.options = options
             self.inRowElems = inRowElems
             self.outRowElems = outRowElems
@@ -59,16 +59,19 @@ final class ANEFFNPool {
     var ioCache: [Int: IOSurfaceSlot] = [:]
 
     let cond = NSCondition()
-    let aneQueue = DispatchQueue(label: "mlx.het.turbo.ane.exec", qos: .userInteractive)
+    let aneQueues: [DispatchQueue] = [
+        DispatchQueue(label: "mlx.het.turbo.ane.exec.0", qos: .userInteractive),
+        DispatchQueue(label: "mlx.het.turbo.ane.exec.1", qos: .userInteractive),
+    ]
     let prefetchQueue = DispatchQueue(label: "mlx.het.turbo.ane.prefetch", qos: .userInitiated)
     let prefetchGroup = DispatchGroup()
-    let group = DispatchGroup()
+    let groups: [DispatchGroup] = [DispatchGroup(), DispatchGroup()]
 
-    var lastError: Int32 = 0
-    var activeLayerIdx: Int = -1
-    var activeSlideAfter: Bool = true
-    var activeSlot: IOSurfaceSlot? = nil
-    var activeBufIdx: Int = 0
+    var lastError: [Int32] = [0, 0]
+    var activeLayerIdx: [Int] = [-1, -1]
+    var activeSlideAfter: [Bool] = [true, true]
+    var activeSlot: [IOSurfaceSlot?] = [nil, nil]
+    var activeBufIdx: [Int] = [0, 0]
     var isDestroyed: Bool = false
 
     init(numLayers: Int, cIn: Int, cOut: Int, windowSize: Int) {
@@ -189,103 +192,95 @@ final class ANEFFNPool {
             return cached
         }
         let attrs: [String: Any] = [kCVPixelBufferIOSurfacePropertiesKey as String: [:]]
-        var pbInOpt: CVPixelBuffer? = nil
-        var pbOut0Opt: CVPixelBuffer? = nil
-        var pbOut1Opt: CVPixelBuffer? = nil
-        let rcIn = CVPixelBufferCreate(
-            kCFAllocatorDefault,
-            sAne,
-            cIn,
-            kCVPixelFormatType_OneComponent16Half,
-            attrs as CFDictionary,
-            &pbInOpt
-        )
-        let rcOut0 = CVPixelBufferCreate(
-            kCFAllocatorDefault,
-            sAne,
-            cOut,
-            kCVPixelFormatType_OneComponent16Half,
-            attrs as CFDictionary,
-            &pbOut0Opt
-        )
-        let rcOut1 = CVPixelBufferCreate(
-            kCFAllocatorDefault,
-            sAne,
-            cOut,
-            kCVPixelFormatType_OneComponent16Half,
-            attrs as CFDictionary,
-            &pbOut1Opt
-        )
-        guard
-            rcIn == kCVReturnSuccess,
-            rcOut0 == kCVReturnSuccess,
-            rcOut1 == kCVReturnSuccess,
-            let pbIn = pbInOpt,
-            let pbOut0 = pbOut0Opt,
-            let pbOut1 = pbOut1Opt
-        else {
-            throw NSError(domain: "libhet_ane", code: -10, userInfo: [NSLocalizedDescriptionKey: "CVPixelBufferCreate failed"])
+        var pbInList: [CVPixelBuffer] = []
+        var pbOutList: [CVPixelBuffer] = []
+        var inArrList: [MLMultiArray] = []
+        var outArrList: [MLMultiArray] = []
+        var provList: [MLDictionaryFeatureProvider] = []
+        var optList: [MLPredictionOptions] = []
+        var inRows: [Int] = []
+        var outRows: [Int] = []
+
+        for _ in 0..<2 {
+            var pbInOpt: CVPixelBuffer? = nil
+            var pbOutOpt: CVPixelBuffer? = nil
+            let rcIn = CVPixelBufferCreate(
+                kCFAllocatorDefault, sAne, cIn,
+                kCVPixelFormatType_OneComponent16Half, attrs as CFDictionary, &pbInOpt
+            )
+            let rcOut = CVPixelBufferCreate(
+                kCFAllocatorDefault, sAne, cOut,
+                kCVPixelFormatType_OneComponent16Half, attrs as CFDictionary, &pbOutOpt
+            )
+            guard rcIn == kCVReturnSuccess, rcOut == kCVReturnSuccess,
+                  let pbIn = pbInOpt, let pbOut = pbOutOpt else {
+                throw NSError(domain: "libhet_ane", code: -10, userInfo: [NSLocalizedDescriptionKey: "CVPixelBufferCreate failed"])
+            }
+            CVPixelBufferLockBaseAddress(pbIn, .readOnly)
+            let inBpr = CVPixelBufferGetBytesPerRow(pbIn)
+            CVPixelBufferUnlockBaseAddress(pbIn, .readOnly)
+
+            CVPixelBufferLockBaseAddress(pbOut, .readOnly)
+            let outBpr = CVPixelBufferGetBytesPerRow(pbOut)
+            CVPixelBufferUnlockBaseAddress(pbOut, .readOnly)
+
+            let inArr = MLMultiArray(pixelBuffer: pbIn, shape: [1, NSNumber(value: cIn), 1, NSNumber(value: sAne)])
+            let outArr = MLMultiArray(pixelBuffer: pbOut, shape: [1, NSNumber(value: cOut), 1, NSNumber(value: sAne)])
+            let prov = try MLDictionaryFeatureProvider(dictionary: ["x": MLFeatureValue(multiArray: inArr)])
+            let opts = MLPredictionOptions()
+            opts.outputBackings = ["y": outArr]
+
+            pbInList.append(pbIn)
+            pbOutList.append(pbOut)
+            inArrList.append(inArr)
+            outArrList.append(outArr)
+            provList.append(prov)
+            optList.append(opts)
+            inRows.append(inBpr / MemoryLayout<UInt16>.size)
+            outRows.append(outBpr / MemoryLayout<UInt16>.size)
         }
-        CVPixelBufferLockBaseAddress(pbIn, .readOnly)
-        let inBpr = CVPixelBufferGetBytesPerRow(pbIn)
-        CVPixelBufferUnlockBaseAddress(pbIn, .readOnly)
-
-        CVPixelBufferLockBaseAddress(pbOut0, .readOnly)
-        let outBpr0 = CVPixelBufferGetBytesPerRow(pbOut0)
-        CVPixelBufferUnlockBaseAddress(pbOut0, .readOnly)
-
-        CVPixelBufferLockBaseAddress(pbOut1, .readOnly)
-        let outBpr1 = CVPixelBufferGetBytesPerRow(pbOut1)
-        CVPixelBufferUnlockBaseAddress(pbOut1, .readOnly)
-
-        let inArr = MLMultiArray(pixelBuffer: pbIn, shape: [1, NSNumber(value: cIn), 1, NSNumber(value: sAne)])
-        let outArr0 = MLMultiArray(pixelBuffer: pbOut0, shape: [1, NSNumber(value: cOut), 1, NSNumber(value: sAne)])
-        let outArr1 = MLMultiArray(pixelBuffer: pbOut1, shape: [1, NSNumber(value: cOut), 1, NSNumber(value: sAne)])
-        let provider = try MLDictionaryFeatureProvider(dictionary: ["x": MLFeatureValue(multiArray: inArr)])
-        let options0 = MLPredictionOptions()
-        options0.outputBackings = ["y": outArr0]
-        let options1 = MLPredictionOptions()
-        options1.outputBackings = ["y": outArr1]
 
         let slot = IOSurfaceSlot(
-            pbIn: pbIn,
-            pbOut: [pbOut0, pbOut1],
-            inArr: inArr,
-            outArr: [outArr0, outArr1],
-            provider: provider,
-            options: [options0, options1],
-            inRowElems: inBpr / MemoryLayout<UInt16>.size,
-            outRowElems: [outBpr0 / MemoryLayout<UInt16>.size, outBpr1 / MemoryLayout<UInt16>.size]
+            pbIn: pbInList,
+            pbOut: pbOutList,
+            inArr: inArrList,
+            outArr: outArrList,
+            providers: provList,
+            options: optList,
+            inRowElems: inRows,
+            outRowElems: outRows
         )
         ioCache[sAne] = slot
         return slot
     }
 
-    private func writeInputToSlot(_ slot: IOSurfaceSlot, inPtr: UnsafePointer<UInt16>, sAne: Int) {
-        CVPixelBufferLockBaseAddress(slot.pbIn, [])
-        if let baseRaw = CVPixelBufferGetBaseAddress(slot.pbIn) {
+    private func writeInputToSlot(_ slot: IOSurfaceSlot, bufIdx: Int, inPtr: UnsafePointer<UInt16>, sAne: Int) {
+        let pb = slot.pbIn[bufIdx]
+        let inRow = slot.inRowElems[bufIdx]
+        CVPixelBufferLockBaseAddress(pb, [])
+        if let baseRaw = CVPixelBufferGetBaseAddress(pb) {
             let dst = baseRaw.assumingMemoryBound(to: UInt16.self)
             let rowBytes = sAne * MemoryLayout<UInt16>.size
-            if slot.inRowElems == sAne {
+            if inRow == sAne {
                 memcpy(dst, inPtr, cIn * rowBytes)
             } else {
                 for c in 0..<cIn {
-                    memcpy(dst.advanced(by: c * slot.inRowElems), inPtr.advanced(by: c * sAne), rowBytes)
+                    memcpy(dst.advanced(by: c * inRow), inPtr.advanced(by: c * sAne), rowBytes)
                 }
             }
         }
-        CVPixelBufferUnlockBaseAddress(slot.pbIn, [])
+        CVPixelBufferUnlockBaseAddress(pb, [])
     }
 
-    /// Zero-output-copy ping-pong IOSurface submission: writes `inPtr` into `pbIn` IOSurface and runs
-    /// ANE directly into double-buffered `pbOut[bufIdx]` via `outputBackings`.
-    /// When `slideAfter` is false, keeps the layer model pinned for a second micro-batch call on the same layer.
+    /// Zero-output-copy ping-pong IOSurface submission on stream `execSlot` (0 or 1 for M6 Dual 16-Core ANE).
     func submitIOSurface(
         layerIndex: Int,
         inPtr: UnsafePointer<UInt16>,
         sAne: Int,
-        slideAfter: Bool = true
+        slideAfter: Bool = true,
+        execSlot: Int = 0
     ) -> Int32 {
+        let es = (execSlot == 1) ? 1 : 0
         guard layerIndex >= 0 && layerIndex < numLayers else { return -1 }
         guard let model = acquireModel(index: layerIndex) else { return -2 }
 
@@ -297,44 +292,51 @@ final class ANEFFNPool {
             return -2
         }
 
-        let bufIdx = slot.nextBuf
-        slot.nextBuf = 1 - bufIdx
+        let bufIdx: Int
+        if execSlot == 1 {
+            bufIdx = 1
+        } else {
+            bufIdx = slot.nextBuf
+            slot.nextBuf = 1 - bufIdx
+        }
         if slot.outLocked[bufIdx] {
             CVPixelBufferUnlockBaseAddress(slot.pbOut[bufIdx], .readOnly)
             slot.outLocked[bufIdx] = false
         }
 
-        writeInputToSlot(slot, inPtr: inPtr, sAne: sAne)
+        writeInputToSlot(slot, bufIdx: bufIdx, inPtr: inPtr, sAne: sAne)
 
-        lastError = 0
-        activeLayerIdx = layerIndex
-        activeSlideAfter = slideAfter
-        activeSlot = slot
-        activeBufIdx = bufIdx
+        lastError[es] = 0
+        activeLayerIdx[es] = layerIndex
+        activeSlideAfter[es] = slideAfter
+        activeSlot[es] = slot
+        activeBufIdx[es] = bufIdx
+        let prov = slot.providers[bufIdx]
         let opts = slot.options[bufIdx]
-        group.enter()
-        aneQueue.async { [self] in
-            defer { self.group.leave() }
+        groups[es].enter()
+        aneQueues[es].async { [self] in
+            defer { self.groups[es].leave() }
             do {
-                _ = try model.prediction(from: slot.provider, options: opts)
+                _ = try model.prediction(from: prov, options: opts)
             } catch {
-                fputs("[libhet_ane] ANE IOSurface prediction failed on layer \(layerIndex): \(error)\n", stderr)
-                self.lastError = -4
+                fputs("[libhet_ane] ANE IOSurface prediction failed on layer \(layerIndex) slot \(es): \(error)\n", stderr)
+                self.lastError[es] = -4
             }
         }
         return 0
     }
 
-    func waitIOSurface(outRowElems: UnsafeMutablePointer<Int32>?) -> UnsafeRawPointer? {
-        group.wait()
-        let completed = activeLayerIdx
-        let doSlide = activeSlideAfter
-        activeLayerIdx = -1
+    func waitIOSurface(outRowElems: UnsafeMutablePointer<Int32>?, execSlot: Int = 0) -> UnsafeRawPointer? {
+        let es = (execSlot == 1) ? 1 : 0
+        groups[es].wait()
+        let completed = activeLayerIdx[es]
+        let doSlide = activeSlideAfter[es]
+        activeLayerIdx[es] = -1
         if completed >= 0 && doSlide {
             scheduleSlide(afterCompleted: completed)
         }
-        guard lastError == 0, let slot = activeSlot else { return nil }
-        let bufIdx = activeBufIdx
+        guard lastError[es] == 0, let slot = activeSlot[es] else { return nil }
+        let bufIdx = activeBufIdx[es]
         if !slot.outLocked[bufIdx] {
             CVPixelBufferLockBaseAddress(slot.pbOut[bufIdx], .readOnly)
             slot.outLocked[bufIdx] = true
@@ -350,7 +352,7 @@ final class ANEFFNPool {
                 slot.outLocked[b] = false
             }
         }
-        activeSlot = nil
+        activeSlot = [nil, nil]
     }
 
     /// Backwards-compatible async submit + copy-out wait for standalone C/Python callers.
@@ -376,54 +378,56 @@ final class ANEFFNPool {
             CVPixelBufferUnlockBaseAddress(slot.pbOut[bufIdx], .readOnly)
             slot.outLocked[bufIdx] = false
         }
-        writeInputToSlot(slot, inPtr: inPtr, sAne: sAne)
+        writeInputToSlot(slot, bufIdx: bufIdx, inPtr: inPtr, sAne: sAne)
 
-        lastError = 0
-        activeLayerIdx = layerIndex
-        activeSlideAfter = true
+        lastError[0] = 0
+        activeLayerIdx[0] = layerIndex
+        activeSlideAfter[0] = true
+        let prov = slot.providers[bufIdx]
         let opts = slot.options[bufIdx]
-        let pb = slot.pbOut[bufIdx]
         let rowElems = slot.outRowElems[bufIdx]
-        group.enter()
-        aneQueue.async { [self] in
-            defer { self.group.leave() }
+        groups[0].enter()
+        aneQueues[0].async { [self] in
+            defer { self.groups[0].leave() }
             do {
-                _ = try model.prediction(from: slot.provider, options: opts)
+                _ = try model.prediction(from: prov, options: opts)
+                let pb = slot.pbOut[bufIdx]
                 CVPixelBufferLockBaseAddress(pb, .readOnly)
-                defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
-                guard let baseRaw = CVPixelBufferGetBaseAddress(pb) else {
-                    self.lastError = -3
-                    return
-                }
-                let src = baseRaw.assumingMemoryBound(to: UInt16.self)
-                let rowBytes = sAne * MemoryLayout<UInt16>.size
-                if rowElems == sAne {
-                    memcpy(outPtr, src, self.cOut * rowBytes)
-                } else {
-                    for c in 0..<self.cOut {
-                        memcpy(outPtr.advanced(by: c * sAne), src.advanced(by: c * rowElems), rowBytes)
+                if let baseRaw = CVPixelBufferGetBaseAddress(pb) {
+                    let src = baseRaw.assumingMemoryBound(to: UInt16.self)
+                    let rowBytes = sAne * MemoryLayout<UInt16>.size
+                    if rowElems == sAne {
+                        memcpy(outPtr, src, self.cOut * rowBytes)
+                    } else {
+                        for c in 0..<self.cOut {
+                            memcpy(outPtr.advanced(by: c * sAne), src.advanced(by: c * rowElems), rowBytes)
+                        }
                     }
+                } else {
+                    self.lastError[0] = -3
                 }
+                CVPixelBufferUnlockBaseAddress(pb, .readOnly)
             } catch {
                 fputs("[libhet_ane] ANE prediction failed on layer \(layerIndex): \(error)\n", stderr)
-                self.lastError = -4
+                self.lastError[0] = -4
             }
         }
         return 0
     }
 
     func wait() -> Int32 {
-        group.wait()
-        let completed = activeLayerIdx
-        activeLayerIdx = -1
+        groups[0].wait()
+        let completed = activeLayerIdx[0]
+        activeLayerIdx[0] = -1
         if completed >= 0 {
             scheduleSlide(afterCompleted: completed)
         }
-        return lastError
+        return lastError[0]
     }
 
     func destroy() {
-        group.wait()
+        groups[0].wait()
+        groups[1].wait()
         cond.lock()
         isDestroyed = true
         cond.broadcast()
@@ -510,6 +514,26 @@ public func ane_pool_submit_iosurface_ex(
     )
 }
 
+@_cdecl("ane_pool_submit_iosurface_slot")
+public func ane_pool_submit_iosurface_slot(
+    _ handle: UnsafeMutableRawPointer?,
+    _ execSlot: Int32,
+    _ layerIndex: Int32,
+    _ inPtr: UnsafePointer<UInt16>,
+    _ sAne: Int32,
+    _ slideAfter: Int32
+) -> Int32 {
+    guard let handle = handle else { return -1 }
+    let pool = Unmanaged<ANEFFNPool>.fromOpaque(handle).takeUnretainedValue()
+    return pool.submitIOSurface(
+        layerIndex: Int(layerIndex),
+        inPtr: inPtr,
+        sAne: Int(sAne),
+        slideAfter: slideAfter != 0,
+        execSlot: Int(execSlot)
+    )
+}
+
 @_cdecl("ane_pool_wait_iosurface")
 public func ane_pool_wait_iosurface(
     _ handle: UnsafeMutableRawPointer?,
@@ -517,7 +541,18 @@ public func ane_pool_wait_iosurface(
 ) -> UnsafeRawPointer? {
     guard let handle = handle else { return nil }
     let pool = Unmanaged<ANEFFNPool>.fromOpaque(handle).takeUnretainedValue()
-    return pool.waitIOSurface(outRowElems: outRowElems)
+    return pool.waitIOSurface(outRowElems: outRowElems, execSlot: 0)
+}
+
+@_cdecl("ane_pool_wait_iosurface_slot")
+public func ane_pool_wait_iosurface_slot(
+    _ handle: UnsafeMutableRawPointer?,
+    _ execSlot: Int32,
+    _ outRowElems: UnsafeMutablePointer<Int32>?
+) -> UnsafeRawPointer? {
+    guard let handle = handle else { return nil }
+    let pool = Unmanaged<ANEFFNPool>.fromOpaque(handle).takeUnretainedValue()
+    return pool.waitIOSurface(outRowElems: outRowElems, execSlot: Int(execSlot))
 }
 
 @_cdecl("ane_pool_release_iosurface")

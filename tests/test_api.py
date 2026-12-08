@@ -30,6 +30,12 @@ def test_studio_and_api_routes(tmp_path: Path):
         ids = [m["id"] for m in res_models.json()["models"]]
         assert "qwen-image-2.1-turbo" in ids
         assert "z-image-turbo" in ids
+        assert "flux1-schnell-turbo" in ids
+
+        res_hw = client.get("/api/hardware")
+        assert res_hw.status_code == 200
+        hw_body = res_hw.json()
+        assert "chip" in hw_body and "chip_label" in hw_body
 
         res_gallery = client.get("/api/gallery")
         assert res_gallery.status_code == 200
@@ -38,7 +44,7 @@ def test_studio_and_api_routes(tmp_path: Path):
         res_oai_models = client.get("/v1/models")
         assert res_oai_models.status_code == 200
         assert res_oai_models.json()["object"] == "list"
-        assert len(res_oai_models.json()["data"]) == 2
+        assert len(res_oai_models.json()["data"]) == 3
 
         res_unload = client.post("/api/models/unload")
         assert res_unload.status_code == 200
@@ -69,7 +75,14 @@ def test_mcp_stdio_handshake_and_tools(monkeypatch):
     assert len(responses) == 3
     assert responses[0]["result"]["serverInfo"]["name"] == "mlx-het-turbo"
     tool_names = [t["name"] for t in responses[1]["result"]["tools"]]
-    assert tool_names == ["list_image_models", "generate_local_image"]
+    assert tool_names == [
+        "list_image_models",
+        "generate_local_image",
+        "get_hardware_telemetry",
+        "calibrate_apple_silicon",
+        "unload_model",
+        "list_recent_images",
+    ]
     assert responses[2]["error"]["code"] == -32601
 
 
