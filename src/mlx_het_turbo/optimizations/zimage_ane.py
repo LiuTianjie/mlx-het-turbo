@@ -42,6 +42,7 @@ from mlx_het_turbo.optimizations.qwen21_ane_ffn import (
     parse_env_slice_override,
     pick_nearest_valid_shape,
     plan_micro_chunks,
+    prefer_mil_for_host,
     release_iosurface_pool,
     supports_mil_mlprogram,
     wait_iosurface_mx,
@@ -242,7 +243,7 @@ def _export_zimage_layer_worker(args: tuple[int, str, str, bool, bool]) -> tuple
     tdir = Path(tdir_str)
     weight_map = json.loads((tdir / "model.safetensors.index.json").read_text(encoding="utf-8"))["weight_map"]
     built: list[str] = []
-    fmt_tag = "mlprogram_sram_chunked" if supports_mil_mlprogram() else "nnv7_sram_chunked"
+    fmt_tag = "mlprogram_sram_chunked" if prefer_mil_for_host() else "nnv7_sram_chunked"
 
     if need_ffn:
         pref = f"layers.{layer_idx}.feed_forward"
@@ -312,7 +313,7 @@ def export_zimage_ane_cache(
 
     tasks = [(i, str(tdir), str(cache_dir), include_qkv, force) for i in range(Z_NUM_LAYERS)]
     done = 0
-    detected_fmt = "mlprogram_sram_chunked" if supports_mil_mlprogram() else "nnv7_sram_chunked"
+    detected_fmt = "mlprogram_sram_chunked" if prefer_mil_for_host() else "nnv7_sram_chunked"
     t_all = time.perf_counter()
     with concurrent.futures.ProcessPoolExecutor(max_workers=max(1, min(workers, 6))) as ex:
         futures = [ex.submit(_export_zimage_layer_worker, t) for t in tasks]
@@ -696,6 +697,7 @@ class ZImageFastHeterogeneousRunner:
         self._ffn_shapes: tuple[int, ...] = Z_FFN_SHAPES
         self._qkv_shapes: tuple[int, ...] = Z_QKV_SHAPES
         self._ffn_headroom: float = 64.0
+        self._ane_format: str = ""
         self._is_mil_v3 = False
         self._use_query_split = os.environ.get("MLX_HET_QUERY_SPLIT", "1") != "0"
 
@@ -711,6 +713,7 @@ class ZImageFastHeterogeneousRunner:
                     if mf.get("ffn_headroom"):
                         self._ffn_headroom = float(mf["ffn_headroom"])
                     fmt = str(mf.get("format", ""))
+                    self._ane_format = fmt
                     self._is_mil_v3 = int(mf.get("version", 1)) >= 2 or ("mlprogram" in fmt) or ("sram_chunked" in fmt)
                 except Exception:
                     pass
@@ -758,7 +761,7 @@ class ZImageFastHeterogeneousRunner:
         if not self.ane_active:
             return f"{gpu_tag} (Fused Prologue)"
         ops = "QKV+FFN" if self.ane_qkv_enabled else "FFN"
-        ane_tag = "MIL-ANE" if self._is_mil_v3 else "ANE"
+        ane_tag = "MIL-ANE" if "mlprogram" in self._ane_format else ("SRAM-ANE" if self._is_mil_v3 else "ANE")
         return f"{gpu_tag} + {ane_tag} ({ops}, {Z_NUM_LAYERS}L)"
 
     def _select_slices(self, seq_len: int) -> tuple[int, int]:

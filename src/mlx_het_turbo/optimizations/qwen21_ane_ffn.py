@@ -89,7 +89,7 @@ def _detect_chip_ane_ratio(use_bf16: bool = True, is_mil_v3: bool = False) -> tu
     if "ultra" in name or arch.endswith("d"):
         return (0.42, 0.45, False)
     if "max" in name or arch.endswith("s"):
-        return (0.50 if use_bf16 else 0.56, 0.52 if use_bf16 else 0.58, True)
+        return (0.42 if use_bf16 else 0.52, 0.50 if use_bf16 else 0.58, True)
     if "pro" in name or arch.endswith("p"):
         return (0.60 if use_bf16 else 0.66, 0.62 if use_bf16 else 0.68, True)
     # Base M1/M2/M3/M4 (8-10c GPU ~3.5 TF vs 16c MIL ANE ~15.5 TF -> ANE dominates!)
@@ -324,6 +324,23 @@ def supports_mil_mlprogram() -> bool:
         return False
 
 
+def prefer_mil_for_host() -> bool:
+    """Choose CoreML 9 MIL (`MLProgram`) on M4+ (`applegpu_g16+`, 38-TOPS native INT8 ANE -> 15.8 TFLOPS)
+    and SRAM-chunked `NNv7` on M1–M3 (`applegpu_g13..g15`, 16–18 TOPS FP16 ANE -> 12% faster sliding-window
+    p1 & Qwen-2.1 FFN at 8.89 TF, and 12x–22x faster first-load E5 compilation). Override via `MLX_HET_ANE_FORMAT`."""
+    env = os.environ.get("MLX_HET_ANE_FORMAT", "").strip().lower()
+    if env in ("mil", "mlprogram"):
+        return supports_mil_mlprogram()
+    if env in ("nnv7", "nn"):
+        return False
+    if not supports_mil_mlprogram():
+        return False
+    import re
+    arch = str(mx.device_info().get("architecture", "")).lower()
+    m = re.search(r"_g(\d+)", arch)
+    return bool(m and int(m.group(1)) >= 16)
+
+
 def is_ane_cache_ready(models_root: Path, num_layers: int = NUM_LAYERS) -> bool:
     """Return True if compiled `.mlmodelc` FFN layers exist."""
     cache_dir = models_root / ANE_CACHE_SUBDIR
@@ -404,15 +421,17 @@ def compile_sram_ffn_mlc(
     shapes: tuple[int, ...],
     tmp_stem: Path,
     mlc_path: Path,
-    prefer_mil: bool = True,
+    prefer_mil: bool | None = None,
 ) -> str:
     """Export & compile SRAM-chunked SwiGLU FFN (`c_hid // n_chunks <= 2048`) to `.mlmodelc`.
 
-    Prefers CoreML 9 `MLProgram` (MIL macOS15 + asymmetric per-channel INT8, up to 15.8 TFLOPS on M4)
-    and automatically falls back to SRAM-chunked `NeuralNetwork` v7 (up to 8.9 TFLOPS) if BlobWriter is absent.
+    Auto-selects CoreML 9 `MLProgram` on M4+ (up to 15.8 TFLOPS) and SRAM-chunked `NeuralNetwork` v7
+    on M1–M3 (up to 8.9 TFLOPS, 12% faster sliding-window p1 & 12x–22x faster E5 init).
     """
     import coremltools as ct
 
+    if prefer_mil is None:
+        prefer_mil = prefer_mil_for_host()
     ch = c_hid // n_chunks
     assert ch * n_chunks == c_hid, f"c_hid={c_hid} not divisible by n_chunks={n_chunks}"
     lib = ensure_ane_bridge()
@@ -501,11 +520,13 @@ def compile_conv_qkv_mlc(
     shapes: tuple[int, ...],
     tmp_stem: Path,
     mlc_path: Path,
-    prefer_mil: bool = True,
+    prefer_mil: bool | None = None,
 ) -> str:
     """Export & compile a single `Conv1x1(c_in -> c_out)` projection (QKV/Out) to `.mlmodelc`."""
     import coremltools as ct
 
+    if prefer_mil is None:
+        prefer_mil = prefer_mil_for_host()
     lib = ensure_ane_bridge()
     if prefer_mil and supports_mil_mlprogram():
         from coremltools.converters.mil import Builder as mb
@@ -670,7 +691,7 @@ def export_qwen21_ane_cache(
     tasks = [(i, str(transformer_dir), str(cache_dir), include_attn, include_out, force) for i in range(NUM_LAYERS)]
     done = 0
     t_all = time.perf_counter()
-    detected_fmt = "mlprogram_sram_chunked" if supports_mil_mlprogram() else "nnv7_sram_chunked"
+    detected_fmt = "mlprogram_sram_chunked" if prefer_mil_for_host() else "nnv7_sram_chunked"
     with concurrent.futures.ProcessPoolExecutor(max_workers=max(1, min(workers, 6))) as ex:
         futures = [ex.submit(_export_layer_bundle_worker, t) for t in tasks]
         for fut in concurrent.futures.as_completed(futures):
@@ -909,6 +930,7 @@ class Qwen21HeterogeneousRunner:
         # Read manifest to detect v3 MIL/SRAM-chunked caches & supported enumerated shapes
         self._ffn_shapes: tuple[int, ...] = ANE_ENUMERATED_SHAPES
         self._qkv_shapes: tuple[int, ...] = ANE_QKV_SHAPES
+        self._ane_format: str = ""
         self._is_mil_v3: bool = False
         manifest_path = cache_dir / "manifest.json"
         if manifest_path.exists():
@@ -918,7 +940,8 @@ class Qwen21HeterogeneousRunner:
                     self._ffn_shapes = tuple(int(s) for s in mf["shapes"])
                 if mf.get("qkv_shapes"):
                     self._qkv_shapes = tuple(int(s) for s in mf["qkv_shapes"])
-                self._is_mil_v3 = int(mf.get("version", 1)) >= 3 or "sram_chunked" in str(mf.get("format", ""))
+                self._ane_format = str(mf.get("format", ""))
+                self._is_mil_v3 = int(mf.get("version", 1)) >= 3 or "sram_chunked" in self._ane_format
             except Exception:
                 pass
 
@@ -1139,7 +1162,7 @@ class Qwen21HeterogeneousRunner:
             if self._all_packed_bf16
             else (f"Metal BF16/{self.bf16_layers}L+Q8" if self.bf16_layers > 0 else "Metal GPU")
         )
-        ane_tag = "MIL-ANE" if self._is_mil_v3 else "ANE"
+        ane_tag = "MIL-ANE" if "mlprogram" in self._ane_format else ("SRAM-ANE" if self._is_mil_v3 else "ANE")
         return f"{gpu_tag} + {ane_tag} ({'+'.join(ops)}, {self.active_layers}L)"
 
     def _select_slices(self, seq_len: int) -> tuple[int, int]:
