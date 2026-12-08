@@ -11,10 +11,11 @@
 ## Verified 3-Generation Apple Silicon Matrix (`M3 Max` · `M4 Mac mini` · `M5 MacBook Air`)
 
 - **Apple M5 MacBook Air (`applegpu_g17g`, 8c Metal 4 NAX + 16c ANE, 16 GB UMA, macOS 26.5)**:
+  - `Z-Image-Turbo` Fast (strictly vs same-host live stock `mflux`): `512^2` **6.49s (3.05x vs 19.80s, 0.9450 SSIM)** · `768^2` **10.22s (2.95x vs 30.15s, 0.9526 SSIM — 14% faster than 36 GB 30c M3 Max!)** · `1024^2` **21.80s (2.04x vs 44.37s, 0.9720 SSIM — faster than 36 GB 30c M3 Max!)**.
   - GPU-NAX BF16 GEMM: **11.93 TFLOPS** (`1.27x` above 30-core M3 Max!) · Q8: **7.08 TFLOPS** · Q4: **7.85 TFLOPS**.
   - CoreML 9 MIL ANE (`mlprogram_sram_chunked`, zero-Xcode): **16.53 TFLOPS** at `S=1536` (**1.75x** faster than NNv7 `9.42 TFLOPS`).
   - Concurrent GPU-NAX + ANE MIL SwiGLU (`S=2560`): BF16 **16.13 TFLOPS (1.67x)**; Q8 **14.15 TFLOPS (2.17x)**.
-  - Long-Context LLM Prefill (`HetLLMPrefillBlock`, `L=2048`): **19.03 TFLOPS (1.68x)** vs GPU-only (`11.33 TFLOPS`), `cos=0.999307`.
+  - Real-Weight Long-Context LLM Prefill (`HetLLMPrefillBlock`, `L=2048`, `3840->10240`): **26.80 ms (18.03 TFLOPS, 1.84x)** vs GPU-only (`49.45 ms`, `9.77 TFLOPS`), `cos=0.999986` (`19.03 TFLOPS` peak on `2x2048`).
 - **Apple M4 Mac mini (`applegpu_g16g`, 10c GPU + 38-TOPS ANE, 16 GB UMA, macOS 27.2.1)**:
   - `Z-Image-Turbo` Fast: `512^2` **8.52s (2.89x vs stock `mflux`, `0.9446 SSIM`)** · `768^2` **16.66s (3.47x vs stock, `0.9315 SSIM`, `0` swapouts vs `1.24M` stock)** · `1024^2` **32.70s**.
   - Long-Context LLM Prefill (`L=2048`, `3840->10240`): **33.10 ms (14.60 TFLOPS, 4.01x)** vs GPU-only (`132.77 ms`), `cos=0.999984`.

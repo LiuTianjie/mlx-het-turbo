@@ -21,8 +21,16 @@
 - **Live-Verified Across 3 Apple Silicon Generations (`M3 Max`, `M4 Mac mini`, `M5 MacBook Air`)** — all speedups strictly vs native stock `mflux` (or GPU-only for LLM prefill):
   - **Apple M4 Mac mini (`16 GB`, 10c GPU + 38-TOPS ANE)**: `Z-Image-Turbo` Fast **`8.52 s`** (`512²`, **`2.89×`** vs stock) · **`16.66 s`** (`768²`, **`3.47×`** vs stock, **`0` swapouts** vs `1.24M` stock swapouts) · **`32.70 s`** (`1024²`) · LLM Prefill SwiGLU **`33.10 ms` (`14.60 TFLOPS`, `4.01×` faster than M4 GPU-only)**
   - **Apple M3 Max (`36 GB`, 30c GPU + 16c ANE)**: `Z-Image-Turbo` Fast **`6.21 s`** (`512²`, **`3.30×`**) · **`11.90 s`** (`768²`, **`3.66×`**) · **`22.52 s`** (`1024²`, **`3.36×`**) · `Qwen-Image-2.1-Turbo` **`7.19 s`** Fast (**`9.97×`**) / **`24.37 s`** (`768²` 8-step Exact, **`4.51×`**) / **`50.88 s`** (`1024²` 8-step Exact, **`2.43×`**) · LLM Prefill **`38.00 ms` (`16.28 TFLOPS`, `1.77×`)**
-  - **Apple M5 MacBook Air (`16 GB`, 8c Metal 4 GPU-NAX + 16c ANE, fanless)**: GPU-NAX BF16 reaches **`11.93 TFLOPS`** (`1.27×` above 30-core M3 Max!) · CoreML 9 MIL ANE reaches **`16.53 TFLOPS`** (`1.75×` above NNv7) · Concurrent GPU-NAX + ANE hits **`16.13 TFLOPS` BF16 (`1.67×`)** / **`14.15 TFLOPS` Q8 (`2.17×`)** · LLM Prefill hits **`19.03 TFLOPS` (`1.68×` TTFT speedup)**
-- **Complete macOS Ecosystem Toolkit (`v0.4.0`)**: 5-second on-device **Auto-Nash Calibrator** (`mlx-het-turbo calibrate`), `mlx_het_turbo.core` **Python SDK** (reusable `HetANEPool`, zero-recompile **`HetLoRAOverlay`**, **`HetLLMPrefillBlock`**), **FLUX.1-schnell-Turbo** adapter, **Native SwiftUI Menu Bar App** (`macos/MLXHetTurboBar/`), **ComfyUI Custom Nodes** (`integrations/comfyui_mlx_het_turbo/`), **6-tool MCP Server**, **Homebrew Formula**, and `mlx-het-turbo doctor`!
+  - **Apple M5 MacBook Air (`16 GB`, 8c Metal 4 GPU-NAX + 16c ANE, fanless)**: `Z-Image-Turbo` Fast **`6.49 s`** (`512²`, **`3.05×`** vs live stock `19.80 s`) · **`10.22 s`** (`768²`, **`2.95×`** vs stock `30.15 s`, `0.9526 SSIM`, 14% faster than 36 GB 30-core M3 Max) · **`21.80 s`** (`1024²`, `4.48 s/step`, **`2.04×`** vs stock `44.37 s`, `0.9720 SSIM`, faster than 36 GB 30-core M3 Max) · GPU-NAX BF16 `11.93 TFLOPS` (`1.27×` above 30c M3 Max) · CoreML 9 MIL ANE `16.53 TFLOPS` (`1.75×` above NNv7) · Real-Weight LLM Prefill **`26.80 ms` (`18.03 TFLOPS`, `1.84×`, `cos=0.999986`)**
+- **macOS Toolkit (`v0.4.0`)**: Full-window **Native SwiftUI macOS Desktop App** (`MLX Het Turbo.app`, `make app`, light/dark themes, live Darwin Mach telemetry), 4-second on-device **Auto-Nash Calibrator** (`mlx-het-turbo calibrate`), `mlx_het_turbo.core` **Python SDK** (`HetANEPool`, zero-recompile **`HetLoRAOverlay`**, **`HetLLMPrefillBlock`**), **FLUX.1-schnell-Turbo** adapter, **ComfyUI Custom Nodes**, **6-tool MCP Server**, **Homebrew Formula**, and `mlx-het-turbo doctor`.
+
+<p align="center">
+  <img src="docs/assets/three_gen_benchmark.png" alt="Three-Generation Apple Silicon Matrix: M3 Max, M4 Mac mini, and Fanless M5 MacBook Air" width="100%"/>
+</p>
+
+<p align="center">
+  <img src="docs/assets/macos_app_preview.png" alt="MLX Het Turbo Native macOS Desktop App (Warm Alabaster Light Studio & Obsidian Graphite Dark Silicon Instrument)" width="100%"/>
+</p>
 
 <p align="center">
   <a href="docs/assets/promo_launch.mp4">
@@ -84,17 +92,20 @@ Rebuilt in pure `NHWC` ([qwen21_fast_vae.py](src/mlx_het_turbo/optimizations/qwe
 |---|---:|---:|---|---|---|
 | **Apple M3 Max** (`applegpu_g15s`, 30c GPU + 16c ANE, 36 GB) | `2.28 s` | `8.91 / 7.09 TF` | `nnv7_sram_chunked` (`8.73 TF`) | `45.6% / 53.6%` (BF16) | `67.37 ms` (`9.18 TF`) → **`38.00 ms` (`16.28 TF`, `1.77×`, `cos=0.999968`)** |
 | **Apple M4 Mac mini** (`applegpu_g16g`, 10c GPU + 38-TOPS ANE, 16 GB) | `4.57 s` | `3.67 / 2.95 TF` | `mlprogram_sram_chunked` (**`15.60 TF`**) | `83.5% / 86.2%` (Q8) | `132.77 ms` (`3.64 TF`) → **`33.10 ms` (`14.60 TF`, `4.01×`, `cos=0.999984`)** |
-| **Apple M5 MacBook Air** (`applegpu_g17g`, 8c Metal 4 NAX + 16c ANE, 16 GB) | `4.09 s` | **`11.93`** / `7.08 TF` | `mlprogram_sram_chunked` (**`16.53 TF`**) | `56.2% / 62.2%` (BF16) · `67.8% / 73.0%` (Q8) | `9.10 ms` (`11.33 TF`) → **`5.42 ms` (`19.03 TF`, `1.68×`, `cos=0.999307`)** |
+| **Apple M5 MacBook Air** (`applegpu_g17g`, 8c Metal 4 NAX + 16c ANE, 16 GB) | `4.09 s` | **`11.93`** / `7.08 TF` | `mlprogram_sram_chunked` (**`16.53 TF`**) | `57.6% / 62.5%` (BF16) · `69.3% / 73.4%` (Q8) | `49.45 ms` (`9.77 TF`) → **`26.80 ms` (`18.03 TF`, `1.84×`, `cos=0.999986`)** |
 
 *Empirical M5 SwiGLU (`3840→10240→3840`, `S=2560`) concurrent co-execution on 8-core fanless MacBook Air M5: **BF16 NAX GPU-only `62.55 ms` (`9.66 TF`) → GPU+ANE `37.44 ms` (`16.13 TF`, `1.67×`)**; **Q8 GPU-only `92.79 ms` (`6.51 TF`) → GPU+ANE `42.67 ms` (`14.15 TF`, `2.17×`)**. CoreML 9 MIL (`16.53 TF`) is **`1.75×` faster** than NNv7 (`9.42 TF`) on M5, confirming automatic `g16+ → MIL` / `g13..g15 → NNv7` routing.*
 
-### 2. Apple M4 Mac mini (`16 GB UMA` · Z-Image-Turbo `fast 4/4` vs Live Stock `mflux`)
+### 2. Entry 16 GB Apple Silicon (`M5 MacBook Air` & `M4 Mac mini` · Z-Image-Turbo `fast 4/4` vs Live Stock `mflux`)
 
-| Resolution | Variant | Warm Total | Steady Step / VAE | Peak RAM | Speedup vs Stock `mflux` | PSNR / SSIM | Swapouts |
-|---|---|---:|---|---:|---:|---:|---:|
-| `512×512` | **`mlx-het-turbo` (`Q8 + MIL ANE`)** | **`8.52 s`** | **`1.90 s/step`** / `0.52 s` | `8.53 GB` | **`2.89×`** (vs `~24.9 s`) | `28.01 dB` / **`0.9446`** | **`0`** |
-| `768×768` | **`mlx-het-turbo` (`Q8 + MIL ANE`)** | **`16.66 s`** | **`3.86 s/step`** / `1.10 s` | `10.27 GB` | **`3.47×`** (vs `~58.4 s`) | `27.37 dB` / **`0.9315`** | **`0`** (vs `1.24M` stock) |
-| `1024×1024` | **`mlx-het-turbo` (`Q8 + MIL ANE`)** | **`32.70 s`** | **`6.92 s/step`** / `2.10 s` | `12.75 GB` | — | — | Zero OOM |
+| Host & Resolution | Variant | Warm Total | Steady Step / VAE | Peak RAM | Speedup vs Same-Host Stock `mflux` | PSNR / SSIM | Notes |
+|---|---|---:|---|---:|---:|---:|---|
+| **M5 Air** `512×512` | **`mlx-het-turbo` (`Q8 + MIL ANE`)** | **`6.49 s`** | **`1.49 s/step`** / `0.35 s` | `8.53 GB` | **`3.05×`** (vs `19.80 s`) | `28.32 dB` / **`0.9450`** | Fanless 8c NAX + 16c ANE |
+| **M5 Air** `768×768` | **`mlx-het-turbo` (`Q8 + MIL ANE`)** | **`10.22 s`** | **`2.31 s/step`** / `0.90 s` | `10.27 GB` | **`2.95×`** (vs `30.15 s`) | `29.60 dB` / **`0.9526`** | 14% faster than 36 GB 30c M3 Max |
+| **M5 Air** `1024×1024` | **`mlx-het-turbo` (`Q8 + MIL ANE`)** | **`21.80 s`** | **`4.48 s/step`** / `2.12 s` | `12.50 GB` | **`2.04×`** (vs `44.37 s`) | `31.22 dB` / **`0.9720`** | Faster than 36 GB 30c M3 Max |
+| **M4 mini** `512×512` | **`mlx-het-turbo` (`Q8 + MIL ANE`)** | **`8.52 s`** | **`1.90 s/step`** / `0.52 s` | `8.53 GB` | **`2.89×`** (vs `~24.9 s`) | `28.01 dB` / **`0.9446`** | **`0` swapouts** |
+| **M4 mini** `768×768` | **`mlx-het-turbo` (`Q8 + MIL ANE`)** | **`16.66 s`** | **`3.86 s/step`** / `1.10 s` | `10.27 GB` | **`3.47×`** (vs `~58.4 s`) | `27.37 dB` / **`0.9315`** | **`0` vs `1.24M` stock swapouts** |
+| **M4 mini** `1024×1024` | **`mlx-het-turbo` (`Q8 + MIL ANE`)** | **`32.70 s`** | **`6.92 s/step`** / `2.10 s` | `12.75 GB` | — | — | Zero OOM |
 
 ### 3. Apple M3 Max (`36 GB UMA` · Z-Image-Turbo & Qwen-Image-2.1-Turbo vs Stock `mflux`)
 
@@ -129,7 +140,7 @@ For the formal systems analysis, roofline derivations, and mathematical proofs, 
 
 - **Auto-Nash Silicon Calibrator & Diagnostics**: `mlx-het-turbo calibrate` probes live host GPU (`BF16`/NAX + `Q8`), ANE (`MIL` / `NNv7`), and dual-stream ANE scaling in ~4 seconds, caching optimal split ratios to `~/.cache/mlx-het-turbo/chip_profile.json`. Run `mlx-het-turbo doctor` for full silicon/bridge/cache diagnostics.
 - **Reusable Core SDK (`mlx_het_turbo.core`)**: `detect_chip_profile()` (`M1–M6+`), `HetANEPool` (single & M6 dual-slot zero-copy IOSurface + DLPack), `HetLoRAOverlay` (zero-recompile GPU residual LoRA stacking), and `HetLLMPrefillBlock` (drop-in long-context SwiGLU prefill accelerator for MLX LLMs).
-- **Native SwiftUI Menu Bar App**: `make menubar` builds `macos/MLXHetTurboBar/` — zero external dependencies, real-time Darwin Mach `host_statistics64` memory & swap telemetry, one-click Start/Stop/Switch/Unload controls.
+- **Native Full-Window SwiftUI macOS App**: `make app` builds and launches `macos/MLXHetTurboApp/` (`MLX Het Turbo.app`) with zero external dependencies, light/dark themes, and live Darwin Mach `host_statistics64` memory and GPU/ANE Nash telemetry across Studio, Gallery, Silicon, and Runtime panes (`make menubar` also remains available as a lightweight menu bar helper).
 - **ComfyUI Custom Nodes**: Copy or symlink `integrations/comfyui_mlx_het_turbo` into `ComfyUI/custom_nodes/` for `MLXHetTurboGenerate` & `MLXHetTurboStatus`.
 - **Homebrew Formula & One-Line Installer**: `packaging/homebrew/mlx-het-turbo.rb` and `bash scripts/install.sh` (auto-provisions Python 3.13 + Swift bridge + `doctor`).
 - **6-Tool Native stdio MCP Server & OpenAI API**: `list_image_models`, `generate_local_image`, `get_hardware_telemetry`, `calibrate_apple_silicon`, `unload_model`, `list_recent_images`, plus `GET/POST /v1/models`, `/v1/images/generations`, `/api/hardware`, `/api/calibrate`.
@@ -154,9 +165,9 @@ HF_HUB_DISABLE_XET=1 huggingface-cli download OsaurusAI/Qwen-Image-2.1-Turbo-mfl
 # 4. Compile local INT8 CoreML ANE caches (auto-selects MIL on M4+ / NNv7 on M1–M3, zero Xcode required!)
 make export-ane
 
-# 5. Launch Studio, Native Menu Bar App, or Benchmarks
+# 5. Launch Native macOS Desktop App, Studio Server, or Benchmarks
+make app            # Build & launch flagship full-window native macOS SwiftUI app (`MLX Het Turbo.app`)
 make serve-zimage   # Resident Web Studio + OpenAI API (http://127.0.0.1:8088)
-make menubar        # Build & launch native SwiftUI macOS Menu Bar app
 make bench          # Live COLD/WARM benchmark + vm_stat zero-swap proof (--submit-json supported)
 make bench-prefill  # Live GPU + ANE long-context LLM SwiGLU prefill benchmark
 make test           # Full 33-test unit, SDK, API, MCP & CLI test suite

@@ -21,8 +21,16 @@
 - **三代 Apple Silicon 真机实测验证（`M3 Max` · `M4 Mac mini` · `M5 MacBook Air`）**（所有扩散加速比严格对标原版 `mflux`，取最佳实测成绩）：
   - **Apple M4 Mac mini（`16 GB`，10 核 GPU + 38 TOPS ANE）**：`Z-Image-Turbo` Fast **`8.52 s`**（`512²`，较原版 **`2.89×`**）· **`16.66 s`**（`768²`，较原版 **`3.47×`**，**`0` Swap 换出** vs 原版 `124 万` 次）· **`32.70 s`**（`1024²`）· LLM Prefill SwiGLU **`33.10 ms`（`14.60 TFLOPS`，较 M4 纯 GPU 快 `4.01×`）**
   - **Apple M3 Max（`36 GB`，30 核 GPU + 16 核 ANE）**：`Z-Image-Turbo` Fast **`6.21 s`**（`512²`，**`3.30×`**）· **`11.90 s`**（`768²`，**`3.66×`**）· **`22.52 s`**（`1024²`，**`3.36×`**）· `Qwen-Image-2.1-Turbo` **`7.19 s`** Fast（**`9.97×`**）/ **`24.37 s`**（`768²` 8 步满血，**`4.51×`**）/ **`50.88 s`**（`1024²` 8 步满血，**`2.43×`**）· LLM Prefill **`38.00 ms`（`16.28 TFLOPS`，`1.77×`）**
-  - **Apple M5 MacBook Air（`16 GB`，8 核 Metal 4 GPU-NAX + 16 核 ANE，无风扇）**：GPU-NAX BF16 实测 **`11.93 TFLOPS`**（超越 30 核 M3 Max `1.27×`！）· CoreML 9 MIL ANE 实测 **`16.53 TFLOPS`**（较 NNv7 快 `1.75×`）· GPU-NAX + ANE 并发达 **`16.13 TFLOPS` BF16（`1.67×`）** / **`14.15 TFLOPS` Q8（`2.17×`）** · LLM Prefill 达 **`19.03 TFLOPS`（`1.68×` 首字加速）**
-- **完整 Mac 生态工具链（`v0.4.0`）**：4 秒本机 **Auto-Nash 自动算力标定器**（`mlx-het-turbo calibrate`）、`mlx_het_turbo.core` **Python SDK**（可复用 `HetANEPool`、零重编译 **`HetLoRAOverlay`**、**`HetLLMPrefillBlock`**）、**FLUX.1-schnell-Turbo** 适配器、**原生 SwiftUI 菜单栏 App**（`macos/MLXHetTurboBar/`）、**ComfyUI 自定义节点**（`integrations/comfyui_mlx_het_turbo/`）、**6 工具 MCP Server**、**Homebrew Formula** 与 `mlx-het-turbo doctor` 体检命令。
+  - **Apple M5 MacBook Air（`16 GB`，8 核 Metal 4 GPU-NAX + 16 核 ANE，无风扇）**：`Z-Image-Turbo` Fast **`6.49 s`**（`512²`，较同机原版 `19.80 s` 快 **`3.05×`**）· **`10.22 s`**（`768²`，较同机原版 `30.15 s` 快 **`2.95×`**，`0.9526 SSIM`，比 36 GB 30 核 M3 Max 快 14%）· **`21.80 s`**（`1024²`，`4.48 s/步`，较同机原版 `44.37 s` 快 **`2.04×`**，`0.9720 SSIM`，略快于 36 GB 30 核 M3 Max）· GPU-NAX BF16 `11.93 TFLOPS` · CoreML 9 MIL ANE `16.53 TFLOPS`（较 NNv7 快 `1.75×`）· 真实权重 LLM Prefill **`26.80 ms`（`18.03 TFLOPS`，`1.84×`，`cos=0.999986`）**
+- **Mac 工具链（`v0.4.0`）**：完整桌面级 **原生 SwiftUI macOS 客户端**（`MLX Het Turbo.app`，`make app`，浅/深双主题，Darwin Mach 实时硬件监控）、4 秒本机 **Auto-Nash 标定器**（`mlx-het-turbo calibrate`）、`mlx_het_turbo.core` **Python SDK**（`HetANEPool`、零重编译 **`HetLoRAOverlay`**、**`HetLLMPrefillBlock`**）、**FLUX.1-schnell-Turbo** 适配器、**ComfyUI 自定义节点**、**6 工具 MCP Server**、**Homebrew Formula** 与 `mlx-het-turbo doctor`。
+
+<p align="center">
+  <img src="docs/assets/three_gen_benchmark.png" alt="三代 Apple Silicon 真机异构性能矩阵：M3 Max · M4 Mac mini · 无风扇 M5 MacBook Air" width="100%"/>
+</p>
+
+<p align="center">
+  <img src="docs/assets/macos_app_preview.png" alt="MLX Het Turbo 原生 macOS 桌面应用（浅色 Studio 创作台 & 深色 Silicon 芯片仪）" width="100%"/>
+</p>
 
 <p align="center">
   <a href="docs/assets/promo_launch.mp4">
@@ -84,17 +92,20 @@
 |---|---:|---:|---|---|---|
 | **Apple M3 Max**（`applegpu_g15s`，30 核 GPU + 16 核 ANE，36 GB） | `2.28 s` | `8.91 / 7.09 TF` | `nnv7_sram_chunked`（`8.73 TF`） | `45.6% / 53.6%`（BF16） | `67.37 ms`（`9.18 TF`）→ **`38.00 ms`（`16.28 TF`，`1.77×`，`cos=0.999968`）** |
 | **Apple M4 Mac mini**（`applegpu_g16g`，10 核 GPU + 38 TOPS ANE，16 GB） | `4.57 s` | `3.67 / 2.95 TF` | `mlprogram_sram_chunked`（**`15.60 TF`**） | `83.5% / 86.2%`（Q8） | `132.77 ms`（`3.64 TF`）→ **`33.10 ms`（`14.60 TF`，`4.01×`，`cos=0.999984`）** |
-| **Apple M5 MacBook Air**（`applegpu_g17g`，8 核 Metal 4 NAX + 16 核 ANE，16 GB） | `4.09 s` | **`11.93`** / `7.08 TF` | `mlprogram_sram_chunked`（**`16.53 TF`**） | `56.2% / 62.2%`（BF16）· `67.8% / 73.0%`（Q8） | `9.10 ms`（`11.33 TF`）→ **`5.42 ms`（`19.03 TF`，`1.68×`，`cos=0.999307`）** |
+| **Apple M5 MacBook Air**（`applegpu_g17g`，8 核 Metal 4 NAX + 16 核 ANE，16 GB） | `4.09 s` | **`11.93`** / `7.08 TF` | `mlprogram_sram_chunked`（**`16.53 TF`**） | `57.6% / 62.5%`（BF16）· `69.3% / 73.4%`（Q8） | `49.45 ms`（`9.77 TF`）→ **`26.80 ms`（`18.03 TF`，`1.84×`，`cos=0.999986`）** |
 
 *无风扇 M5 MacBook Air SwiGLU（`3840→10240→3840`，`S=2560`）同帧并发实测：**BF16 NAX 纯 GPU `62.55 ms`（`9.66 TF`）→ GPU+ANE `37.44 ms`（`16.13 TF`，`1.67×`）**；**Q8 纯 GPU `92.79 ms`（`6.51 TF`）→ GPU+ANE `42.67 ms`（`14.15 TF`，`2.17×`）**。M5 上 CoreML 9 MIL（`16.53 TF`）较 NNv7（`9.42 TF`）快 **`1.75×`**，实证验证了 `g16+ → MIL`、`g13..g15 → NNv7` 的跨代自动路由定律。*
 
-### 2. Apple M4 Mac mini（`16 GB UMA` · Z-Image-Turbo `fast 4/4` 对比原生 `mflux`）
+### 2. 入门 16 GB Apple Silicon（`M5 MacBook Air` 与 `M4 Mac mini` · Z-Image-Turbo `fast 4/4` 对比同机原生 `mflux`）
 
-| 分辨率 | 方案 | 热态总耗时 | 稳态单步 / VAE | 峰值内存 | 相对原生 `mflux` 加速比 | PSNR / SSIM | Swap 换出 |
-|---|---|---:|---|---:|---:|---:|---:|
-| `512×512` | **`mlx-het-turbo`（`Q8 + MIL ANE`）** | **`8.52 s`** | **`1.90 s/步`** / `0.52 s` | `8.53 GB` | **`2.89×`**（原版 `~24.9 s`） | `28.01 dB` / **`0.9446`** | **`0`** |
-| `768×768` | **`mlx-het-turbo`（`Q8 + MIL ANE`）** | **`16.66 s`** | **`3.86 s/步`** / `1.10 s` | `10.27 GB` | **`3.47×`**（原版 `~58.4 s`） | `27.37 dB` / **`0.9315`** | **`0`**（原版 `124 万` 次） |
-| `1024×1024` | **`mlx-het-turbo`（`Q8 + MIL ANE`）** | **`32.70 s`** | **`6.92 s/步`** / `2.10 s` | `12.75 GB` | — | — | 全程零 OOM |
+| 机型与分辨率 | 方案 | 热态总耗时 | 稳态单步 / VAE | 峰值内存 | 相对同机原生 `mflux` 加速比 | PSNR / SSIM | 亮点说明 |
+|---|---|---:|---|---:|---:|---:|---|
+| **M5 Air** `512×512` | **`mlx-het-turbo`（`Q8 + MIL ANE`）** | **`6.49 s`** | **`1.49 s/步`** / `0.35 s` | `8.53 GB` | **`3.05×`**（原版 `19.80 s`） | `28.32 dB` / **`0.9450`** | 无风扇 8 核 NAX + 16 核 ANE |
+| **M5 Air** `768×768` | **`mlx-het-turbo`（`Q8 + MIL ANE`）** | **`10.22 s`** | **`2.31 s/步`** / `0.90 s` | `10.27 GB` | **`2.95×`**（原版 `30.15 s`） | `29.60 dB` / **`0.9526`** | 比 36 GB 30 核 M3 Max 快 14% |
+| **M5 Air** `1024×1024` | **`mlx-het-turbo`（`Q8 + MIL ANE`）** | **`21.80 s`** | **`4.48 s/步`** / `2.12 s` | `12.50 GB` | **`2.04×`**（原版 `44.37 s`） | `31.22 dB` / **`0.9720`** | 略快于 36 GB 30 核 M3 Max |
+| **M4 mini** `512×512` | **`mlx-het-turbo`（`Q8 + MIL ANE`）** | **`8.52 s`** | **`1.90 s/步`** / `0.52 s` | `8.53 GB` | **`2.89×`**（原版 `~24.9 s`） | `28.01 dB` / **`0.9446`** | **`0` Swap 换出** |
+| **M4 mini** `768×768` | **`mlx-het-turbo`（`Q8 + MIL ANE`）** | **`16.66 s`** | **`3.86 s/步`** / `1.10 s` | `10.27 GB` | **`3.47×`**（原版 `~58.4 s`） | `27.37 dB` / **`0.9315`** | **`0` vs 原版 `124 万` 次 Swap** |
+| **M4 mini** `1024×1024` | **`mlx-het-turbo`（`Q8 + MIL ANE`）** | **`32.70 s`** | **`6.92 s/步`** / `2.10 s` | `12.75 GB` | — | — | 全程零 OOM |
 
 ### 3. Apple M3 Max（`36 GB UMA` · Z-Image-Turbo 与 Qwen-Image-2.1-Turbo 对比原生 `mflux`）
 
@@ -129,7 +140,7 @@
 
 - **Auto-Nash 4 秒本机标定与体检**：`mlx-het-turbo calibrate` 实测当前 Mac 的 GPU（`BF16`/NAX 与 `Q8`）、ANE（`MIL` / `NNv7`）及双流并发加速比，自动写入 `~/.cache/mlx-het-turbo/chip_profile.json`；`mlx-het-turbo doctor` 一键输出芯片微架构、桥接库、算子缓存与标定体检报告。
 - **可复用核心 SDK（`mlx_het_turbo.core`）**：提供 `detect_chip_profile()`（`M1–M6+`）、`HetANEPool`（单流与 M6 双流零拷贝 IOSurface + DLPack）、`HetLoRAOverlay`（零重编译 GPU 残差 LoRA 叠加）与 `HetLLMPrefillBlock`（即插即用长上下文 LLM SwiGLU Prefill 加速器）。
-- **原生 SwiftUI 菜单栏应用**：`make menubar` 编译启动 `macos/MLXHetTurboBar/`，零第三方依赖，直调 Darwin Mach `host_statistics64` 实时显示统一内存与 Swap 状态，一键启停服务、切换模型与释放内存。
+- **原生桌面级 SwiftUI macOS 客户端**：`make app` 编译启动 `macos/MLXHetTurboApp/`（`MLX Het Turbo.app`），零第三方依赖，浅/深双主题，直调 Darwin Mach `host_statistics64` 实时读取内存与 GPU/ANE 纳什配比，含 Studio、Gallery、Silicon 与 Runtime 四个面板（同时保留 `make menubar` 菜单栏版本）。
 - **ComfyUI 自定义节点**：将 `integrations/comfyui_mlx_het_turbo` 软链接或复制到 `ComfyUI/custom_nodes/` 即可在工作流中使用 `MLXHetTurboGenerate` 与 `MLXHetTurboStatus`。
 - **Homebrew Formula 与一键安装脚本**：提供 `packaging/homebrew/mlx-het-turbo.rb` 与 `bash scripts/install.sh`（自动安装 Python 3.13、编译 Swift 桥接库并执行 `doctor`）。
 - **6 工具原生 MCP Server 与 OpenAI 接口**：内置 `list_image_models`、`generate_local_image`、`get_hardware_telemetry`、`calibrate_apple_silicon`、`unload_model`、`list_recent_images`，以及 `/v1/models`、`/v1/images/generations`、`/api/hardware`、`/api/calibrate`。
@@ -154,9 +165,9 @@ HF_HUB_DISABLE_XET=1 huggingface-cli download OsaurusAI/Qwen-Image-2.1-Turbo-mfl
 # 4. 编译本地 INT8 CoreML ANE 缓存（M4+ 自动 MIL / M1–M3 自动 NNv7，免安装 Xcode！）
 make export-ane
 
-# 5. 启动工作台、原生菜单栏 App 或性能基准
+# 5. 启动原生 macOS 桌面应用、Web 工作台或性能基准
+make app            # 编译并启动完整桌面级原生 SwiftUI macOS 应用（MLX Het Turbo.app）
 make serve-zimage   # 常驻 Web 工作台 + OpenAI API（http://127.0.0.1:8088）
-make menubar        # 编译并启动原生 SwiftUI macOS 菜单栏应用
 make bench          # 运行实机 COLD/WARM 基准与零 Swap 审计（支持 --submit-json）
 make bench-prefill  # 运行 GPU + ANE 长上下文 LLM SwiGLU Prefill 基准
 make test           # 运行完整 33 项单元、SDK、API、MCP 与 CLI 测试套件

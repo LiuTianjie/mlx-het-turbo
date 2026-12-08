@@ -1,4 +1,4 @@
-.PHONY: install doctor calibrate serve serve-qwen serve-zimage stop menubar export-ane export-ane-qwen export-ane-zimage bench bench-summary bench-ablation bench-ane bench-prefill test clean
+.PHONY: install doctor calibrate app serve serve-qwen serve-zimage stop menubar export-ane export-ane-qwen export-ane-zimage bench bench-summary bench-ablation bench-ane bench-prefill test clean
 
 VENV := .venv/bin
 MODEL ?= z-image-turbo
@@ -14,6 +14,10 @@ doctor:
 
 calibrate:
 	$(VENV)/mlx-het-turbo calibrate
+
+app:
+	bash macos/MLXHetTurboApp/build.sh
+	open "macos/MLXHetTurboApp/build/MLX Het Turbo.app"
 
 menubar:
 	bash macos/MLXHetTurboBar/build.sh
@@ -60,4 +64,4 @@ test:
 	$(VENV)/pytest -q
 
 clean:
-	rm -rf benchmarks/ffn_ane_*.mlmodel benchmarks/bench_het_grid .pytest_cache src/*.egg-info macos/MLXHetTurboBar/build
+	rm -rf benchmarks/ffn_ane_*.mlmodel benchmarks/bench_het_grid .pytest_cache src/*.egg-info macos/MLXHetTurboBar/build macos/MLXHetTurboApp/build

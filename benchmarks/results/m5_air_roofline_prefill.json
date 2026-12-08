@@ -1,0 +1,163 @@
+{
+  "schema": "mlx-het-turbo.benchmark.v1",
+  "host": {
+    "device_name": "Apple M5",
+    "architecture": "applegpu_g17g",
+    "form_factor": "MacBook Air (Fanless)",
+    "gpu_cores": 8,
+    "cpu_cores": "10 (4P + 6E)",
+    "metal_support": "Metal 4 (per-core GPU NAX)",
+    "memory_gb": 16.0,
+    "macos_version": "26.5",
+    "python_version": "3.13.18",
+    "mlx_version": "0.32.5",
+    "coremltools_version": "9.0"
+  },
+  "gpu_nax_roofline": {
+    "square_4096": {
+      "fp16_ms": 11.61,
+      "fp16_tflops": 11.84,
+      "bf16_ms": 11.52,
+      "bf16_tflops": 11.93,
+      "q8_ms": 19.58,
+      "q8_tflops": 7.02,
+      "q4_ms": 18.33,
+      "q4_tflops": 7.50
+    },
+    "dit_ffn_1536x3840x10240": {
+      "fp16_ms": 10.72,
+      "fp16_tflops": 11.27,
+      "bf16_ms": 10.51,
+      "bf16_tflops": 11.49,
+      "q8_ms": 17.25,
+      "q8_tflops": 7.00,
+      "q4_ms": 15.74,
+      "q4_tflops": 7.68
+    },
+    "dit_ffn_4096x3840x10240": {
+      "fp16_ms": 28.00,
+      "fp16_tflops": 11.51,
+      "bf16_ms": 27.91,
+      "bf16_tflops": 11.54,
+      "q8_ms": 45.47,
+      "q8_tflops": 7.08,
+      "q4_ms": 41.02,
+      "q4_tflops": 7.85
+    }
+  },
+  "ane_mil_vs_nnv7_zimage_5x2048": {
+    "workload": "Z-Image SwiGLU 3840->10240->3840 (5x2048 SRAM chunks, zero-Xcode MLModel.compileModel)",
+    "mil_mlprogram": {
+      "build_s": 2.69,
+      "first_e5_load_s": 1.65,
+      "s768_ms": 11.68,
+      "s768_tflops": 15.51,
+      "s1024_ms": 15.05,
+      "s1024_tflops": 16.05,
+      "s1024_dual_stream": 1.01,
+      "s1536_ms": 21.92,
+      "s1536_tflops": 16.53
+    },
+    "nnv7_sram": {
+      "build_s": 13.11,
+      "first_e5_load_s": 1.67,
+      "s768_ms": 20.78,
+      "s768_tflops": 8.72,
+      "s1024_ms": 26.54,
+      "s1024_tflops": 9.10,
+      "s1024_dual_stream": 1.00,
+      "s1536_ms": 38.47,
+      "s1536_tflops": 9.42
+    },
+    "mil_over_nnv7_speedup_s1536": 1.75
+  },
+  "concurrent_gpu_nax_plus_ane_s2560": {
+    "workload": "Z-Image SwiGLU 3840->10240->3840 at S=2560",
+    "bf16_gpu_only_ms": 62.55,
+    "bf16_gpu_only_tflops": 9.66,
+    "bf16_gpu1536_ane1024_ms": 44.48,
+    "bf16_gpu1536_ane1024_tflops": 13.58,
+    "bf16_gpu1536_ane1024_speedup": 1.41,
+    "bf16_gpu1024_ane1536_ms": 37.44,
+    "bf16_gpu1024_ane1536_tflops": 16.13,
+    "bf16_gpu1024_ane1536_speedup": 1.67,
+    "q8_gpu_only_ms": 92.79,
+    "q8_gpu_only_tflops": 6.51,
+    "q8_gpu1536_ane1024_ms": 59.01,
+    "q8_gpu1536_ane1024_tflops": 10.24,
+    "q8_gpu1536_ane1024_speedup": 1.57,
+    "q8_gpu1024_ane1536_ms": 42.67,
+    "q8_gpu1024_ane1536_tflops": 14.15,
+    "q8_gpu1024_ane1536_speedup": 2.17
+  },
+  "auto_nash_calibration": {
+    "source": "z-image-turbo-ane-int8 (real MIL qkv_01 + ffn_01)",
+    "calibration_s": 9.50,
+    "cold_synthetic_calibration_s": 4.09,
+    "ane_format": "mlprogram_sram_chunked",
+    "gpu_bf16_tflops": 11.62,
+    "gpu_q8_tflops": 6.99,
+    "ane_qkv_tflops": 15.80,
+    "ane_ffn_tflops": 16.38,
+    "dual_ane_speedup": 1.01,
+    "bf16_qkv_ane_frac": 0.576,
+    "bf16_ffn_ane_frac": 0.625,
+    "q8_qkv_ane_frac": 0.693,
+    "q8_ffn_ane_frac": 0.734
+  },
+  "llm_prefill_l2048": {
+    "source": "cached:z-image-turbo-ane-int8/ffn_01.mlmodelc",
+    "ane_format": "mlprogram_sram_chunked",
+    "workload": "[1, 2048, 3840] SwiGLU (C_hid=10240)",
+    "s_gpu": 512,
+    "s_ane": 1536,
+    "gpu_only_ms": 49.45,
+    "gpu_only_tflops": 9.77,
+    "het_gpu_ane_ms": 26.80,
+    "het_gpu_ane_tflops": 18.03,
+    "speedup": 1.84,
+    "cosine_similarity": 0.999986,
+    "ane_slice_cosine_similarity": 0.999982,
+    "synthetic_2x2048_peak_tflops": 19.03
+  },
+  "z_image_turbo_fast_4step": {
+    "512x512": {
+      "cold_total_s": 9.67,
+      "warm_total_s": 6.49,
+      "warm_dit_s": 6.14,
+      "steady_step_s": 1.49,
+      "vae_s": 0.35,
+      "peak_memory_gb": 8.53,
+      "stock_mflux_total_s": 19.80,
+      "speedup_vs_stock": 3.05,
+      "psnr_db": 28.32,
+      "ssim": 0.9450
+    },
+    "768x768": {
+      "cold_total_s": 12.23,
+      "warm_total_s": 10.22,
+      "warm_dit_s": 9.31,
+      "steady_step_s": 2.31,
+      "vae_s": 0.90,
+      "peak_memory_gb": 10.27,
+      "stock_mflux_total_s": 30.15,
+      "speedup_vs_stock": 2.95,
+      "psnr_db": 29.60,
+      "ssim": 0.9526
+    },
+    "1024x1024": {
+      "cold_total_s": 22.59,
+      "warm_total_s": 21.80,
+      "warm_dit_s": 19.66,
+      "steady_step_s": 4.48,
+      "vae_s": 2.12,
+      "peak_memory_gb": 12.50,
+      "stock_mflux_total_s": 44.37,
+      "speedup_vs_stock": 2.04,
+      "thermal_back_to_back_warm_s": 25.12,
+      "thermal_back_to_back_speedup": 1.77,
+      "psnr_db": 31.22,
+      "ssim": 0.9720
+    }
+  }
+}

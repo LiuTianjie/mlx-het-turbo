@@ -173,8 +173,6 @@ def plan_ane_token_chunks(
         return best_pair
 
     if clamped_target <= valid[-1]:
-        if best_pair and best_pair_err + 96 < best_single_err:
-            return best_pair
         return best_single
 
     # Long-context greedy tiling (L = 4096, 8192, 16384, ...): tile valid shapes up to target

@@ -24,3 +24,6 @@ dist/
 build/
 *.egg-info/
 .mlx_het_turbo.pid
+.private/
+docs/launch_kit/
+docs/outreach/

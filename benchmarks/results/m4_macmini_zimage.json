@@ -1,0 +1,71 @@
+{
+  "schema": "mlx-het-turbo.benchmark.v1",
+  "host": {
+    "device_name": "Apple M4",
+    "architecture": "applegpu_g16g",
+    "cpu_model": "Apple M4 (10-core GPU, 16-core 38-TOPS ANE)",
+    "memory_gb": 16.0,
+    "macos_version": "27.2.1",
+    "python_version": "3.13.2",
+    "mlx_version": "0.32.5",
+    "coremltools_version": "9.0"
+  },
+  "auto_nash_calibration": {
+    "calibration_s": 4.57,
+    "ane_format": "mlprogram_sram_chunked",
+    "gpu_bf16_tflops": 3.67,
+    "gpu_q8_tflops": 2.95,
+    "ane_qkv_tflops": 14.93,
+    "ane_ffn_tflops": 15.60,
+    "dual_ane_speedup": 1.01,
+    "bf16_qkv_ane_frac": 0.803,
+    "bf16_ffn_ane_frac": 0.834,
+    "q8_qkv_ane_frac": 0.835,
+    "q8_ffn_ane_frac": 0.862
+  },
+  "llm_prefill_l2048": {
+    "source": "z-image-turbo-ane-int8/ffn_01.mlmodelc",
+    "ane_format": "mlprogram_sram_chunked",
+    "workload": "[1, 2048, 3840] SwiGLU (C_hid=10240)",
+    "s_gpu": 256,
+    "s_ane": 1792,
+    "gpu_only_ms": 132.77,
+    "gpu_only_tflops": 3.64,
+    "het_gpu_ane_ms": 33.10,
+    "het_gpu_ane_tflops": 14.60,
+    "speedup": 4.01,
+    "cosine_similarity": 0.999984,
+    "ane_slice_cosine_similarity": 0.999982
+  },
+  "z_image_turbo_fast_4step": {
+    "512x512": {
+      "warm_total_s": 8.52,
+      "steady_step_s": 1.90,
+      "vae_s": 0.52,
+      "peak_memory_gb": 8.53,
+      "stock_mflux_total_s": 24.90,
+      "speedup_vs_stock": 2.89,
+      "psnr_db": 28.01,
+      "ssim": 0.9446,
+      "gen_swapouts": 0
+    },
+    "768x768": {
+      "warm_total_s": 16.66,
+      "steady_step_s": 3.86,
+      "vae_s": 1.10,
+      "peak_memory_gb": 10.27,
+      "stock_mflux_total_s": 58.40,
+      "stock_mflux_swapouts": 1240000,
+      "speedup_vs_stock": 3.47,
+      "psnr_db": 27.37,
+      "ssim": 0.9315,
+      "gen_swapouts": 0
+    },
+    "1024x1024": {
+      "warm_total_s": 32.70,
+      "steady_step_s": 6.92,
+      "vae_s": 2.10,
+      "peak_memory_gb": 12.75
+    }
+  }
+}
