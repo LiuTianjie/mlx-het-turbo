@@ -271,7 +271,7 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
         step_times: list[float] = []
         dit_fn = self._het_runner if self._het_runner is not None else self._model.transformer
         seq_len = (width // 16) * (height // 16)
-        used_ane = self._het_runner is not None and select_qwen21_ane_slices(seq_len)[1] > 0
+        used_ane = self._het_runner is not None and self._het_runner._select_slices(seq_len)[1] > 0
         backend_label = (
             self._het_runner.backend_summary if used_ane and self._het_runner is not None else "Metal GPU"
         )
@@ -302,7 +302,8 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
             step_times.append(round(time.perf_counter() - ts, 3))
 
         t_dit = time.perf_counter() - t_dit0
-        if width * height >= 768 * 768:
+        mem_gb = float(mx.device_info().get("memory_size", 0)) / (1024**3)
+        if mem_gb < 30.0 and width * height >= 768 * 768:
             mx.clear_cache()
 
         # 3. Fast lossless FP16 NHWC RMSNorm VAE decode
@@ -361,4 +362,5 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
         self._fast_vae = None
         self._warmup_pair = None
         self._last_dims = None
+        configure_metal_memory(cache_limit_mb=0)
         release_memory()

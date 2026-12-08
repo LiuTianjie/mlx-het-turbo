@@ -252,5 +252,109 @@ def test_zimage_last_layer_caption_pruning_bit_exact():
     assert float(mx.max(mx.abs(ref_img - got_img)).item()) < 1e-6
 
 
+def test_fused_ane_qkv_rope_v_matches_reference():
+    from mlx_het_turbo.optimizations.fused_kernels import fused_ane_qkv_rope_v
+    from mlx_het_turbo.optimizations.zimage_ane import zimage_fused_qk_norm_rope
+
+    mx.random.seed(11)
+    for H, eps, L, dt in [(30, 1e-5, 96, mx.bfloat16), (32, 1e-6, 64, mx.float16)]:
+        qkv_t = mx.random.normal((3 * H * 128, L)).astype(mx.float16)
+        wq = mx.random.normal((128,)).astype(dt)
+        wk = mx.random.normal((128,)).astype(dt)
+        ang = mx.random.normal((L, 64)).astype(mx.float32)
+        cos_t, sin_t = mx.cos(ang), mx.sin(ang)
+
+        qkv_a = qkv_t.T[None, :, :].astype(dt)
+        qfa, kfa, vfa = mx.split(qkv_a, 3, axis=-1)
+        if H == 30:
+            q_ref, k_ref = zimage_fused_qk_norm_rope(qfa, kfa, wq, wk, cos_t, sin_t, n_heads=H, head_dim=128)
+        else:
+            qh = mx.fast.rms_norm(qfa.reshape(1, L, H, 128), wq, eps).transpose(0, 2, 1, 3)
+            kh = mx.fast.rms_norm(kfa.reshape(1, L, H, 128), wk, eps).transpose(0, 2, 1, 3)
+            c, s = cos_t[None, None, :, :], sin_t[None, None, :, :]
+            qf, kf = qh.astype(mx.float32), kh.astype(mx.float32)
+            q_ref = mx.stack([qf[..., 0::2] * c - qf[..., 1::2] * s, qf[..., 0::2] * s + qf[..., 1::2] * c], axis=-1).reshape(1, H, L, 128).astype(dt)
+            k_ref = mx.stack([kf[..., 0::2] * c - kf[..., 1::2] * s, kf[..., 0::2] * s + kf[..., 1::2] * c], axis=-1).reshape(1, H, L, 128).astype(dt)
+        v_ref = vfa.reshape(1, L, H, 128).transpose(0, 2, 1, 3)
+
+        q_got, k_got, v_got = fused_ane_qkv_rope_v(qkv_t, wq, wk, cos_t, sin_t, n_heads=H, head_dim=128, eps=eps, out_dtype=dt)
+        mx.eval(q_ref, k_ref, v_ref, q_got, k_got, v_got)
+
+        assert float(mx.max(mx.abs(q_got.astype(mx.float32) - q_ref.astype(mx.float32))).item()) < 5e-2
+        assert float(mx.max(mx.abs(k_got.astype(mx.float32) - k_ref.astype(mx.float32))).item()) < 5e-2
+        assert float(mx.max(mx.abs(v_got.astype(mx.float32) - v_ref.astype(mx.float32))).item()) == 0.0
+
+
+def test_fused_nhwc_groupnorm32_matches_reference():
+    from mlx_het_turbo.optimizations.fused_kernels import fused_nhwc_groupnorm32
+
+    mx.random.seed(19)
+    for H, W, C, silu in [(16, 16, 128, True), (16, 24, 256, False), (12, 12, 512, True)]:
+        x = mx.random.normal((1, H, W, C)).astype(mx.float16) * 2.0 + 0.3
+        w = mx.random.normal((C,)).astype(mx.float16) * 0.5 + 1.0
+        b = mx.random.normal((C,)).astype(mx.float16) * 0.2
+
+        xg = x.reshape(1, H * W, 32, C // 32).swapaxes(1, 2).reshape(32, H * W * (C // 32))
+        yn = mx.fast.layer_norm(xg.astype(mx.float32), None, None, 1e-6).astype(mx.float16)
+        ref = yn.reshape(1, 32, H * W, C // 32).swapaxes(1, 2).reshape(1, H, W, C) * w + b
+        if silu:
+            ref = nn.silu(ref)
+        got = fused_nhwc_groupnorm32(x, w, b, apply_silu=silu)
+        mx.eval(ref, got)
+        assert float(mx.max(mx.abs(got.astype(mx.float32) - ref.astype(mx.float32))).item()) < 2e-2
+        assert float(mx.mean(mx.abs(got.astype(mx.float32) - ref.astype(mx.float32))).item()) < 1e-3
+
+
+def test_query_split_sdpa_and_micro_chunks_exact():
+    from mlx_het_turbo.optimizations.qwen21_ane_ffn import (
+        ANE_FFN_SHAPES_V3,
+        expanded_ffn_candidates,
+        plan_micro_chunks,
+    )
+
+    assert plan_micro_chunks(1792, ANE_FFN_SHAPES_V3) == (896, 896)
+    assert plan_micro_chunks(2048, ANE_FFN_SHAPES_V3) == (1024, 1024)
+    assert plan_micro_chunks(2560, ANE_FFN_SHAPES_V3) == (1024, 1536)
+    assert plan_micro_chunks(3072, ANE_FFN_SHAPES_V3) == (1536, 1536)
+    assert plan_micro_chunks(3328, ANE_FFN_SHAPES_V3) == (1536, 1792)
+    assert plan_micro_chunks(3584, ANE_FFN_SHAPES_V3) == (1792, 1792)
+    assert 3584 in expanded_ffn_candidates(ANE_FFN_SHAPES_V3, allow_2stage=True)
+    assert 3584 not in expanded_ffn_candidates(ANE_FFN_SHAPES_V3, allow_2stage=False)
+
+    mx.random.seed(23)
+    L, H, D = 96, 8, 64
+    q = mx.random.normal((1, H, L, D)).astype(mx.float32)
+    k = mx.random.normal((1, H, L, D)).astype(mx.float32)
+    v = mx.random.normal((1, H, L, D)).astype(mx.float32)
+    scale = D**-0.5
+
+    ref = mx.fast.scaled_dot_product_attention(q, k, v, scale=scale)
+    o_g = mx.fast.scaled_dot_product_attention(q[:, :, :24, :], k, v, scale=scale)
+    o_a1 = mx.fast.scaled_dot_product_attention(q[:, :, 24:60, :], k, v, scale=scale)
+    o_a2 = mx.fast.scaled_dot_product_attention(q[:, :, 60:, :], k, v, scale=scale)
+    got = mx.concatenate([o_g, o_a1, o_a2], axis=2)
+    mx.eval(ref, got)
+    assert float(mx.max(mx.abs(ref - got)).item()) < 1e-5
+
+
+def test_causal_kv_prefix_cache_exact():
+    """Verify prefix KV cache + suffix causal SDPA (`mask='causal'` with L_q < L_k) is exact."""
+    mx.random.seed(31)
+    p_len, s_len, H, Hkv, D = 34, 18, 16, 4, 64
+    L = p_len + s_len
+    q = mx.random.normal((1, H, L, D)).astype(mx.float32)
+    k = mx.random.normal((1, Hkv, L, D)).astype(mx.float32)
+    v = mx.random.normal((1, Hkv, L, D)).astype(mx.float32)
+    scale = D**-0.5
+
+    full = mx.fast.scaled_dot_product_attention(q, k, v, scale=scale, mask="causal")
+    k_all = mx.concatenate([k[:, :, :p_len, :], k[:, :, p_len:, :]], axis=2)
+    v_all = mx.concatenate([v[:, :, :p_len, :], v[:, :, p_len:, :]], axis=2)
+    suf = mx.fast.scaled_dot_product_attention(q[:, :, p_len:, :], k_all, v_all, scale=scale, mask="causal")
+    mx.eval(full, suf)
+    assert float(mx.max(mx.abs(full[:, :, p_len:, :] - suf)).item()) < 1e-5
+
+
+
 
 

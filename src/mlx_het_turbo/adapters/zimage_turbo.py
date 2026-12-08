@@ -252,10 +252,7 @@ class ZImageTurboAdapter(BaseImageAdapter):
         seer = SigmaTaylorSeer(set(preset.compute_steps))
         step_times: list[float] = []
         est_seq = (width // 16) * (height // 16) + 32
-        used_ane = bool(
-            self._runner.ane_active
-            and select_zimage_ane_slices(est_seq, use_bf16=self._runner.use_bf16_gpu)[1] > 0
-        )
+        used_ane = bool(self._runner.ane_active and self._runner._select_slices(est_seq)[1] > 0)
         backend_label = (
             self._runner.backend_summary
             if used_ane
@@ -343,4 +340,5 @@ class ZImageTurboAdapter(BaseImageAdapter):
         self._warmup_feats = None
         self._last_dims = None
         self._model = None
+        configure_metal_memory(cache_limit_mb=0)
         release_memory()

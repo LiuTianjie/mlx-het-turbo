@@ -134,15 +134,19 @@ def build_fast_qwen21_vae_decoder(vae: nn.Module) -> Callable[[mx.array], mx.arr
             if idx == 3:
                 x = x * mx.array(alpha_hi, dtype=dt)
             orig = x if up_pair is not None else None
+            per_rb_eval = idx >= 2
             for rb_fn in rbs:
                 x = rb_fn(x)
-                mx.eval(x)
+                if per_rb_eval:
+                    mx.eval(x)
             if up_pair is not None:
                 dup_m, up_fn = up_pair
                 sc = _dup_up_nhwc(dup_m, orig)
                 del orig
                 x = up_fn(x, sc)
                 del sc
+                mx.eval(x)
+            elif not per_rb_eval:
                 mx.eval(x)
         return _tail(x)
 

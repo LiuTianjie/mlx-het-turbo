@@ -29,10 +29,38 @@ def should_use_low_ram_text_encoder() -> bool:
     return 0 < mem_gb <= 25.0
 
 
+def recommended_wired_limit_mb(ane_active: bool = False) -> int:
+    """Return a conservative Metal wired-memory limit preventing XNU page eviction of resident DiT weights.
+
+    Leaves safe headroom for `aned` wired IOSurface/MLModel pages and macOS system services.
+    """
+    info = mx.device_info()
+    rec_bytes = int(info.get("max_recommended_working_set_size", 0))
+    mem_gb = float(info.get("memory_size", 0)) / (1024**3)
+    if rec_bytes <= 0 or mem_gb <= 0:
+        return 0
+    if mem_gb >= 60.0:
+        frac = 0.85
+    elif mem_gb >= 32.0:
+        frac = 0.78 if ane_active else 0.85
+    elif mem_gb >= 23.0:
+        frac = 0.72 if ane_active else 0.80
+    else:
+        # On 16 GB Macs, wire only the resident Q8 DiT working set (~5.2 GB) so ANE + OS + 1024px VAE stay swap-free
+        frac = 0.45 if ane_active else 0.60
+    return int((rec_bytes * frac) // (1024 * 1024))
+
+
 def configure_metal_memory(cache_limit_mb: int | None = None, ane_active: bool = False) -> int:
-    """Cap MLX Metal buffer pool cache adaptively for the host unified memory size."""
+    """Cap MLX Metal buffer pool cache & wired working set adaptively for the host unified memory size."""
     limit_mb = cache_limit_mb if cache_limit_mb is not None else recommended_cache_limit_mb(ane_active=ane_active)
     mx.set_cache_limit(limit_mb * 1024 * 1024)
+    if hasattr(mx, "set_wired_limit"):
+        wired_mb = 0 if limit_mb == 0 else recommended_wired_limit_mb(ane_active=ane_active)
+        try:
+            mx.set_wired_limit(wired_mb * 1024 * 1024)
+        except Exception:
+            pass
     return limit_mb
 
 

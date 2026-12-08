@@ -16,6 +16,7 @@ from typing import Callable
 import mlx.core as mx
 from mlx import nn
 from mflux.models.z_image.model.z_image_transformer.transformer import ZImageTransformer
+from mlx_het_turbo.optimizations.fused_kernels import fused_nhwc_groupnorm32
 
 
 class CompiledZImageRunner:
@@ -212,19 +213,20 @@ def build_fast_zimage_vae_decoder(vae: nn.Module) -> Callable[[mx.array], mx.arr
         return mx.addmm(b_qkv, gn_flat, w_qkv.T)
 
     def _compile_rb(rb: nn.Module):
-        n1, c1 = rb.norm1, rb.conv1
-        n2, c2 = rb.norm2, rb.conv2
+        w1, b1 = rb.norm1.weight, rb.norm1.bias
+        w2, b2 = rb.norm2.weight, rb.norm2.bias
+        c1, c2 = rb.conv1, rb.conv2
         sc_conv = rb.conv_shortcut
         if sc_conv is None:
             def _fn(x):
-                h = c1(nn.silu(n1(x)))
-                h = c2(nn.silu(n2(h)))
+                h = c1(fused_nhwc_groupnorm32(x, w1, b1, apply_silu=True))
+                h = c2(fused_nhwc_groupnorm32(h, w2, b2, apply_silu=True))
                 return x + h
         else:
             def _fn(x):
                 sc = sc_conv(x)
-                h = c1(nn.silu(n1(x)))
-                h = c2(nn.silu(n2(h)))
+                h = c1(fused_nhwc_groupnorm32(x, w1, b1, apply_silu=True))
+                h = c2(fused_nhwc_groupnorm32(h, w2, b2, apply_silu=True))
                 return sc + h
         return mx.compile(_fn)
 
@@ -249,7 +251,7 @@ def build_fast_zimage_vae_decoder(vae: nn.Module) -> Callable[[mx.array], mx.arr
     @mx.compile
     def _zmid_attn(x):
         B, H, W, C = x.shape
-        gn = _fast_group_norm_32(x, ab.group_norm.weight, ab.group_norm.bias)
+        gn = fused_nhwc_groupnorm32(x, ab.group_norm.weight, ab.group_norm.bias, apply_silu=False)
         qkv = _proj_qkv(gn.reshape(B * H * W, C)).reshape(B, H * W, 3 * C)
         q, k, v = mx.split(qkv, 3, axis=-1)
         scale = C**-0.5
@@ -269,20 +271,30 @@ def build_fast_zimage_vae_decoder(vae: nn.Module) -> Callable[[mx.array], mx.arr
 
     @mx.compile
     def _ztail(x):
-        n = dec.conv_norm_out.norm(x)
-        return dec.conv_out.conv(nn.silu(n)).transpose(0, 3, 1, 2)[:, :, None, :, :]
+        n = fused_nhwc_groupnorm32(x, dec.conv_norm_out.norm.weight, dec.conv_norm_out.norm.bias, apply_silu=True)
+        return dec.conv_out.conv(n).transpose(0, 3, 1, 2)[:, :, None, :, :]
+
+    low_mem = (float(mx.device_info().get("memory_size", 0)) / (1024**3)) < 24.0
 
     def decode(latents: mx.array) -> mx.array:
         if latents.ndim == 5:
             latents = latents[:, :, 0, :, :]
         x = mid_rb1(_zmid_attn(mid_rb0(_zstem(latents))))
         mx.eval(x)
-        for rbs, up_fn in up_stages:
+        for stage_idx, (rbs, up_fn) in enumerate(up_stages):
+            per_rb_eval = stage_idx >= 2
             for rb_fn in rbs:
                 x = rb_fn(x)
-                mx.eval(x)
+                if per_rb_eval:
+                    mx.eval(x)
+                    if low_mem and stage_idx >= 3:
+                        mx.clear_cache()
             if up_fn is not None:
                 x = up_fn(x)
+                mx.eval(x)
+                if low_mem and stage_idx >= 1:
+                    mx.clear_cache()
+            elif not per_rb_eval:
                 mx.eval(x)
         return _ztail(x)
 

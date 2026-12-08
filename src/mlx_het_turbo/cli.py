@@ -50,6 +50,7 @@ def main() -> None:
     p_exp = sub.add_parser("export-ane", help="Export and compile INT8 CoreML ANE caches for Qwen-Image-2.1 and/or Z-Image-Turbo")
     p_exp.add_argument("--model", default="qwen21", choices=["qwen21", "zimage", "all"], help="Which model cache to export")
     p_exp.add_argument("--workers", type=int, default=4, help="Parallel export workers (default: 4)")
+    p_exp.add_argument("--force", action="store_true", help="Re-export and overwrite existing .mlmodelc files")
 
     p_mcp = sub.add_parser("mcp", help="Run stdio MCP server for Claude Code / Cursor / Codex / Antigravity")
     p_mcp.add_argument("--server-url", default="http://127.0.0.1:8088", help="URL of running mlx-het-turbo HTTP server")
@@ -145,12 +146,12 @@ def main() -> None:
         if args.model in ("qwen21", "all"):
             from mlx_het_turbo.optimizations.qwen21_ane_ffn import export_qwen21_ane_cache
 
-            out = export_qwen21_ane_cache(root / "models", workers=args.workers)
+            out = export_qwen21_ane_cache(root / "models", workers=args.workers, force=args.force)
             print(f"Qwen-2.1 ANE cache ready at: {out}")
         if args.model in ("zimage", "all"):
             from mlx_het_turbo.optimizations.zimage_ane import export_zimage_ane_cache
 
-            out = export_zimage_ane_cache(root / "models", workers=args.workers)
+            out = export_zimage_ane_cache(root / "models", workers=args.workers, force=args.force)
             print(f"Z-Image ANE cache ready at: {out}")
     elif args.command == "bench":
         from mlx_het_turbo.bench_cli import run_bench_from_args

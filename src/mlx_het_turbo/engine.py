@@ -349,6 +349,11 @@ class ResidentEngine:
                 self._adapter = None
                 self._active_model_id = None
             mx.set_cache_limit(0)
+            if hasattr(mx, "set_wired_limit"):
+                try:
+                    mx.set_wired_limit(0)
+                except Exception:
+                    pass
             release_memory()
 
     def list_gallery(self, limit: int = 30) -> list[dict[str, Any]]:

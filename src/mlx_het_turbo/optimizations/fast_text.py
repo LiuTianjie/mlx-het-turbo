@@ -35,7 +35,7 @@ def _pack_mlp_gate_up(mlp: nn.Module):
 
 
 class FastQwen21TextEncoder:
-    """Zero-extra-RAM exact-mRoPE causal-GQA wrapper for Qwen21TextEncoder (36L)."""
+    """Zero-extra-RAM exact-mRoPE causal-GQA wrapper for Qwen21TextEncoder (36L) with System-Prompt KV Prefix Cache."""
 
     def __init__(self, text_encoder: nn.Module, tokenizer, max_cache: int = 32, pack_mlp: bool = True) -> None:
         self.te = text_encoder
@@ -49,6 +49,8 @@ class FastQwen21TextEncoder:
             if self._has_layers
             else []
         )
+        self._prefix_ids: tuple[int, ...] | None = None
+        self._prefix_kv: list[tuple[mx.array, mx.array]] | None = None
 
     def clear_cache(self) -> None:
         self._cache.clear()
@@ -72,34 +74,86 @@ class FastQwen21TextEncoder:
             )
             mx.eval(*res)
         else:
-            h = self.te.embed_tokens(tokens.input_ids)
-            cos, sin = self.te.rotary_emb(h, mx.arange(seq_len, dtype=mx.int32)[None, :])
-            ce, se = cos[:, None, :, :], sin[:, None, :, :]
-            for idx, (lyr, pgu) in enumerate(zip(self.te.layers, self._packed_gu)):
-                sa = lyr.self_attn
-                x = lyr.input_layernorm(h)
-                q = sa.q_norm(sa.q_proj(x).reshape(1, seq_len, 32, 128).transpose(0, 2, 1, 3))
-                k = sa.k_norm(sa.k_proj(x).reshape(1, seq_len, 8, 128).transpose(0, 2, 1, 3))
-                v = sa.v_proj(x).reshape(1, seq_len, 8, 128).transpose(0, 2, 1, 3)
-                q = (q * ce) + (mx.concatenate([-q[..., 64:], q[..., :64]], axis=-1) * se)
-                k = (k * ce) + (mx.concatenate([-k[..., 64:], k[..., :64]], axis=-1) * se)
-                ao = mx.fast.scaled_dot_product_attention(q, k, v, scale=128**-0.5, mask="causal")
-                h = h + sa.o_proj(ao.transpose(0, 2, 1, 3).reshape(1, seq_len, 4096))
-                xn = lyr.post_attention_layernorm(h)
-                if pgu is not None:
-                    wgu, sgu, bgu, gs, bits = pgu
-                    gu = mx.quantized_matmul(xn, wgu, sgu, bgu, transpose=True, group_size=gs, bits=bits)
-                    ga, ua = mx.split(gu, 2, axis=-1)
-                    h = h + lyr.mlp.down_proj(nn.silu(ga) * ua)
+            drop_idx = self._drop_idx
+            ids_row = tokens.input_ids[0].tolist()
+            can_prefix = 0 < drop_idx < seq_len
+            cur_prefix = tuple(ids_row[:drop_idx]) if can_prefix else None
+            use_prefix_kv = (
+                can_prefix
+                and self._prefix_kv is not None
+                and self._prefix_ids == cur_prefix
+            )
+            if use_prefix_kv:
+                sub_ids = tokens.input_ids[:, drop_idx:]
+                sub_len = seq_len - drop_idx
+                h = self.te.embed_tokens(sub_ids)
+                cos, sin = self.te.rotary_emb(h, mx.arange(drop_idx, seq_len, dtype=mx.int32)[None, :])
+                ce, se = cos[:, None, :, :], sin[:, None, :, :]
+                for idx, (lyr, pgu) in enumerate(zip(self.te.layers, self._packed_gu)):
+                    sa = lyr.self_attn
+                    x = lyr.input_layernorm(h)
+                    q = sa.q_norm(sa.q_proj(x).reshape(1, sub_len, 32, 128).transpose(0, 2, 1, 3))
+                    k = sa.k_norm(sa.k_proj(x).reshape(1, sub_len, 8, 128).transpose(0, 2, 1, 3))
+                    v = sa.v_proj(x).reshape(1, sub_len, 8, 128).transpose(0, 2, 1, 3)
+                    q = (q * ce) + (mx.concatenate([-q[..., 64:], q[..., :64]], axis=-1) * se)
+                    k = (k * ce) + (mx.concatenate([-k[..., 64:], k[..., :64]], axis=-1) * se)
+                    kp, vp = self._prefix_kv[idx]
+                    k_all = mx.concatenate([kp, k], axis=2)
+                    v_all = mx.concatenate([vp, v], axis=2)
+                    ao = mx.fast.scaled_dot_product_attention(q, k_all, v_all, scale=128**-0.5, mask="causal")
+                    h = h + sa.o_proj(ao.transpose(0, 2, 1, 3).reshape(1, sub_len, 4096))
+                    xn = lyr.post_attention_layernorm(h)
+                    if pgu is not None:
+                        wgu, sgu, bgu, gs, bits = pgu
+                        gu = mx.quantized_matmul(xn, wgu, sgu, bgu, transpose=True, group_size=gs, bits=bits)
+                        ga, ua = mx.split(gu, 2, axis=-1)
+                        h = h + lyr.mlp.down_proj(nn.silu(ga) * ua)
+                    else:
+                        h = h + lyr.mlp(xn)
+                    if (idx + 1) % 12 == 0:
+                        mx.eval(h)
+                h = self.te.norm(h)
+                embeds = mx.contiguous(h)
+                mask = mx.ones((1, sub_len), dtype=mx.int32)
+                mx.eval(embeds, mask)
+                res = (embeds, mask)
+            else:
+                h = self.te.embed_tokens(tokens.input_ids)
+                cos, sin = self.te.rotary_emb(h, mx.arange(seq_len, dtype=mx.int32)[None, :])
+                ce, se = cos[:, None, :, :], sin[:, None, :, :]
+                new_prefix_kv: list[tuple[mx.array, mx.array]] | None = [] if can_prefix else None
+                for idx, (lyr, pgu) in enumerate(zip(self.te.layers, self._packed_gu)):
+                    sa = lyr.self_attn
+                    x = lyr.input_layernorm(h)
+                    q = sa.q_norm(sa.q_proj(x).reshape(1, seq_len, 32, 128).transpose(0, 2, 1, 3))
+                    k = sa.k_norm(sa.k_proj(x).reshape(1, seq_len, 8, 128).transpose(0, 2, 1, 3))
+                    v = sa.v_proj(x).reshape(1, seq_len, 8, 128).transpose(0, 2, 1, 3)
+                    q = (q * ce) + (mx.concatenate([-q[..., 64:], q[..., :64]], axis=-1) * se)
+                    k = (k * ce) + (mx.concatenate([-k[..., 64:], k[..., :64]], axis=-1) * se)
+                    if new_prefix_kv is not None:
+                        new_prefix_kv.append((mx.contiguous(k[:, :, :drop_idx, :]), mx.contiguous(v[:, :, :drop_idx, :])))
+                    ao = mx.fast.scaled_dot_product_attention(q, k, v, scale=128**-0.5, mask="causal")
+                    h = h + sa.o_proj(ao.transpose(0, 2, 1, 3).reshape(1, seq_len, 4096))
+                    xn = lyr.post_attention_layernorm(h)
+                    if pgu is not None:
+                        wgu, sgu, bgu, gs, bits = pgu
+                        gu = mx.quantized_matmul(xn, wgu, sgu, bgu, transpose=True, group_size=gs, bits=bits)
+                        ga, ua = mx.split(gu, 2, axis=-1)
+                        h = h + lyr.mlp.down_proj(nn.silu(ga) * ua)
+                    else:
+                        h = h + lyr.mlp(xn)
+                    if (idx + 1) % 12 == 0:
+                        mx.eval(h)
+                h = self.te.norm(h)
+                embeds = mx.contiguous(h[:, drop_idx:, :])
+                mask = mx.ones((1, seq_len - drop_idx), dtype=mx.int32)
+                if new_prefix_kv is not None:
+                    mx.eval(embeds, mask, *[t for pair in new_prefix_kv for t in pair])
+                    self._prefix_ids = cur_prefix
+                    self._prefix_kv = new_prefix_kv
                 else:
-                    h = h + lyr.mlp(xn)
-                if (idx + 1) % 12 == 0:
-                    mx.eval(h)
-            h = self.te.norm(h)
-            embeds = mx.contiguous(h[:, self._drop_idx :, :])
-            mask = mx.ones((1, seq_len - self._drop_idx), dtype=mx.int32)
-            mx.eval(embeds, mask)
-            res = (embeds, mask)
+                    mx.eval(embeds, mask)
+                res = (embeds, mask)
 
         if use_cache:
             self._cache[key] = res
