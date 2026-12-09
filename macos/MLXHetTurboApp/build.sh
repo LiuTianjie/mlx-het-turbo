@@ -128,7 +128,13 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
 PLIST
 
 if command -v codesign >/dev/null 2>&1; then
-  codesign --force --deep --sign - "${APP_BUNDLE}" >/dev/null 2>&1 || true
+  if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+    echo "[${EXECUTABLE_NAME}] Signing with Developer ID: ${CODESIGN_IDENTITY} (Hardened Runtime + timestamp)..."
+    codesign --force --deep --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"
+    codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
+  else
+    codesign --force --deep --sign - "${APP_BUNDLE}" >/dev/null 2>&1 || true
+  fi
 fi
 
 echo "[${EXECUTABLE_NAME}] Built ${APP_BUNDLE}"

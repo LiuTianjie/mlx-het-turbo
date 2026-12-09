@@ -1,4 +1,4 @@
-.PHONY: install doctor calibrate app serve serve-qwen serve-zimage stop menubar export-ane export-ane-qwen export-ane-zimage bench bench-summary bench-ablation bench-ane bench-prefill test clean
+.PHONY: install doctor calibrate app app-notarize serve serve-qwen serve-zimage stop menubar export-ane export-ane-qwen export-ane-zimage bench bench-summary bench-ablation bench-ane bench-prefill test clean
 
 VENV := .venv/bin
 MODEL ?= z-image-turbo
@@ -18,6 +18,9 @@ calibrate:
 app:
 	bash macos/MLXHetTurboApp/build.sh
 	open "macos/MLXHetTurboApp/build/MLX Het Turbo.app"
+
+app-notarize:
+	bash macos/MLXHetTurboApp/notarize.sh
 
 menubar:
 	bash macos/MLXHetTurboBar/build.sh
