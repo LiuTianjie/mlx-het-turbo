@@ -175,11 +175,14 @@ def test_comfyui_custom_nodes_png_decode():
 
 
 def test_cli_doctor_runs_cleanly(capsys):
+    from mlx_het_turbo import __version__
     from mlx_het_turbo.cli import _run_doctor
 
     repo_root = Path(__file__).resolve().parents[1]
     _run_doctor(repo_root)
     out = capsys.readouterr().out
-    assert "mlx-het-turbo v0.4.0" in out
+    assert f"mlx-het-turbo v{__version__}" in out
     assert "Swift Bridge" in out
+    assert "Video-Policy" in out
+    assert "minimax-h3-turbo" in out
     assert "flux1-schnell-turbo" in out

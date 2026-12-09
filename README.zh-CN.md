@@ -2,7 +2,7 @@
 
 # mlx-het-turbo
 
-**让 Mac 的 GPU 和神经网络引擎（ANE）并行计算，加速 Apple Silicon（`M1–M6+`）本地生图与长上下文 LLM Prefill**
+**让 Mac 的 GPU 和神经网络引擎（ANE）并行计算，加速 Apple Silicon（`M1–M6+`）本地生图、图像编辑、电影级音画视频（`MiniMax-H3 33.1B`）与长上下文 LLM Prefill**
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [核心结论](#核心结论) · [快速上手](#快速上手) · [完整实测](#实测数据与跨代基准) · [实现原理](#底层实现原理) · [论文 (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [博客](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max)
 
@@ -16,19 +16,20 @@
 
 ---
 
-目前 macOS 上主流的 MLX / `mflux` 本地生图工具只调用 GPU：芯片里的 16 核神经网络引擎（ANE）全程闲置，而在 16 GB 机器上，4–9 GB 文本编码器和 6B–7B 生图主干同时驻留内存会直接触发大量 SSD Swap，出图速度大幅下滑。
+目前 macOS 上主流的 MLX / `mflux` 与本地视频工具只调用 GPU：芯片里的 16–64 核神经网络引擎（ANE）全程闲置；而在 16–36 GB 机器上，4–32B 文本编码器和 6B–33B 扩散主干同时驻留内存会直接触发海量 SSD Swap，速度大幅下滑。
 
-`mlx-het-turbo` 通过统一内存零拷贝，把每一层的重计算拆给 **Metal GPU 和 CoreML ANE 同时跑**；文本编码器改为从 SSD 按需流式读取（零磁盘写入），跑完即释放；同时解决了高分辨率 FP16 VAE 溢出问题。项目附带原生 macOS 桌面应用、Web 工作台、OpenAI 兼容接口、MCP Server、ComfyUI 节点，以及可直接用于长上下文 LLM Prefill 加速的 Python SDK。
+`mlx-het-turbo` 通过统一内存零拷贝，把每一层重计算拆给 **Metal GPU 和 CoreML ANE 同帧并发**；超大规模文本编码器（最高至 `Qwen3-VL-32B`）从 NVMe SSD 按需流式读取（零磁盘写入），跑完即释放；同时内置闭式 Auto-Nash 硬件自适应规划器，从 **`M1–M4` 自动扩展到 `M5 / M5 Ultra / M6 / M6 Ultra`**（GPU-NAX BF16、双 ANE 双流并发、全层常驻与纯 GPU-NAX 旁路），并解决了高分辨率 FP16 VAE 溢出问题。项目以统一架构提供原生 Swift 6 macOS 桌面应用（生图 + 标注编辑 + `AVKit` 音画视频）、Web 工作台、OpenAI 图像/视频兼容接口、8 工具 MCP Server、ComfyUI 节点与 Python SDK。
 
 ### 核心实测速览
 
-以下均为同机真机实测，生图严格对标原版 `mflux`，LLM Prefill 对标同机纯 GPU MLX：
+以下均为同机真机实测，生图严格对标原版 `mflux`，LLM Prefill 对标同机纯 GPU MLX，MiniMax-H3 33.1B 对标同机未优化 36L VAE 基线：
 
-| 测试机型与场景 | 原版 (`mflux` / 纯 GPU) | `mlx-het-turbo` | 关键结果 |
+| 测试机型与场景 | 基线 | `mlx-het-turbo` | 关键结果 |
 |---|---:|---:|---|
 | **M5 MacBook Air（`16 GB`，无风扇）** · Z-Image `768²` | `30.15 s` | **`10.22 s`**（`2.95×`） | 比 36 GB 30 核 M3 Max（`11.90 s`）快 14% |
 | **M4 Mac mini（`16 GB`）** · Z-Image `768²` | `~58.4 s`（`124 万` 次 Swap） | **`16.66 s`**（`3.47×`） | **`0` Swap**，峰值内存 `10.27 GB` |
 | **M3 Max（`36 GB`）** · Qwen-Image-2.1 `512²` | `71.70 s` | **`7.19 s`** Fast / **`13.83 s`** Exact | **`9.97×`** / **`5.18×`**（Exact `0.995` SSIM） |
+| **M3 Max（`36 GB`）** · **MiniMax-H3 `33.1B`** `960×544`（`3.0s` 24fps + `32 kHz` 立体声） | `14m 20s`（`859.7 s`，`65.7 万` 次 Swap） | **`~5m 53s`** Fast（4 步 v1.3）/ **`10m 44s`** Exact（8 步 v1.2） | **`2.44×`** / **`1.34×`**，100% Full Attention，`Sol-H3-VAE` 仅 `21.8 s`（`3.9×`） |
 | **M4 Mac mini（`16 GB`）** · LLM Prefill（`L=2048`） | `132.77 ms` | **`33.10 ms`**（`4.01×`） | `14.60 TFLOPS`，`cos = 0.999984` |
 | **M5 MacBook Air（`16 GB`）** · LLM Prefill（`L=2048`） | `49.45 ms` | **`26.80 ms`**（`1.84×`） | `18.03 TFLOPS`（峰值 `19.03 TF`），`cos = 0.999986` |
 
@@ -59,21 +60,22 @@
 
 | 入口 | 适用场景 | 启动方式 |
 |---|---|---|
-| **原生 macOS 桌面应用**（`MLX Het Turbo.app`） | 日常本地生图、画廊管理，实时查看 Darwin Mach 内存与 GPU/ANE 切分（SwiftUI，浅/深双主题，零第三方依赖） | `make app` |
-| **Web 工作台 & OpenAI 接口** | 浏览器访问（`http://127.0.0.1:8088`），或直接接入 Open WebUI、Cherry Studio、LobeChat、`openai` SDK（`/v1/images/generations`） | `make serve-zimage` |
-| **stdio MCP Server** | 供 Claude Code、Cursor、Codex、Antigravity 调用的 6 个本地工具（生图、硬件遥测、标定、模型管理） | `mlx-het-turbo mcp` |
+| **原生 macOS 桌面应用**（`MLX Het Turbo.app`） | 集文生图、标注编辑与电影音画视频（`AVKit` 播放）于一体的桌面工作台，附带画廊与 Darwin Mach 内存 + GPU/ANE Auto-Nash 实时遥测（Swift 6，浅/深双主题，零第三方依赖） | `make app` |
+| **Web 工作台 & OpenAI 接口** | 浏览器访问（`http://127.0.0.1:8088`），支持 `/v1/images/generations` 与 `/v1/videos/generations`，对接 Open WebUI、Cherry Studio、LobeChat 与 `openai` SDK | `make serve-zimage` / `make serve-minimax` |
+| **stdio MCP Server** | 供 Claude Code、Cursor、Codex、Antigravity 调用的 8 个本地工具（生图、改图、音画视频、硬件遥测、标定、模型管理） | `mlx-het-turbo mcp` |
 | **ComfyUI 自定义节点** | 提供 `MLXHetTurboGenerate` 和 `MLXHetTurboStatus`，ComfyUI 环境无需安装额外依赖 | 软链接 `integrations/comfyui_mlx_het_turbo` |
-| **Python SDK**（`mlx_het_turbo.core`） | 可复用的 `HetANEPool`、`HetLLMPrefillBlock`、零重编译 `HetLoRAOverlay` 与 Auto-Nash 标定器 | `import mlx_het_turbo.core` |
+| **Python SDK**（`mlx_het_turbo.core`） | 可复用的 `HetANEPool`、`select_video_het_policy`、`ChannelShardedVideoFFN`、`HetLLMPrefillBlock`、零重编译 `HetLoRAOverlay` 与 Auto-Nash 标定器 | `import mlx_het_turbo.core` |
 
 *轻量级菜单栏版本也可通过 `make menubar` 启动。*
 
 ### 支持的模型与任务
 
-| 模型 / 任务 | 参数量 | 说明 |
+| 模型 / 任务 | 模态与参数量 | 说明 |
 |---|---|---|
-| **Z-Image-Turbo** | 6.0B DiT + Qwen3-4B | 中英双语快速出图（`512²–1024²`），全链路 GPU + ANE 并发 |
-| **Qwen-Image-2.1-Turbo** | 7.0B DiT + Qwen3-VL | 写实质感与中英文文字渲染，GPU + ANE + `α = 2⁻⁵` FP16 VAE |
-| **FLUX.1-schnell-Turbo** | 12.0B MMDiT + T5-XXL + CLIP-L | 2 步 Turbo 与 4 步 Fast Rectified-Flow 生成 |
+| **Z-Image-Turbo** | 图像 · 6.0B DiT + Qwen3-4B | 中英双语快速出图（`512²–1024²`），全链路 GPU + ANE 并发 |
+| **Qwen-Image-2.1-Turbo** | 生图 / 标注编辑 · 7.0B DiT + Qwen3-VL | 写实质感、中英文排版与遮罩局部编辑，GPU + ANE + `α = 2⁻⁵` FP16 VAE |
+| **FLUX.1-schnell-Turbo** | 图像 · 12.0B MMDiT + T5-XXL + CLIP-L | 2 步 Turbo 与 4 步 Fast Rectified-Flow 生成 |
+| **MiniMax-H3 (海螺 3.0) Turbo** | **电影音画视频** · 33.1B DiT（`50L`）+ Qwen3-VL-32B + `Sol-H3-VAE` + `BigVGAN` `32 kHz` | 24 fps 画面 + 同步 `32 kHz` 立体声直出（`Fast 4 步 v1.3` / `Exact 8 步 v1.2`），100% Full Attention，通道切分 GPU + ANE 并发，零 Swap 32B 流式文本编码 |
 | **LLM SwiGLU Prefill（SDK）** | 任意 MLX SwiGLU 层 | 即插即用 `HetLLMPrefillBlock`（提速 `1.77×–4.01×`，`cos > 0.99996`） |
 
 本地 Hugging Face Hub 缓存或自定义模型目录中的已有权重会自动识别，无需重复下载。
@@ -92,19 +94,19 @@ make install
 make calibrate
 make doctor
 
-# 3. 下载模型权重（Z-Image-Turbo / Qwen-Image-2.1-Turbo / FLUX.1-schnell-8bit）
+# 3. 下载模型权重（生图模型或 MiniMax-H3 33.1B 电影音画视频模型）
 source .venv/bin/activate
-HF_HUB_DISABLE_XET=1 huggingface-cli download mflux-community/z-image-turbo-mflux-q8 \
-  --local-dir models/z-image-turbo-mflux-q8
-HF_HUB_DISABLE_XET=1 huggingface-cli download OsaurusAI/Qwen-Image-2.1-Turbo-mflux-8bit \
-  --local-dir models/Qwen-Image-2.1-Turbo-mflux-8bit
+mlx-het-turbo download-model --model z-image-turbo
+mlx-het-turbo download-model --model qwen-image-2.1-turbo
+mlx-het-turbo download-model --model minimax-h3-turbo
 
 # 4. 编译本地 INT8 CoreML ANE 缓存（M4+ 自动 MIL / M1–M3 自动 NNv7）
 make export-ane
 
 # 5. 启动桌面应用、Web 工作台或运行基准测试
-make app            # 编译并打开 MLX Het Turbo.app
-make serve-zimage   # 常驻 Web 工作台 + OpenAI API（http://127.0.0.1:8088）
+make app            # 编译并打开 MLX Het Turbo.app（生图 + 编辑 + 音画视频）
+make serve-zimage   # 常驻生图 Web 工作台 + OpenAI API（http://127.0.0.1:8088）
+make serve-minimax  # 常驻 MiniMax-H3 电影音画视频工作台 + /v1/videos/generations
 make bench          # COLD/WARM 生图基准 + vm_stat 零 Swap 检查
 make bench-prefill  # GPU + ANE 长上下文 LLM SwiGLU Prefill 基准
 make test           # 单元、SDK、API、MCP 与 CLI 测试套件
@@ -156,15 +158,28 @@ make test           # 单元、SDK、API、MCP 与 CLI 测试套件
 
 *注：10 位尾数 `FP16` VAE 对标全精度 `FP32` 达 `52.31–61.3 dB PSNR / 0.9989–0.9998 SSIM`，M3 Max 全分辨率 `0` Swap 换出。*
 
-### 4. 不同内存规格自适应档位（`16 GB – 512 GB` · `M1–M6+`）
+### 4. 电影级音画视频（`MiniMax-H3 33.1B` · `960×544`、`73 帧 = 3.04s @ 24 fps` + `32 kHz` 立体声）
 
-启动时自动检测内存大小和芯片微架构，切换对应策略：
+在 **36 GB Apple M3 Max** 真机上全程保持 **100% Full Attention**（不做注意力剪枝或画质妥协），结合 4 层 NVMe `Qwen3-VL-32B` 流式编码、`Fast-Q8→BF16` GPU + `16c ANE` 通道切分真并发（`50L`）与 `BigVGAN` `32 kHz` 立体声合成：
 
-| 统一内存规格 | 代表机型（`M1–M6+`） | 自动调度的计算策略 | 扩展特性 |
+| 方案 | 步数 | DiT 耗时 | 视频 VAE（`Sol-H3` vs `36L`） | 端到端总耗时 | 内核 Swap 换出 | 相对基线加速比 |
+|---|---:|---:|---:|---:|---:|---:|
+| 基线（`8step_v1.2`，36L VAE，串行） | 8 | `724.7 s` | `86.0 s` | `859.7 s`（`14m 20s`） | `656,796` | `1.00×` |
+| **`mlx-het-turbo` Exact**（`8step_v1.2` + `Sol-H3-VAE` + GPU/ANE 真并发） | 8 | `574.9 s`（`67–72 s/步`） | **`22.2 s`**（`3.88×`） | **`644.2 s`（`10m 44s`）** | **`35,600`**（`-18.4×`） | **`1.34×`** *（无损原汁原味）* |
+| **`mlx-het-turbo` Fast**（`4step_v1.3` + `Sol-H3-VAE` + GPU/ANE 真并发，热态） | 4 | **`~288 s`**（`69.7–74.7 s/步`） | **`21.8 s`**（`3.94×`） | **`~353 s`（`~5m 53s`）** | 极低 | **`2.44×`** |
+
+*首次运行全新编译的 4 步 ANE 缓存会包含一次性的 macOS `aned` E5RT 编译耗时（约 `101 s`，首次冷跑 `454.2 s` → 后续热态 `~353 s`）；`BigVGAN` `32 kHz` 立体声音频解码约 `1.8 s`。*
+
+### 5. 跨芯片与内存规格闭式自适应（`16 GB – 512 GB` · `M1–M6+ Ultra`）
+
+启动时由 `detect_chip_profile()`、`calibrate_host_silicon()` 与 `select_video_het_policy()` 依据本机实测算力与内存预算闭式求解最优均衡（`solve_video_nash_ratios`），面向未来更强芯片自动全速拉满，无需手工改参：
+
+| 芯片与统一内存档位 | 代表机型（`M1–M6+`） | 生图 DiT 自动策略 | 电影音画视频（`MiniMax-H3 33.1B`）自动策略 |
 |---|---|---|---|
-| **16 GB – 24 GB** | Mac mini（`M1–M4`）、MacBook Air（`M1–M5`） | 4 层滑动窗口 NVMe 文本流 + `Packed Q8` DiT（`24 GB M5+` 自动启用 NAX `Dense BF16`）+ 紧凑 `win=2..3` IOSurface ANE + 纯 NHWC FP16 VAE | 峰值内存从 `21–28 GB` 压至 `8.5–12.8 GB`；M4 由 38 TOPS MIL ANE 承担 `83–86%` 计算，M5 在 8 核 GPU-NAX（`11.9 TF`）与 MIL ANE（`16.5 TF`）间动态均衡 |
-| **32 GB – 48 GB** | MacBook Pro / Mac Studio（Pro / Max）、M6 基础版（`32 GB`） | 4 层滑动窗口 NVMe 文本流 + 全量 `Dense BF16` DiT + 环形预取 IOSurface ANE（M6 自动激活双 16 核双流并发） | 释放文本编码器 `4.3–8.8 GB` 空间，跑满 `simdgroup_matrix` / NAX BF16 与单/双集群 ANE 并发 |
-| **64 GB – 512 GB** | Mac Studio / Mac Pro（`M1–M6 Ultra`、`64 GB+ Max`） | 文本编码器全常驻（`< 0.1 s` 冷响应）+ 全量 `Dense BF16` DiT + 30/32 层全常驻 ANE 池（`win=30/32`）+ 10 GB Metal 缓冲池 | `Dense BF16` / NAX 随 40–80+ GPU 核心线性扩展，全常驻 ANE 池零轮换开销 |
+| **16 GB – 24 GB** | Mac mini（`M1–M4`）、MacBook Air（`M1–M5`） | 4 层 NVMe 文本流 + `Packed Q8` DiT（`24 GB M5+` 启用 NAX `Dense BF16`）+ `win=2..3` ANE + FP16 VAE（`8.5–12.8 GB` 峰值，`0` Swap） | 4 层 NVMe `Qwen3-VL-32B` 流式编码 + `Fast-Q8` DiT（`<=16 GB M1–M3` 启用 SSD 滑动窗）+ M4 38-TOPS MIL ANE `85%` 分担（`win=2`） |
+| **32 GB – 48 GB** | MacBook Pro / Mac Studio（`M1–M4 Pro/Max`、`M5 Pro 48G`） | 4 层 NVMe 文本流 + `Dense BF16` DiT + 环形预取 ANE（`win=3..8`） | 4 层 NVMe `Qwen3-VL-32B` 流式编码 + `Fast-Q8`（`48 GB M5+` 自动切换 `GPU-NAX BF16`）+ 通道切分 GPU/ANE 真并发（`win=3`） |
+| **64 GB – 128 GB** | **M5 Max（`64–128 GB`）**、**M6 Max（`64–128 GB`）** | 文本编码器全常驻 + `Dense BF16` GPU-NAX + `30/32L` 全常驻 ANE 池 | **`GPU-NAX BF16` + 50 层全常驻 ANE 池（`win=50`）** + M6 自动启用 `32c` 双 ANE 双流 tile 并发 |
+| **192 GB – 512 GB** | **M5 Ultra（`192 GB+`）**、**M6 Ultra（`256–512 GB`）**、**M7+ Ultra** | 全栈常驻 + 双槽 ANE + 10 GB Metal 缓冲池 | **`Qwen3-VL-32B` 全常驻 + `GPU-NAX BF16` + `32c/64c` 双 ANE 双流并发（`win=50`）**；若未来 GPU-NAX 算力超过有效 ANE `>= 8×`，自动切换 **纯 GPU-NAX 旁路** |
 
 ### 实机出图样例
 
@@ -188,15 +203,15 @@ make test           # 单元、SDK、API、MCP 与 CLI 测试套件
 
 ```mermaid
 flowchart TD
-    UI["macOS 桌面应用 · Web 工作台 · OpenAI API · MCP · ComfyUI · Python SDK"]
-    ENG["ResidentEngine + 4 秒 Auto-Nash 本机标定"]
-    TXT["阶段 1：4 层 NVMe 顺序文本流 (MADV_SEQUENTIAL · 零磁盘写入 · 去噪前完全释放)"]
-    DIT["阶段 2：DiT / LLM 异构同帧切分"]
+    UI["macOS Swift 6 应用 (生图 · 编辑 · AVKit 视频) · Web 工作台 · OpenAI 图/视接口 · 8 工具 MCP · ComfyUI · SDK"]
+    ENG["ResidentEngine + BaseMediaAdapter + 闭式 Auto-Nash 硬件规划器 (M1–M6+ Ultra)"]
+    TXT["阶段 1：4 层 NVMe 顺序文本流 (Qwen3-4B / Qwen3-VL-32B · MADV_SEQUENTIAL · 零磁盘写入)"]
+    DIT["阶段 2：Token 切分图像/LLM & 通道切分 50L 视频 DiT"]
     subgraph UMA["统一内存零拷贝 (UMA)"]
-        GPU["Metal GPU / MLX (Dense BF16 / NAX / Packed Q8 · 前缀切片)"]
-        ANE["CoreML ANE / Swift 桥接层 (IOSurface + DLPack · M4+ MIL / M1–M3 NNv7 · 后缀切片)"]
+        GPU["Metal GPU / MLX (Dense BF16 / GPU-NAX / Fast-Q8 · 前缀 / GPU 通道)"]
+        ANE["CoreML ANE / Swift 桥接层 (IOSurface + DLPack · 单流或 32c/64c 双 ANE 双流)"]
     end
-    VAE["阶段 3：纯 NHWC FP16 VAE 解码 (齐次尺度等变 α=2^-5 · 61.3 dB PSNR)"]
+    VAE["阶段 3：纯 NHWC FP16 图像 VAE (α=2^-5 · 61.3 dB) & Sol-H3-VAE + BigVGAN 32 kHz 立体声"]
 
     UI --> ENG --> TXT --> DIT
     DIT --> GPU
@@ -242,13 +257,13 @@ flowchart TD
 
 ## 生态集成与 Python SDK
 
-### OpenAI 兼容接口
+### OpenAI 兼容生图与视频接口
 对接 Open WebUI、Cherry Studio、LobeChat 与 `openai` SDK：
-- **Base URL：** `http://127.0.0.1:8088/v1`（`GET /v1/models` · `POST /v1/images/generations` · `/api/hardware` · `/api/calibrate`）
+- **Base URL：** `http://127.0.0.1:8088/v1`（`GET /v1/models` · `POST /v1/images/generations` · `POST /v1/videos/generations` · `POST /api/generate/video` · `/api/hardware` · `/api/calibrate`）
 - **API Key：** `local-no-key-needed`
 
 ### 原生 stdio MCP Server（Claude Code、Cursor、Codex、Antigravity）
-提供 6 个工具：`list_image_models`、`generate_local_image`、`get_hardware_telemetry`、`calibrate_apple_silicon`、`unload_model`、`list_recent_images`。
+提供 8 个工具：`list_image_models`、`generate_local_image`、`edit_local_image`、`generate_local_video`、`get_hardware_telemetry`、`calibrate_apple_silicon`、`unload_model`、`list_recent_images`。
 
 ```json
 {
@@ -265,9 +280,10 @@ flowchart TD
 将 [`integrations/comfyui_mlx_het_turbo`](integrations/comfyui_mlx_het_turbo/README.md) 软链接或复制到 `ComfyUI/custom_nodes/`，即可在工作流中使用 `MLXHetTurboGenerate` 和 `MLXHetTurboStatus`。
 
 ### Python SDK（`mlx_het_turbo.core`）
-- `detect_chip_profile()` — 检测 `M1–M6+` 架构、Metal 4 NAX、CoreML MIL 偏好与 M6 双 ANE。
-- `calibrate_host_silicon()` — 运行 4 秒 Auto-Nash 标定并写入 `~/.cache/mlx-het-turbo/chip_profile.json`。
-- `HetANEPool` — 单流与 M6 双流零拷贝 `IOSurface` + DLPack CoreML ANE 执行池。
+- `detect_chip_profile()` — 检测 `M1–M6+` 架构、Metal 4 NAX、CoreML MIL 偏好与 `32c/64c` 双 ANE（`Ultra` 与 `M6+`）。
+- `calibrate_host_silicon()` — 运行 4 秒 Auto-Nash 标定并写入 `~/.cache/mlx-het-turbo/chip_profile.json`（`schema_version=2`，同时给出图像与视频纳什配比）。
+- `select_video_het_policy()` — 闭式视频 DiT 硬件执行规划器（`GPU-NAX BF16`、`Fast-Q8`、双 ANE 双流并发、`50L` 全常驻与纯 GPU-NAX 旁路）。
+- `HetANEPool` — 单流与双 ANE 双流零拷贝 `IOSurface` + DLPack CoreML ANE 执行池。
 - `HetLoRAOverlay` — 零重编译 GPU 残差 LoRA 叠加（误差 `< 1e-4`，支持 `.safetensors`）。
 - `HetLLMPrefillBlock` — 即插即用的 MLX 长上下文 LLM SwiGLU Prefill 加速器。
 

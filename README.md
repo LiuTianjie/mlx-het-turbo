@@ -2,7 +2,7 @@
 
 # mlx-het-turbo
 
-**Run Apple Silicon's GPU and Neural Engine together for local image generation and LLM prefill (`M1–M6+`)**
+**Run Apple Silicon's GPU and Neural Engine together for local image generation, editing, cinema audio-video (`MiniMax-H3 33.1B`), and LLM prefill (`M1–M6+`)**
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [Key Findings](#key-findings) · [Quick Start](#quick-start) · [Benchmarks](#benchmarks) · [How It Works](#how-it-works) · [Paper (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [Blog](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max)
 
@@ -16,19 +16,20 @@
 
 ---
 
-Most MLX and diffusion tools on macOS run exclusively on the GPU. The 16-core Apple Neural Engine (ANE) sits unused the whole time, and on 16 GB Macs keeping a 4–9 GB text encoder resident next to a 6B–7B diffusion model pushes macOS straight into heavy SSD swapping.
+Most MLX, diffusion, and video tools on macOS run exclusively on the GPU. The 16-to-64-core Apple Neural Engine (ANE) sits unused the whole time, and on 16–36 GB Macs keeping a 4–32B text encoder resident next to a 6B–33B diffusion model pushes macOS straight into heavy SSD swapping.
 
-`mlx-het-turbo` splits each heavy layer across the **Metal GPU and CoreML ANE in parallel** over zero-copy unified memory, **streams the text encoder from SSD on demand** with zero disk writes, and fixes FP16 VAE overflow without losing quality. It includes a native macOS app, local Web UI, OpenAI-compatible API, MCP server, ComfyUI nodes, and a Python SDK that also accelerates long-context LLM prefill.
+`mlx-het-turbo` splits each heavy DiT and LLM layer across the **Metal GPU and CoreML ANE in parallel** over zero-copy unified memory, **streams giant text encoders (up to Qwen3-VL-32B) from NVMe SSD on demand** with zero disk writes, solves closed-form Auto-Nash schedules across **`M1–M6+` (including M5/M6 Ultra Dual-ANE & Metal 4 GPU-NAX)**, and fixes FP16 VAE overflow without losing quality. It ships as one cohesive local creative studio: a native Swift 6 macOS app (`AVKit` video + image + mask editing), Web Studio, OpenAI-compatible Image & Video API, 8-tool MCP server, ComfyUI nodes, and Python SDK.
 
 ### Headline Results
 
-All numbers are measured live on real hardware against unmodified stock `mflux` (or GPU-only MLX for LLM prefill) on the same Mac:
+All numbers are measured live on real hardware against unmodified stock `mflux`, GPU-only MLX (for LLM prefill), or the unoptimized full-VAE baseline (for MiniMax-H3 33.1B) on the same Mac:
 
-| Workload & Machine | Baseline (`mflux` / GPU-only) | `mlx-het-turbo` | Key Result |
+| Workload & Machine | Baseline | `mlx-het-turbo` | Key Result |
 |---|---:|---:|---|
 | **M5 MacBook Air (`16 GB`, fanless)** · Z-Image `768²` | `30.15 s` | **`10.22 s`** (`2.95×`) | 14% faster than a 36 GB 30-core M3 Max (`11.90 s`) |
 | **M4 Mac mini (`16 GB`)** · Z-Image `768²` | `~58.4 s` (`1.24M` swapouts) | **`16.66 s`** (`3.47×`) | **`0` swapouts**, `10.27 GB` peak RAM |
 | **M3 Max (`36 GB`)** · Qwen-Image-2.1 `512²` | `71.70 s` | **`7.19 s`** Fast / **`13.83 s`** Exact | **`9.97×`** / **`5.18×`** (`0.995` SSIM in Exact) |
+| **M3 Max (`36 GB`)** · **MiniMax-H3 `33.1B`** `960×544` (`3.0s` 24fps + `32 kHz` audio) | `14m 20s` (`859.7 s`, `657K` swapouts) | **`~5m 53s`** Fast (`4s` v1.3) / **`10m 44s`** Exact (`8s` v1.2) | **`2.44×`** / **`1.34×`**, 100% Full Attention, `Sol-H3-VAE` `21.8 s` (`3.9×`) |
 | **M4 Mac mini (`16 GB`)** · LLM Prefill (`L=2048`) | `132.77 ms` | **`33.10 ms`** (`4.01×`) | `14.60 TFLOPS`, `cos = 0.999984` |
 | **M5 MacBook Air (`16 GB`)** · LLM Prefill (`L=2048`) | `49.45 ms` | **`26.80 ms`** (`1.84×`) | `18.03 TFLOPS` (`19.03 TF` peak), `cos = 0.999986` |
 
@@ -59,21 +60,22 @@ All numbers are measured live on real hardware against unmodified stock `mflux` 
 
 | Interface | Use Case | Command |
 |---|---|---|
-| **Native macOS App** (`MLX Het Turbo.app`) | Desktop studio, gallery, and live Mach VM memory + GPU/ANE telemetry (SwiftUI, light/dark, zero external deps) | `make app` |
-| **Web Studio & OpenAI API** | Browser UI (`http://127.0.0.1:8088`) and `/v1/images/generations` for Open WebUI, Cherry Studio, LobeChat, or `openai` SDK | `make serve-zimage` |
-| **stdio MCP Server** | 6 tools for Claude Code, Cursor, Codex, and Antigravity (`generate_local_image`, telemetry, calibration, etc.) | `mlx-het-turbo mcp` |
+| **Native macOS App** (`MLX Het Turbo.app`) | Desktop studio for Image, Mask Edit & Cinema Audio-Video (`AVKit`), Gallery, and live Mach VM + GPU/ANE Auto-Nash telemetry (Swift 6, light/dark, zero external deps) | `make app` |
+| **Web Studio & OpenAI API** | Browser UI (`http://127.0.0.1:8088`) and `/v1/images/generations` + `/v1/videos/generations` for Open WebUI, Cherry Studio, LobeChat, or `openai` SDK | `make serve-zimage` / `make serve-minimax` |
+| **stdio MCP Server** | 8 tools for Claude Code, Cursor, Codex, and Antigravity (`generate_local_image`, `edit_local_image`, `generate_local_video`, telemetry, calibration, etc.) | `mlx-het-turbo mcp` |
 | **ComfyUI Custom Nodes** | `MLXHetTurboGenerate` and `MLXHetTurboStatus` with zero extra packages inside ComfyUI | Symlink `integrations/comfyui_mlx_het_turbo` |
-| **Python SDK** (`mlx_het_turbo.core`) | Reusable `HetANEPool`, `HetLLMPrefillBlock`, zero-recompile `HetLoRAOverlay`, and Auto-Nash calibrator | `import mlx_het_turbo.core` |
+| **Python SDK** (`mlx_het_turbo.core`) | Reusable `HetANEPool`, `select_video_het_policy`, `ChannelShardedVideoFFN`, `HetLLMPrefillBlock`, zero-recompile `HetLoRAOverlay`, and Auto-Nash calibrator | `import mlx_het_turbo.core` |
 
 *(A lightweight menu bar app is also available via `make menubar`.)*
 
 ### Supported Models & Workloads
 
-| Model / Workload | Size | Notes |
+| Model / Workload | Modality & Size | Notes |
 |---|---|---|
-| **Z-Image-Turbo** | 6.0B DiT + Qwen3-4B | Fast bilingual generation (`512²–1024²`), full GPU + ANE co-execution |
-| **Qwen-Image-2.1-Turbo** | 7.0B DiT + Qwen3-VL | Photorealism & Chinese/English text rendering, GPU + ANE + `α = 2⁻⁵` FP16 VAE |
-| **FLUX.1-schnell-Turbo** | 12.0B MMDiT + T5-XXL + CLIP-L | 2-step Turbo and 4-step Fast rectified-flow generation |
+| **Z-Image-Turbo** | Image · 6.0B DiT + Qwen3-4B | Fast bilingual generation (`512²–1024²`), full GPU + ANE co-execution |
+| **Qwen-Image-2.1-Turbo** | Image & Mask Edit · 7.0B DiT + Qwen3-VL | Photorealism, Chinese/English typography & mask-guided editing, GPU + ANE + `α = 2⁻⁵` FP16 VAE |
+| **FLUX.1-schnell-Turbo** | Image · 12.0B MMDiT + T5-XXL + CLIP-L | 2-step Turbo and 4-step Fast rectified-flow generation |
+| **MiniMax-H3 (Hailuo 3.0) Turbo** | **Cinema Audio-Video** · 33.1B DiT (`50L`) + Qwen3-VL-32B + `Sol-H3-VAE` + `BigVGAN` `32 kHz` | Joint 24 fps video + synchronized `32 kHz` stereo sound (`Fast 4-step v1.3` / `Exact 8-step v1.2`), 100% Full Attention, Channel-Sharded GPU + ANE, zero-swap 32B NVMe text streaming |
 | **LLM SwiGLU Prefill (SDK)** | Any MLX SwiGLU layer | Drop-in `HetLLMPrefillBlock` (`1.77×–4.01×` faster, `cos > 0.99996`) |
 
 Existing weights in your local Hugging Face Hub cache or custom model directories are discovered automatically.
@@ -92,19 +94,19 @@ make install
 make calibrate
 make doctor
 
-# 3. Download checkpoints (Z-Image-Turbo, Qwen-Image-2.1-Turbo, or FLUX.1-schnell-8bit)
+# 3. Download checkpoints (Image models or MiniMax-H3 33.1B Cinema Audio-Video)
 source .venv/bin/activate
-HF_HUB_DISABLE_XET=1 huggingface-cli download mflux-community/z-image-turbo-mflux-q8 \
-  --local-dir models/z-image-turbo-mflux-q8
-HF_HUB_DISABLE_XET=1 huggingface-cli download OsaurusAI/Qwen-Image-2.1-Turbo-mflux-8bit \
-  --local-dir models/Qwen-Image-2.1-Turbo-mflux-8bit
+mlx-het-turbo download-model --model z-image-turbo
+mlx-het-turbo download-model --model qwen-image-2.1-turbo
+mlx-het-turbo download-model --model minimax-h3-turbo
 
 # 4. Compile local INT8 CoreML ANE caches (MIL on M4+ / NNv7 on M1–M3)
 make export-ane
 
 # 5. Launch the macOS app, web studio, or benchmarks
-make app            # Build & open MLX Het Turbo.app
-make serve-zimage   # Resident Web Studio + OpenAI API (http://127.0.0.1:8088)
+make app            # Build & open MLX Het Turbo.app (Image + Edit + Cinema Video)
+make serve-zimage   # Resident Image Studio + OpenAI API (http://127.0.0.1:8088)
+make serve-minimax  # Resident MiniMax-H3 Cinema Audio-Video Studio + /v1/videos/generations
 make bench          # COLD/WARM diffusion benchmark + vm_stat zero-swap check
 make bench-prefill  # GPU + ANE long-context LLM SwiGLU prefill benchmark
 make test           # Unit, SDK, API, MCP & CLI test suite
@@ -156,15 +158,28 @@ Homebrew formula (`packaging/homebrew/mlx-het-turbo.rb`) and standalone installe
 
 *Note: Against full `FP32` VAE, the 10-bit-mantissa `FP16` VAE achieves `52.31–61.3 dB PSNR / 0.9989–0.9998 SSIM`, with `0` kernel swapouts across all M3 Max runs.*
 
-### 4. Auto-Scaling Across Memory Tiers (`16 GB – 512 GB`, `M1–M6+`)
+### 4. Cinema Audio-Video (`MiniMax-H3 33.1B` · `960×544`, `73f = 3.04s` @ `24 fps` + `32 kHz` Stereo)
 
-At startup, the engine inspects unified memory and hardware features to pick the right execution profile automatically:
+Measured live on a **36 GB Apple M3 Max** with **100% Full Attention** (no attention pruning or quality shortcuts), 4-layer NVMe `Qwen3-VL-32B` streaming, `Fast-Q8→BF16` GPU + `16c ANE` concurrent Channel-Sharded DiT (`50L`), and `BigVGAN` `32 kHz` stereo audio synthesis:
 
-| Memory Tier | Representative Macs (`M1–M6+`) | Automatic Execution Profile | Scaling Behavior |
+| Configuration | Steps | DiT Time | Video VAE (`Sol-H3` vs `36L`) | Total Time | Kernel Swapouts | Speedup vs Baseline |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline (`8step_v1.2`, 36L VAE, sequential) | 8 | `724.7 s` | `86.0 s` | `859.7 s` (`14m 20s`) | `656,796` | `1.00×` |
+| **`mlx-het-turbo` Exact** (`8step_v1.2` + `Sol-H3-VAE` + Concurrent GPU/ANE) | 8 | `574.9 s` (`67–72 s/step`) | **`22.2 s`** (`3.88×`) | **`644.2 s` (`10m 44s`)** | **`35,600`** (`-18.4×`) | **`1.34×`** *(lossless)* |
+| **`mlx-het-turbo` Fast** (`4step_v1.3` + `Sol-H3-VAE` + Concurrent GPU/ANE, warm) | 4 | **`~288 s`** (`69.7–74.7 s/step`) | **`21.8 s`** (`3.94×`) | **`~353 s` (`~5m 53s`)** | Low | **`2.44×`** |
+
+*First-ever cold run of a newly compiled 4-step ANE shard set adds `~101 s` of one-time macOS `aned` E5RT compilation (`454.2 s` cold → `~353 s` warm thereafter). Audio `BigVGAN` `32 kHz` stereo synthesis takes `1.8 s`.*
+
+### 5. Closed-Form Auto-Scaling Across Chips & Memory Tiers (`16 GB – 512 GB`, `M1–M6+ Ultra`)
+
+At startup, `detect_chip_profile()`, `calibrate_host_silicon()`, and `select_video_het_policy()` solve a closed-form roofline + memory-budget equilibrium (`solve_video_nash_ratios`) — so newer, wider Apple Silicon chips scale automatically with zero manual tuning:
+
+| Silicon & Memory Tier | Representative Macs (`M1–M6+`) | Image DiT Profile | Cinema Video (`MiniMax-H3 33.1B`) Profile |
 |---|---|---|---|
-| **16 GB – 24 GB** | Mac mini (`M1–M4`), MacBook Air (`M1–M5`) | 4-Layer NVMe Text Stream + `Packed Q8` DiT (or NAX `Dense BF16` on `24 GB M5+`) + Compact `win=2..3` IOSurface ANE + Pure-NHWC FP16 VAE | Cuts working memory from `21–28 GB` to `8.5–12.8 GB` and avoids swap stalls; M4 routes `83–86%` to 38-TOPS MIL ANE, while M5 splits across 8c GPU-NAX (`11.9 TF`) + MIL ANE (`16.5 TF`) |
-| **32 GB – 48 GB** | MacBook Pro / Mac Studio (`Pro / Max`), M6 Base (`32 GB`) | 4-Layer NVMe Text Stream + Full `Dense BF16` DiT + Ring-Prefetched IOSurface ANE (Dual-Slot on M6 Dual 16c ANE) | Frees `4.3–8.8 GB` from the idle text encoder so `simdgroup_matrix` / NAX BF16 runs alongside single- or dual-cluster ANE |
-| **64 GB – 512 GB** | Mac Studio / Mac Pro (`M1–M6 Ultra`, `64 GB+ Max`) | Resident Text Encoder (`< 0.1 s` cold) + Full `Dense BF16` DiT + Full 30/32-Layer Resident ANE Pool (`win=30/32`) + 10 GB Metal Pool | Scales `Dense BF16` / NAX across 40–80+ GPU cores with zero `MLModel` ring-load overhead |
+| **16 GB – 24 GB** | Mac mini (`M1–M4`), MacBook Air (`M1–M5`) | 4-Layer NVMe Text Stream + `Packed Q8` DiT (`Dense BF16` on `24 GB M5+`) + `win=2..3` ANE + FP16 VAE (`8.5–12.8 GB` peak, `0` swap) | 4-Layer NVMe `Qwen3-VL-32B` Stream + `Fast-Q8` DiT (SSD-streamed on `<=16 GB M1–M3`) + MIL ANE `85%` offload on M4 (`win=2`) |
+| **32 GB – 48 GB** | MacBook Pro / Mac Studio (`M1–M4 Pro/Max`, `M5 Pro 48G`) | 4-Layer NVMe Text Stream + `Dense BF16` DiT + Ring ANE (`win=3..8`) | 4-Layer NVMe `Qwen3-VL-32B` Stream + `Fast-Q8` (or `GPU-NAX BF16` on `48 GB M5+`) + Concurrent Channel-Sharded GPU/ANE (`win=3`) |
+| **64 GB – 128 GB** | **M5 Max (`64–128 GB`)**, **M6 Max (`64–128 GB`)** | Resident Text Encoder + `Dense BF16` GPU-NAX + Full `30/32L` Resident ANE Pool | **`GPU-NAX BF16` + Full `50L` Resident ANE Pool (`win=50`)** + Dual-ANE concurrent tile streaming on M6 (`32c`) |
+| **192 GB – 512 GB** | **M5 Ultra (`192 GB+`)**, **M6 Ultra (`256–512 GB`)**, **M7+ Ultra** | Fully Resident Stack + Dual-Slot ANE + 10 GB Metal Pool | **Resident `Qwen3-VL-32B` + `GPU-NAX BF16` + `32c/64c` Dual-ANE Concurrent Tile Streams (`win=50`)**; auto-switches to **Pure GPU-NAX Bypass** whenever measured GPU exceeds effective ANE by `>= 8×` |
 
 ### Sample Outputs
 
@@ -188,15 +203,15 @@ At startup, the engine inspects unified memory and hardware features to pick the
 
 ```mermaid
 flowchart TD
-    UI["macOS Desktop App · Web Studio · OpenAI API · MCP · ComfyUI · Python SDK"]
-    ENG["ResidentEngine + 4s Auto-Nash Calibrator"]
-    TXT["Stage 1: 4-Layer NVMe Text Stream (MADV_SEQUENTIAL · 0 B SSD Writes · Freed Before Denoising)"]
-    DIT["Stage 2: DiT / LLM Layer Partitioning"]
+    UI["macOS Swift 6 App (Image · Edit · AVKit Video) · Web Studio · OpenAI Image/Video API · 8-Tool MCP · ComfyUI · SDK"]
+    ENG["ResidentEngine + BaseMediaAdapter + Closed-Form Auto-Nash Planner (M1–M6+ Ultra)"]
+    TXT["Stage 1: 4-Layer NVMe Text Stream (Qwen3-4B / Qwen3-VL-32B · MADV_SEQUENTIAL · 0 B SSD Writes)"]
+    DIT["Stage 2: Token-Sharded Image/LLM & Channel-Sharded 50L Video DiT"]
     subgraph UMA["Zero-Copy Unified Memory (UMA)"]
-        GPU["Metal GPU via MLX (Dense BF16 / NAX / Packed Q8 · Prefix Slice)"]
-        ANE["CoreML ANE via Swift Bridge (IOSurface + DLPack · MIL on M4+ / NNv7 on M1–M3 · Suffix Slice)"]
+        GPU["Metal GPU via MLX (Dense BF16 / GPU-NAX / Fast-Q8 · Prefix / GPU Channels)"]
+        ANE["CoreML ANE via Swift Bridge (IOSurface + DLPack · Single or 32c/64c Dual-ANE Streams)"]
     end
-    VAE["Stage 3: Pure-NHWC FP16 VAE (Radix-2 α=2^-5 Scale Equivariance · 61.3 dB PSNR)"]
+    VAE["Stage 3: Pure-NHWC FP16 Image VAE (α=2^-5 · 61.3 dB) & Sol-H3-VAE + BigVGAN 32 kHz Stereo"]
 
     UI --> ENG --> TXT --> DIT
     DIT --> GPU
@@ -242,13 +257,13 @@ We also benchmarked and dropped 13 approaches that looked promising on paper but
 
 ## Integrations and Python SDK
 
-### OpenAI-Compatible API
+### OpenAI-Compatible Image & Video API
 Compatible with Open WebUI, Cherry Studio, LobeChat, and the `openai` SDK:
-- **Base URL:** `http://127.0.0.1:8088/v1` (`GET /v1/models` · `POST /v1/images/generations` · `/api/hardware` · `/api/calibrate`)
+- **Base URL:** `http://127.0.0.1:8088/v1` (`GET /v1/models` · `POST /v1/images/generations` · `POST /v1/videos/generations` · `POST /api/generate/video` · `/api/hardware` · `/api/calibrate`)
 - **API Key:** `local-no-key-needed`
 
 ### Native stdio MCP Server (Claude Code, Cursor, Codex, Antigravity)
-Provides 6 tools: `list_image_models`, `generate_local_image`, `get_hardware_telemetry`, `calibrate_apple_silicon`, `unload_model`, and `list_recent_images`.
+Provides 8 tools: `list_image_models`, `generate_local_image`, `edit_local_image`, `generate_local_video`, `get_hardware_telemetry`, `calibrate_apple_silicon`, `unload_model`, and `list_recent_images`.
 
 ```json
 {
@@ -265,8 +280,9 @@ Provides 6 tools: `list_image_models`, `generate_local_image`, `get_hardware_tel
 Symlink or copy [`integrations/comfyui_mlx_het_turbo`](integrations/comfyui_mlx_het_turbo/README.md) into `ComfyUI/custom_nodes/` for `MLXHetTurboGenerate` and `MLXHetTurboStatus`.
 
 ### Python SDK (`mlx_het_turbo.core`)
-- `detect_chip_profile()` — detects `M1–M6+` architecture, Metal 4 NAX, CoreML MIL support, and M6 Dual-ANE.
-- `calibrate_host_silicon()` — runs the 4-second Auto-Nash probe and writes `~/.cache/mlx-het-turbo/chip_profile.json`.
+- `detect_chip_profile()` — detects `M1–M6+` architecture, Metal 4 NAX, CoreML MIL support, and 32c/64c Dual-ANE (`Ultra` & `M6+`).
+- `calibrate_host_silicon()` — runs the 4-second Auto-Nash probe and writes `~/.cache/mlx-het-turbo/chip_profile.json` (`schema_version=2`, Image + Video ratios).
+- `select_video_het_policy()` — closed-form Video DiT execution planner (`GPU-NAX BF16`, `Fast-Q8`, `Dual-ANE` concurrent tile streaming, `50L` residency, and Pure GPU-NAX bypass).
 - `HetANEPool` — single- and dual-slot zero-copy `IOSurface` + DLPack CoreML ANE pool.
 - `HetLoRAOverlay` — zero-recompile GPU residual LoRA stacking (`< 1e-4` error, `.safetensors` compatible).
 - `HetLLMPrefillBlock` — drop-in GPU + ANE long-context SwiGLU prefill accelerator for MLX LLMs.
