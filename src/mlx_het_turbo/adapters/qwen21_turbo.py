@@ -31,6 +31,7 @@ from mlx_het_turbo.adapters.base import (
     StepTelemetry,
     resolve_model_dir,
 )
+from mlx_het_turbo.core.tuner import ensure_host_calibrated
 from mlx_het_turbo.optimizations.fast_text import FastQwen21TextEncoder
 from mlx_het_turbo.optimizations.memory import (
     configure_metal_memory,
@@ -42,6 +43,7 @@ from mlx_het_turbo.optimizations.qwen21_ane_ffn import (
     ANE_CACHE_SUBDIR,
     NUM_LAYERS as ANE_NUM_LAYERS,
     Qwen21HeterogeneousRunner,
+    export_qwen21_ane_cache,
     is_ane_cache_ready,
     select_qwen21_ane_slices,
 )
@@ -486,6 +488,32 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
                 f"Model directory not found at {expected}, MLX_HET_TURBO_MODELS_DIR, or Hugging Face Hub cache. "
                 f"Download {self.spec.hf_repo} into {expected} first."
             )
+
+        # One-click first-run auto-adaptation:
+        # 1) Compile CoreML INT8 ANE shards (MIL on M4+, NNv7 on M1–M3) BEFORE loading 14 GB MLX weights.
+        # 2) Run 4-second Auto-Nash silicon calibration once if `chip_profile.json` does not exist yet.
+        if (
+            self._use_ane_het is not False
+            and not is_ane_cache_ready(models_root, self._ane_layers)
+            and (model_dir / "transformer" / "model.safetensors.index.json").is_file()
+        ):
+            try:
+                if progress_cb:
+                    progress_cb("Compiling 32-layer CoreML ANE cache for your Apple Silicon (one-time)...")
+                export_qwen21_ane_cache(
+                    models_root,
+                    workers=4,
+                    progress_cb=(
+                        (lambda done, total, msg: progress_cb(f"Compiling ANE cache ({done}/{total}) — {msg}"))
+                        if progress_cb
+                        else None
+                    ),
+                )
+            except Exception as exc:
+                if progress_cb:
+                    progress_cb(f"ANE auto-compile skipped ({exc}); continuing on Metal GPU...")
+
+        ensure_host_calibrated(models_root=models_root, progress_cb=progress_cb)
 
         if progress_cb:
             progress_cb("Loading Qwen-Image-2.1-Turbo 8-bit weights...")

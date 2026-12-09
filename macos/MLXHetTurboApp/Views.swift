@@ -2418,30 +2418,78 @@ struct StudioView: View {
     }
 
     private var offlineEnginePromptBanner: some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(theme.ochre)
-                .frame(width: 6.5, height: 6.5)
+        Group {
+            if store.isBootstrappingRuntime {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(store.bootstrapStatusMessage.isEmpty ? store.L("正在一键配置本机异构环境…", "Setting up local Apple Silicon runtime...") : store.bootstrapStatusMessage)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(theme.inkPrimary)
+                            .lineLimit(1)
+                        Spacer()
+                        Text("\(Int(round(store.bootstrapProgress * 100)))%")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.terracotta)
+                    }
+                    ProgressTrackBar(fraction: store.bootstrapProgress, tint: theme.terracotta, theme: theme, height: 5)
+                }
+            } else if store.needsRuntimeBootstrap {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(theme.terracotta)
+                        .frame(width: 6.5, height: 6.5)
 
-            Text(
-                store.studioMode == .video
-                    ? store.L("本地推理引擎未启动，启动后可自由选择要加载的视频或生图模型", "Start the local engine, then pick which model to load")
-                    : store.L("本地推理引擎未启动，启动后可自由选择要加载的模型（不强占内存）", "Start the local engine — no model is preloaded until you choose")
-            )
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.inkSecondary)
-                .lineLimit(1)
+                    Text(
+                        store.L(
+                            "首次运行 · 一键为 \(store.effectiveChip.shortBadge) 部署 MLX + ANE 环境并自动标定最佳性能",
+                            "First run — one-click MLX + ANE setup & Auto-Nash calibration for \(store.effectiveChip.shortBadge)"
+                        )
+                    )
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.inkPrimary)
+                    .lineLimit(1)
 
-            Spacer()
+                    Spacer()
 
-            AtelierSecondaryButton(
-                title: store.isStartingServer ? store.L("正在启动…", "Starting...") : store.L("启动引擎", "Start Engine"),
-                symbol: "bolt.fill",
-                theme: theme,
-                disabled: store.isStartingServer,
-                compact: true
-            ) {
-                store.startServer()
+                    AtelierPrimaryButton(
+                        title: store.L("一键配置环境", "One-Click Setup"),
+                        symbol: "wand.and.stars",
+                        theme: theme,
+                        height: 30
+                    ) {
+                        store.bootstrapLocalRuntime()
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(theme.ochre)
+                        .frame(width: 6.5, height: 6.5)
+
+                    Text(
+                        store.studioMode == .video
+                            ? store.L("本地推理引擎未启动，启动后可自由选择要加载的视频或生图模型", "Start the local engine, then pick which model to load")
+                            : store.L("本地推理引擎未启动，启动后可自由选择要加载的模型（不强占内存）", "Start the local engine — no model is preloaded until you choose")
+                    )
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.inkSecondary)
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    AtelierSecondaryButton(
+                        title: store.isStartingServer ? store.L("正在启动…", "Starting...") : store.L("启动引擎", "Start Engine"),
+                        symbol: "bolt.fill",
+                        theme: theme,
+                        disabled: store.isStartingServer,
+                        compact: true
+                    ) {
+                        store.startServer()
+                    }
+                }
             }
         }
         .padding(.horizontal, 14)
@@ -2450,7 +2498,7 @@ struct StudioView: View {
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(theme.hairline, lineWidth: 0.8)
+                .strokeBorder(store.needsRuntimeBootstrap ? theme.terracotta.opacity(0.35) : theme.hairline, lineWidth: 0.85)
         )
     }
 
@@ -4541,6 +4589,21 @@ struct RuntimeView: View {
                     disabled: store.isStoppingServer
                 ) {
                     store.stopServer()
+                }
+            } else if store.isBootstrappingRuntime {
+                AtelierPrimaryButton(
+                    title: store.L("正在配置 \(Int(round(store.bootstrapProgress * 100)))%…", "Setting up \(Int(round(store.bootstrapProgress * 100)))%..."),
+                    symbol: "wand.and.stars",
+                    theme: theme,
+                    isBusy: true
+                ) {}
+            } else if store.needsRuntimeBootstrap {
+                AtelierPrimaryButton(
+                    title: store.L("一键配置本机环境", "One-Click Setup"),
+                    symbol: "wand.and.stars",
+                    theme: theme
+                ) {
+                    store.bootstrapLocalRuntime()
                 }
             } else {
                 AtelierPrimaryButton(

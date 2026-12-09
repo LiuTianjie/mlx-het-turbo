@@ -33,6 +33,7 @@ from mlx_het_turbo.adapters.base import (
     VideoDurationSpec,
     resolve_model_dir,
 )
+from mlx_het_turbo.core.tuner import ensure_host_calibrated
 from mlx_het_turbo.core.video_het import (
     MINIMAX_H3_SPEC,
     VideoHetPolicy,
@@ -139,6 +140,26 @@ MINIMAX_H3_ADAPTER_SPEC = ModelSpec(
             "lightx2v/Minimax-h3-Turbo",
             "minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16.safetensors",
             "loras/minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16.safetensors",
+        ),
+        (
+            "Qwen/Qwen3-VL-32B-Instruct",
+            "tokenizer.json",
+            "tokenizer/tokenizer.json",
+        ),
+        (
+            "Qwen/Qwen3-VL-32B-Instruct",
+            "tokenizer_config.json",
+            "tokenizer/tokenizer_config.json",
+        ),
+        (
+            "Qwen/Qwen3-VL-32B-Instruct",
+            "vocab.json",
+            "tokenizer/vocab.json",
+        ),
+        (
+            "Qwen/Qwen3-VL-32B-Instruct",
+            "merges.txt",
+            "tokenizer/merges.txt",
         ),
     ),
 )
@@ -280,6 +301,7 @@ class MiniMaxH3TurboAdapter(BaseMediaAdapter):
             raise FileNotFoundError(f"Missing MiniMax-H3 DiT checkpoint: {dit_path}")
 
         self._model_root = resolved
+        ensure_host_calibrated(models_root=models_root, progress_cb=progress_cb)
         self._policy = select_video_het_policy(MINIMAX_H3_SPEC)
         if progress_cb:
             progress_cb(f"Loading Qwen3-VL tokenizer & planning {self._policy.execution_mode}...")

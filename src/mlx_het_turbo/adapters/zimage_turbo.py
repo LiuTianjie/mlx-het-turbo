@@ -23,6 +23,7 @@ from mlx_het_turbo.adapters.base import (
     StepTelemetry,
     resolve_model_dir,
 )
+from mlx_het_turbo.core.tuner import ensure_host_calibrated
 from mlx_het_turbo.optimizations.fast_text import FastZImageTextEncoder
 from mlx_het_turbo.optimizations.memory import (
     configure_metal_memory,
@@ -35,6 +36,7 @@ from mlx_het_turbo.optimizations.taylorseer import SigmaTaylorSeer
 from mlx_het_turbo.optimizations.zimage_ane import (
     Z_ANE_CACHE_SUBDIR,
     ZImageFastHeterogeneousRunner,
+    export_zimage_ane_cache,
     is_zimage_ane_cache_ready,
     select_zimage_ane_slices,
 )
@@ -116,6 +118,32 @@ class ZImageTurboAdapter(BaseImageAdapter):
                 f"Model directory not found at {expected}, MLX_HET_TURBO_MODELS_DIR, or Hugging Face Hub cache. "
                 f"Download {self.spec.hf_repo} into {expected} first."
             )
+
+        # One-click first-run auto-adaptation:
+        # 1) Compile CoreML INT8 ANE shards (MIL on M4+, NNv7 on M1–M3) BEFORE heavy MLX weights occupy RAM.
+        # 2) Run 4-second Auto-Nash silicon calibration once if `chip_profile.json` does not exist yet.
+        if (
+            self._use_ane_het is not False
+            and not is_zimage_ane_cache_ready(models_root)
+            and (model_dir / "transformer" / "model.safetensors.index.json").is_file()
+        ):
+            try:
+                if progress_cb:
+                    progress_cb("Compiling 30-layer CoreML ANE cache for your Apple Silicon (one-time)...")
+                export_zimage_ane_cache(
+                    models_root,
+                    workers=4,
+                    progress_cb=(
+                        (lambda done, total, msg: progress_cb(f"Compiling ANE cache ({done}/{total}) — {msg}"))
+                        if progress_cb
+                        else None
+                    ),
+                )
+            except Exception as exc:
+                if progress_cb:
+                    progress_cb(f"ANE auto-compile skipped ({exc}); continuing on Metal GPU...")
+
+        ensure_host_calibrated(models_root=models_root, progress_cb=progress_cb)
 
         if progress_cb:
             progress_cb("Loading Z-Image-Turbo 8-bit weights...")

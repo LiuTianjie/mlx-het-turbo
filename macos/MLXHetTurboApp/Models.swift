@@ -1431,6 +1431,7 @@ enum LocalRepoDiscovery {
         candidates.append(URL(fileURLWithPath: fm.currentDirectoryPath))
         let home = fm.homeDirectoryForCurrentUser
         candidates.append(home.appendingPathComponent("mlx-het-turbo"))
+        candidates.append(managedRuntimeRoot())
         candidates.append(home.appendingPathComponent("Projects/mlx-het-turbo"))
         candidates.append(home.appendingPathComponent("Developer/mlx-het-turbo"))
         candidates.append(home.appendingPathComponent("code/mlx-het-turbo"))
@@ -1444,6 +1445,12 @@ enum LocalRepoDiscovery {
             }
         }
         return nil
+    }
+
+    /// Standard user-writable managed runtime workspace for standalone DMG users (no manual git clone needed).
+    static func managedRuntimeRoot() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/MLXHetTurbo/workspace", isDirectory: true)
     }
 
     static func chipProfileURL() -> URL {

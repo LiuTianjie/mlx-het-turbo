@@ -16,6 +16,7 @@ from mlx_het_turbo.core.runtime import HetANEPool
 from mlx_het_turbo.core.tuner import (
     AutoNashProfile,
     calibrate_host_silicon,
+    ensure_host_calibrated,
     load_calibrated_profile,
     profile_cache_path,
     solve_nash_ratios,
@@ -77,6 +78,7 @@ __all__ = [
     "convrot_hadamard_matrix",
     "decode_3d_vae_temporal_tiled",
     "detect_chip_profile",
+    "ensure_host_calibrated",
     "fast_video_linear",
     "load_calibrated_profile",
     "load_video_ane_manifest",

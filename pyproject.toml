@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mlx-het-turbo"
-version = "0.5.1"
+version = "0.5.2"
 authors = [{ name = "Tao Liu", email = "liu28719976@gmail.com" }]
 description = "Apple Silicon (M1–M6+) MLX Metal + CoreML ANE heterogeneous AI inference toolkit with Auto-Nash calibration, zero-copy IOSurface runtime, and native macOS Studio."
 readme = "README.md"
@@ -19,6 +19,7 @@ dependencies = [
     "pillow>=10.0.0",
     "numpy>=2.0.0",
     "huggingface-hub>=1.0.0",
+    "imageio-ffmpeg>=0.5.1",
 ]
 
 [project.optional-dependencies]

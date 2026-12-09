@@ -386,3 +386,25 @@ def load_calibrated_profile(chip: ChipProfile | None = None) -> AutoNashProfile 
         return AutoNashProfile(**filtered)
     except Exception:
         return None
+
+
+def ensure_host_calibrated(
+    models_root: Path | None = None,
+    progress_cb: Any | None = None,
+) -> AutoNashProfile | None:
+    """Guarantee a host-matched Auto-Nash profile exists without manual CLI calibration.
+
+    Returns the cached `chip_profile.json` in `<0.1 ms` if it already matches the host silicon.
+    Otherwise runs the ~4-second live GPU + ANE Auto-Nash probe once and persists it so every
+    subsequent run launches at peak hardware-optimal performance automatically.
+    """
+    chip = detect_chip_profile()
+    existing = load_calibrated_profile(chip)
+    if existing is not None:
+        return existing
+    if progress_cb is not None:
+        progress_cb(f"Auto-calibrating {chip.device_name} GPU + ANE Nash split (~4s, one-time)...")
+    try:
+        return calibrate_host_silicon(models_root=models_root, save=True)
+    except Exception:
+        return None

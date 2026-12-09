@@ -50,6 +50,9 @@ final class EngineStore: ObservableObject {
     @Published var isServerOnline: Bool = false
     @Published var isStartingServer: Bool = false
     @Published var isStoppingServer: Bool = false
+    @Published var isBootstrappingRuntime: Bool = false
+    @Published var bootstrapProgress: Double = 0.0
+    @Published var bootstrapStatusMessage: String = ""
     @Published var isCalibrating: Bool = false
     @Published var isMutatingModel: Bool = false
     @Published var serverStatus: ServerStatusResponse = ServerStatusResponse()
@@ -216,7 +219,40 @@ final class EngineStore: ObservableObject {
         if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
             return ver
         }
-        return "0.5.1"
+        return "0.5.2"
+    }
+
+    var needsRuntimeBootstrap: Bool {
+        repoRoot == nil || resolveCLIBinary() == nil
+    }
+
+    /// Ensures macOS GUI child processes always inherit Homebrew/uv/local PATHs (Finder strips them!).
+    static func enrichedEnvironment(customModelsDir: String? = nil) -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let extraPaths = [
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "\(home)/.local/bin",
+            "\(home)/.cargo/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin"
+        ]
+        let existing = env["PATH"] ?? ""
+        let merged = (extraPaths + existing.split(separator: ":").map(String.init))
+            .reduce(into: [String]()) { acc, item in
+                if !item.isEmpty && !acc.contains(item) { acc.append(item) }
+            }
+        env["PATH"] = merged.joined(separator: ":")
+        env["PYTHONUNBUFFERED"] = "1"
+        env["HF_HUB_DISABLE_XET"] = "1"
+        if let customModelsDir, !customModelsDir.isEmpty {
+            env["MLX_HET_TURBO_MODELS_DIR"] = customModelsDir
+        }
+        return env
     }
 
     func L(_ zh: String, _ en: String) -> String {
@@ -843,9 +879,10 @@ final class EngineStore: ObservableObject {
         guard modelDownloads[modelID] == nil else { return }
         guard let cliURL = resolveCLIBinary() else {
             showNotice(
-                L("未找到 mlx-het-turbo 环境，请先执行 install.sh", "mlx-het-turbo CLI not found. Run install.sh first."),
-                isError: true
+                L("首次使用请先点击「一键配置环境」初始化本机推理引擎", "Click \"One-Click Setup\" first to initialize the local engine."),
+                isError: false
             )
+            bootstrapLocalRuntime()
             return
         }
 
@@ -871,13 +908,7 @@ final class EngineStore: ObservableObject {
             args = ["--root", repoRoot.path] + args
         }
         proc.arguments = args
-
-        var env = ProcessInfo.processInfo.environment
-        env["PYTHONUNBUFFERED"] = "1"
-        if let customModelsDir, !customModelsDir.isEmpty {
-            env["MLX_HET_TURBO_MODELS_DIR"] = customModelsDir
-        }
-        proc.environment = env
+        proc.environment = Self.enrichedEnvironment(customModelsDir: customModelsDir)
 
         let outPipe = Pipe()
         let errPipe = Pipe()
@@ -1152,14 +1183,122 @@ final class EngineStore: ObservableObject {
         showNotice(L("已恢复默认模型扫描目录", "Restored default model discovery"), isError: false)
     }
 
-    func startServer() {
-        guard !isStartingServer, !isServerOnline else { return }
-        guard let repoRoot else {
-            showNotice(L("未找到项目目录，请设置 MLX_HET_TURBO_ROOT", "Repository root not found"), isError: true)
+    /// One-click zero-terminal bootstrap for brand-new Apple Silicon Macs downloading the standalone DMG.
+    /// Installs Python 3.13 + MLX + CoreML 9 ANE + Swift IOSurface bridge + 4s Auto-Nash calibration,
+    /// then immediately launches the local engine on-demand.
+    func bootstrapLocalRuntime() {
+        guard !isBootstrappingRuntime else { return }
+        isBootstrappingRuntime = true
+        bootstrapProgress = 0.06
+        bootstrapStatusMessage = L("正在准备本机 Apple Silicon 异构运行环境…", "Preparing local Apple Silicon heterogeneous runtime...")
+
+        let targetDir = repoRoot ?? LocalRepoDiscovery.managedRuntimeRoot()
+        let logDir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/MLXHetTurboApp")
+        try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        let logURL = logDir.appendingPathComponent("bootstrap.log")
+        FileManager.default.createFile(atPath: logURL.path, contents: nil)
+
+        let localInstaller = targetDir.appendingPathComponent("scripts/install.sh")
+        let command: String
+        if FileManager.default.fileExists(atPath: localInstaller.path) {
+            command = "MLX_HET_TURBO_DIR=\"\(targetDir.path)\" bash \"\(localInstaller.path)\""
+        } else {
+            command = "mkdir -p \"\(targetDir.deletingLastPathComponent().path)\" && MLX_HET_TURBO_DIR=\"\(targetDir.path)\" curl -fsSL https://raw.githubusercontent.com/LiuTianjie/mlx-het-turbo/main/scripts/install.sh | MLX_HET_TURBO_DIR=\"\(targetDir.path)\" bash"
+        }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+        proc.arguments = ["-lc", command]
+        proc.environment = Self.enrichedEnvironment(customModelsDir: customModelsDir)
+
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+
+        do {
+            try proc.run()
+        } catch {
+            isBootstrappingRuntime = false
+            bootstrapProgress = 0
+            showNotice(L("无法启动环境配置：\(error.localizedDescription)", "Failed to start setup: \(error.localizedDescription)"), isError: true)
             return
         }
-        guard let cliURL = resolveCLIBinary() else {
-            showNotice(L("未找到 mlx-het-turbo，请先运行 install.sh", "mlx-het-turbo CLI not found"), isError: true)
+
+        let handle = pipe.fileHandleForReading
+        Task.detached { [weak self] in
+            let logHandle = try? FileHandle(forWritingTo: logURL)
+            do {
+                for try await rawLine in handle.bytes.lines {
+                    let clean = rawLine
+                        .replacingOccurrences(of: #"\u{001B}\[[0-9;]*m"#, with: "", options: .regularExpression)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let data = (clean + "\n").data(using: .utf8) {
+                        _ = try? logHandle?.write(contentsOf: data)
+                    }
+                    guard !clean.isEmpty else { continue }
+                    let lower = clean.lowercased()
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        if lower.contains("cloning") || lower.contains("updating existing") {
+                            self.bootstrapProgress = max(self.bootstrapProgress, 0.16)
+                            self.bootstrapStatusMessage = self.L("正在拉取 mlx-het-turbo 核心运行库…", "Fetching mlx-het-turbo core runtime...")
+                        } else if lower.contains("installing uv") {
+                            self.bootstrapProgress = max(self.bootstrapProgress, 0.25)
+                            self.bootstrapStatusMessage = self.L("正在安装高速包管理器 uv…", "Installing uv runtime manager...")
+                        } else if lower.contains("python 3.13") || lower.contains("provisioning python") {
+                            self.bootstrapProgress = max(self.bootstrapProgress, 0.40)
+                            self.bootstrapStatusMessage = self.L("正在配置 Python 3.13（CoreML 9 MIL 必需）…", "Provisioning Python 3.13 for CoreML 9 MIL...")
+                        } else if lower.contains("installing mlx-het-turbo") {
+                            self.bootstrapProgress = max(self.bootstrapProgress, 0.62)
+                            self.bootstrapStatusMessage = self.L("正在安装 MLX、CoreMLTools 9 与音视频依赖…", "Installing MLX, CoreMLTools 9 & media stack...")
+                        } else if lower.contains("compiling native swift") {
+                            self.bootstrapProgress = max(self.bootstrapProgress, 0.80)
+                            self.bootstrapStatusMessage = self.L("正在编译零拷贝 Swift IOSurface ANE 桥接库…", "Compiling zero-copy Swift IOSurface ANE bridge...")
+                        } else if lower.contains("auto-nash") || lower.contains("calibrat") {
+                            self.bootstrapProgress = max(self.bootstrapProgress, 0.90)
+                            self.bootstrapStatusMessage = self.L("正在为 \(self.effectiveChip.shortBadge) 运行 4 秒 Auto-Nash 芯片标定…", "Running 4s Auto-Nash calibration for \(self.effectiveChip.shortBadge)...")
+                        } else if lower.contains("installation complete") {
+                            self.bootstrapProgress = 1.0
+                            self.bootstrapStatusMessage = self.L("环境配置与本机芯片标定完成！", "Setup and silicon calibration complete!")
+                        }
+                    }
+                }
+            } catch {
+                // Stream closed
+            }
+            try? logHandle?.close()
+            proc.waitUntilExit()
+            let exitCode = proc.terminationStatus
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isBootstrappingRuntime = false
+                if exitCode == 0 {
+                    self.repoRoot = LocalRepoDiscovery.resolveRepoRoot() ?? targetDir
+                    self.refreshLocalSnapshot()
+                    self.showNotice(
+                        self.L("本机异构引擎已自动适配并标定完成，正在启动服务…", "Apple Silicon runtime configured & calibrated — starting engine..."),
+                        isError: false
+                    )
+                    self.startServer()
+                } else {
+                    self.showNotice(
+                        self.L("环境配置未完成（查看 ~/Library/Logs/MLXHetTurboApp/bootstrap.log）", "Setup failed — check ~/Library/Logs/MLXHetTurboApp/bootstrap.log"),
+                        isError: true
+                    )
+                }
+            }
+        }
+    }
+
+    func startServer() {
+        guard !isStartingServer, !isServerOnline else { return }
+        if needsRuntimeBootstrap {
+            bootstrapLocalRuntime()
+            return
+        }
+        guard let repoRoot, let cliURL = resolveCLIBinary() else {
+            bootstrapLocalRuntime()
             return
         }
 
@@ -1182,12 +1321,7 @@ final class EngineStore: ObservableObject {
             "--port", "8088",
             "--no-preload"
         ]
-        var env = ProcessInfo.processInfo.environment
-        env["PYTHONUNBUFFERED"] = "1"
-        if let customModelsDir, !customModelsDir.isEmpty {
-            env["MLX_HET_TURBO_MODELS_DIR"] = customModelsDir
-        }
-        proc.environment = env
+        proc.environment = Self.enrichedEnvironment(customModelsDir: customModelsDir)
 
         if let handle = try? FileHandle(forWritingTo: logURL) {
             _ = try? handle.seekToEnd()

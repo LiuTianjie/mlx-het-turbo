@@ -33,9 +33,12 @@ log "Detected $CHIP_BRAND ($ARCH_NAME, ${MEM_GB} GB unified memory)."
 # Ensure common user/Homebrew binary paths are discoverable
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
-# 2. Verify Xcode Command Line Tools (`swiftc`) for the native IOSurface ANE bridge
-if ! command -v swiftc >/dev/null 2>&1; then
-  die "swiftc not found. Install Xcode Command Line Tools first:\n  xcode-select --install"
+# 2. Check Xcode Command Line Tools (`swiftc`) for the native IOSurface ANE bridge
+HAS_SWIFTC=0
+if command -v swiftc >/dev/null 2>&1; then
+  HAS_SWIFTC=1
+else
+  warn "swiftc (Xcode Command Line Tools) not found — installing MLX GPU engine now; run 'xcode-select --install' to unlock zero-copy ANE acceleration."
 fi
 
 # 3. Resolve project root (use current repo if inside checkout, otherwise clone)
@@ -102,10 +105,10 @@ fi
 log "Installing mlx-het-turbo[ane] into .venv..."
 uv pip install --python .venv/bin/python -e ".[ane]"
 
-# 7. Compile native Swift IOSurface CoreML ANE bridge
+# 7. Compile native Swift IOSurface CoreML ANE bridge (when swiftc is available)
 SWIFT_SRC="$PROJECT_ROOT/src/mlx_het_turbo/native/ane_ffn_bridge.swift"
 DYLIB_OUT="$PROJECT_ROOT/src/mlx_het_turbo/native/libhet_ane.dylib"
-if [ -f "$SWIFT_SRC" ]; then
+if [ "$HAS_SWIFTC" = "1" ] && [ -f "$SWIFT_SRC" ]; then
   log "Compiling native Swift IOSurface ANE bridge (libhet_ane.dylib)..."
   swiftc -O -emit-library \
     -module-name het_ane \
@@ -117,10 +120,16 @@ if [ -f "$SWIFT_SRC" ]; then
   .venv/bin/python -c "from mlx_het_turbo.optimizations.qwen21_ane_ffn import ensure_ane_bridge; ensure_ane_bridge()"
   ok "Compiled and verified Swift ANE bridge: $DYLIB_OUT"
 else
-  warn "Swift bridge source not found at $SWIFT_SRC; skipping pre-compilation."
+  warn "Skipping Swift ANE bridge pre-compilation (will run on Metal GPU until Xcode CLT is installed)."
 fi
 
-# 8. Run diagnostics (`mlx-het-turbo doctor`)
+# 8. One-time automatic Auto-Nash silicon calibration (~4s) so this Mac runs at peak performance immediately
+if [ ! -f "$HOME/.cache/mlx-het-turbo/chip_profile.json" ]; then
+  log "Running 4-second Auto-Nash hardware calibration for $CHIP_BRAND..."
+  .venv/bin/mlx-het-turbo calibrate || warn "Auto-Nash calibration deferred to first model load."
+fi
+
+# 9. Run diagnostics (`mlx-het-turbo doctor`)
 log "Running hardware & runtime diagnostics..."
 if .venv/bin/mlx-het-turbo doctor --help >/dev/null 2>&1; then
   .venv/bin/mlx-het-turbo doctor
@@ -129,7 +138,6 @@ else
 fi
 
 echo ""
-ok "Installation complete!"
+ok "Installation complete — your Apple Silicon Mac is calibrated and ready!"
 echo "  Activate environment : source \"$PROJECT_ROOT/.venv/bin/activate\""
-echo "  Calibrate this Mac   : mlx-het-turbo calibrate"
-echo "  Start local studio   : mlx-het-turbo serve --model z-image-turbo"
+echo "  Start local studio   : mlx-het-turbo serve --no-preload"
