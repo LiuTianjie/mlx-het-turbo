@@ -9,6 +9,8 @@ models/
 outputs/
 *.png
 !docs/assets/*.png
+!website/assets/*.png
+!macos/MLXHetTurboApp/Resources/*.png
 *.jpg
 *.mlmodel
 *.mlmodelc/
