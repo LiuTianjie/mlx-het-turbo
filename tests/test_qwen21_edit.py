@@ -15,6 +15,7 @@ from mlx_het_turbo.adapters.qwen21_turbo import (
     _format_mask_grounded_prompt,
     _harmonic_border_fill,
     _infer_ref_suppression_alpha,
+    _plan_local_roi_crop,
     _prepare_inpaint_masks,
 )
 from mlx_het_turbo.optimizations.qwen21_fast_vae import _avg_down_nhwc
@@ -135,3 +136,29 @@ def test_intent_adaptive_ref_suppression_and_harmonic_fill():
     assert arr[128, 128].mean() > 210
     # Far exterior must remain exact original color
     assert tuple(arr[10, 10].tolist()) == (240, 235, 220)
+
+
+def test_local_roi_crop_planner_and_roi_alpha():
+    # Small title mask on 1024x1024 should crop to a compact 512x512 native-1:1 window
+    m = Image.new("L", (1024, 1024), 0)
+    ImageDraw.Draw(m).rectangle([16, 94, 215, 179], fill=255)
+    roi = _plan_local_roi_crop(m, 1024, 1024)
+    assert roi is not None
+    x0, y0, cw, ch = roi
+    assert cw == 512 and ch == 512
+    assert x0 <= 16 and x0 + cw >= 215 and y0 <= 94 and y0 + ch >= 179
+
+    # Large mask covering >65% of canvas must NOT crop (falls back to full canvas)
+    big = Image.new("L", (1024, 1024), 0)
+    ImageDraw.Draw(big).rectangle([50, 50, 960, 960], fill=255)
+    assert _plan_local_roi_crop(big, 1024, 1024) is None
+
+    # Already-small 512x512 canvas must NOT crop
+    small = Image.new("L", (512, 512), 0)
+    ImageDraw.Draw(small).rectangle([20, 20, 100, 100], fill=255)
+    assert _plan_local_roi_crop(small, 512, 512) is None
+
+    # ROI crop text replacement should suppress old text copy-head, while clarity keeps 0.0
+    assert _infer_ref_suppression_alpha("改成 成都印象", 1.0, 0.07, is_roi_crop=True) == 1.0
+    assert _infer_ref_suppression_alpha("这些文字变清晰一点", 1.0, 0.07, is_roi_crop=True) == 0.0
+    assert 0.4 <= _infer_ref_suppression_alpha("把这座宝塔改成朱红色", 1.0, 0.07, is_roi_crop=True) <= 0.5

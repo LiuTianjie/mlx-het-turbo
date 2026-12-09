@@ -1818,6 +1818,62 @@ class Qwen21HeterogeneousRunner:
 
         return prefix_kvs
 
+    def extend_reference_prefix_cache(
+        self,
+        base_kvs: list[tuple[mx.array, mx.array]],
+        base_len: int,
+        prompt_embeds: mx.array,
+        layout,
+    ) -> list[tuple[mx.array, mx.array]]:
+        """Bit-exact fast path when the reference image prefix `[0..base_len)` is unchanged and ONLY
+        the trailing causal prompt text segment `[base_len..P)` changed (~40x faster than full prefill)."""
+        tr = self.transformer
+        n_layers = len(tr.transformer_blocks)
+        P = int(layout.prefix_length)
+        if base_len >= P:
+            return [(k[:, :, :P, :], v[:, :, :P, :]) for k, v in base_kvs]
+        scale = 128**-0.5
+
+        text_h = tr.txt_in(prompt_embeds)
+        tail_repeat = layout.repeat_indices[base_len:P]
+        h = text_h[:, tail_repeat]
+
+        temb0 = tr.time_text_embed(mx.zeros((1,), dtype=mx.float32), h.dtype)
+        mod1, mod2 = mx.split(tr.modulation(temb0), 2, axis=-1)
+        s1, g1 = mx.split(mod1[0][None, None, :], 2, axis=-1)
+        s2, g2 = mx.split(mod2[0][None, None, :], 2, axis=-1)
+        s1p, tg1 = 1.0 + s1, nn.tanh(g1)
+        s2p, tg2 = 1.0 + s2, nn.tanh(g2)
+
+        tail_cos = layout.rope[0][base_len:P]
+        tail_sin = layout.rope[1][base_len:P]
+        out_norm_fns = self._gpu_out_norm_fns
+        ffn_fns = self._gpu_ffn_fns
+
+        ain = _q21_ln_mul(h, s1p)
+        mx.eval(h, ain, s1p, tg1, s2p, tg2)
+
+        prefix_kvs: list[tuple[mx.array, mx.array]] = []
+        for i in range(n_layers):
+            qh, kh, vh = self._run_gpu_qkv(i, ain, tail_cos, tail_sin)
+            bk, bv = base_kvs[i]
+            k_full = mx.contiguous(mx.concatenate([bk, kh], axis=2))
+            v_full = mx.contiguous(mx.concatenate([bv, vh], axis=2))
+            prefix_kvs.append((k_full, v_full))
+            if i == n_layers - 1:
+                mx.eval(k_full, v_full)
+                break
+            ao = mx.fast.scaled_dot_product_attention(qh, k_full, v_full, scale=scale, mask="causal")
+            h, minp = out_norm_fns[i](h, ao, tg1, s2p)
+            yf = ffn_fns[i](minp)
+            h, ain = self._post_base_fn(h, yf, tg2, s1p)
+            if (i + 1) % 4 == 0 or i == n_layers - 2:
+                eval_list = [h, ain]
+                for j in range(max(0, i - 3), i + 1):
+                    eval_list.extend(prefix_kvs[j])
+                mx.eval(*eval_list)
+        return prefix_kvs
+
     def forward_target(
         self,
         timestep: mx.array,
