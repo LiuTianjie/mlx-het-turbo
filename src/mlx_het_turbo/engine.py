@@ -58,7 +58,7 @@ class ResidentEngine:
         self._adapter: BaseImageAdapter | None = None
         self._active_model_id: str | None = None
         self._state: str = "idle"  # idle | loading | warming | ready | generating | error
-        self._status_detail: str = "Engine initialized"
+        self._status_detail: str = "Engine online — select a model to load"
         self._progress: dict[str, Any] = {"step": 0, "total": 0, "stage": "", "percent": 0}
         self._op_started_at: float | None = None
         self._warmup_s: float | None = None

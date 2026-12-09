@@ -217,7 +217,7 @@ def serve_mcp_stdio(server_url: str = "http://127.0.0.1:8088", outputs_dir: str 
                 "result": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "mlx-het-turbo", "version": "0.5.0"},
+                    "serverInfo": {"name": "mlx-het-turbo", "version": "0.5.1"},
                 },
             })
         elif method == "notifications/initialized":

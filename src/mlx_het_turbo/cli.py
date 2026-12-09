@@ -31,7 +31,16 @@ def main() -> None:
     p_serve = sub.add_parser("serve", help="Start resident Web Studio and OpenAI-compatible HTTP API")
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8088)
-    p_serve.add_argument("--model", default="qwen-image-2.1-turbo", help="Model to warm up on startup")
+    p_serve.add_argument(
+        "--model",
+        default=None,
+        help="Optional model ID to pre-warm on startup (omit or pass 'none' for instant on-demand startup)",
+    )
+    p_serve.add_argument(
+        "--no-preload",
+        action="store_true",
+        help="Start server immediately without preloading any model into unified memory",
+    )
 
     p_stop = sub.add_parser("stop", help="Gracefully stop running resident server and release GPU/ANE/SSD caches")
     p_stop.add_argument("--host", default="127.0.0.1")
@@ -124,7 +133,10 @@ def main() -> None:
         import uvicorn
         from mlx_het_turbo.server.app import create_app
 
-        app = create_app(project_root=root, autoload_model=args.model)
+        autoload = None
+        if not args.no_preload and args.model and str(args.model).strip().lower() not in {"none", "off", "false"}:
+            autoload = args.model
+        app = create_app(project_root=root, autoload_model=autoload)
         uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     elif args.command == "stop":
         url = f"http://{args.host}:{args.port}/api/shutdown"

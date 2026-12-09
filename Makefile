@@ -27,7 +27,7 @@ menubar:
 	open macos/MLXHetTurboBar/build/MLXHetTurboBar.app
 
 serve:
-	$(VENV)/mlx-het-turbo serve --host 127.0.0.1 --port 8088 --model qwen-image-2.1-turbo
+	$(VENV)/mlx-het-turbo serve --host 127.0.0.1 --port 8088 --no-preload
 
 serve-qwen:
 	$(VENV)/mlx-het-turbo serve --host 127.0.0.1 --port 8088 --model qwen-image-2.1-turbo

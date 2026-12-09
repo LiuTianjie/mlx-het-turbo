@@ -142,7 +142,7 @@ class EnhancePromptRequest(BaseModel):
     model_id: str | None = None
 
 
-def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-turbo") -> FastAPI:
+def create_app(project_root: Path, autoload_model: str | None = None) -> FastAPI:
     engine = ResidentEngine(project_root)
 
     @asynccontextmanager
@@ -152,7 +152,11 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
             pid_file.write_text(str(os.getpid()), encoding="utf-8")
         except Exception:
             pass
-        if autoload_model and engine.is_model_downloaded(autoload_model):
+        if (
+            autoload_model
+            and str(autoload_model).strip().lower() not in {"none", "off", "false"}
+            and engine.is_model_downloaded(autoload_model)
+        ):
             # Warm up in background so the UI loads immediately with live status indicator
             threading.Thread(target=engine.load_model, args=(autoload_model,), daemon=True).start()
         try:
@@ -161,7 +165,7 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
             engine.shutdown()
             pid_file.unlink(missing_ok=True)
 
-    app = FastAPI(title="mlx-het-turbo", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="mlx-het-turbo", version="0.5.1", lifespan=lifespan)
     app.mount("/outputs", StaticFiles(directory=str(engine.outputs_root)), name="outputs")
     static_dir = Path(__file__).parent / "static"
 

@@ -24,13 +24,15 @@ final class EngineStore: ObservableObject {
     @Published var autoCheckUpdates: Bool = true {
         didSet {
             UserDefaults.standard.set(autoCheckUpdates, forKey: "MLXHetTurboAutoCheckUpdates")
+            sparkleUpdater?.automaticallyChecksForUpdates = autoCheckUpdates
         }
     }
     @Published var canvasZoomActual: Bool = false
     @Published var precisionMode: PrecisionMode = .bf16
 
-    // App Version & Automatic Update State
+    // App Version & Sparkle 2 Native Updater State
     @Published var updateStatus: AppUpdateStatus = .idle
+    private var sparkleUpdater: SparkleUpdaterBridge?
 
     // Live Hardware & Host Mach Telemetry
     @Published var memory: MachMemorySnapshot = .empty
@@ -98,6 +100,13 @@ final class EngineStore: ObservableObject {
     @Published var activeStudioItem: GalleryItem?
     @Published var selectedGalleryItemID: String?
     @Published var showGalleryInspector: Bool = false
+    @Published var galleryDisplayMode: GalleryDisplayMode = .grid {
+        didSet {
+            UserDefaults.standard.set(galleryDisplayMode.rawValue, forKey: "MLXHetTurboGalleryMode")
+        }
+    }
+    @Published var lightboxItemID: String?
+    @Published var showFinderInspector: Bool = true
     @Published var gallerySearchQuery: String = ""
     @Published var galleryModelFilter: String = "all"
     @Published var gallerySortOrder: GallerySortOrder = .newest
@@ -165,6 +174,11 @@ final class EngineStore: ObservableObject {
             self.autoCheckUpdates = true
         }
 
+        if let savedGalleryMode = UserDefaults.standard.string(forKey: "MLXHetTurboGalleryMode"),
+           let parsedGalleryMode = GalleryDisplayMode(rawValue: savedGalleryMode) {
+            self.galleryDisplayMode = parsedGalleryMode
+        }
+
         self.repoRoot = LocalRepoDiscovery.resolveRepoRoot()
         let savedModelsDir = UserDefaults.standard.string(forKey: "MLXHetTurboCustomModelsDir")
         self.customModelsDir = (savedModelsDir?.isEmpty == false) ? savedModelsDir : nil
@@ -173,6 +187,20 @@ final class EngineStore: ObservableObject {
         self.logicalCPUCount = SystemTelemetry.readLogicalCPUCount()
 
         refreshLocalSnapshot()
+
+        self.sparkleUpdater = SparkleUpdaterBridge(
+            startUpdater: autoStartPolling,
+            onUpdateFound: { [weak self] version, url, notes in
+                guard let self else { return }
+                let target = url ?? Self.githubRepositoryWebURL
+                self.updateStatus = .available(version: version, url: target, notes: notes)
+            },
+            onUpToDate: { [weak self] in
+                guard let self else { return }
+                self.updateStatus = .upToDate(current: self.currentAppVersion)
+            }
+        )
+        self.sparkleUpdater?.automaticallyChecksForUpdates = self.autoCheckUpdates
 
         if autoStartPolling {
             startPolling()
@@ -188,7 +216,7 @@ final class EngineStore: ObservableObject {
         if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
             return ver
         }
-        return "0.5.0"
+        return "0.5.1"
     }
 
     func L(_ zh: String, _ en: String) -> String {
@@ -236,6 +264,14 @@ final class EngineStore: ObservableObject {
         models.first(where: { $0.id == selectedModelID })
     }
 
+    var effectiveComposerModelID: String {
+        studioMode == .video ? "minimax-h3-turbo" : selectedModelID
+    }
+
+    var effectiveComposerModelRecord: ModelRecord? {
+        models.first(where: { $0.id == effectiveComposerModelID })
+    }
+
     var filteredGalleryItems: [GalleryItem] {
         let filtered = galleryItems.filter { item in
             let matchesModel = (galleryModelFilter == "all") || (item.modelID == galleryModelFilter)
@@ -267,6 +303,63 @@ final class EngineStore: ObservableObject {
             return match
         }
         return nil
+    }
+
+    var lightboxItem: GalleryItem? {
+        guard let id = lightboxItemID else { return nil }
+        return filteredGalleryItems.first(where: { $0.id == id })
+            ?? galleryItems.first(where: { $0.id == id })
+    }
+
+    var activeFinderItem: GalleryItem? {
+        let items = filteredGalleryItems
+        if let id = selectedGalleryItemID, let match = items.first(where: { $0.id == id }) {
+            return match
+        }
+        return items.first
+    }
+
+    func openLightbox(for item: GalleryItem) {
+        selectedGalleryItemID = item.id
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            lightboxItemID = item.id
+        }
+    }
+
+    func closeLightbox() {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.90)) {
+            lightboxItemID = nil
+        }
+    }
+
+    func stepLightbox(delta: Int) {
+        let items = filteredGalleryItems
+        guard !items.isEmpty else { return }
+        guard let currentID = lightboxItemID,
+              let idx = items.firstIndex(where: { $0.id == currentID }) else {
+            openLightbox(for: items[0])
+            return
+        }
+        let nextIdx = (idx + delta + items.count) % items.count
+        let target = items[nextIdx]
+        selectedGalleryItemID = target.id
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+            lightboxItemID = target.id
+        }
+    }
+
+    func stepFinderSelection(delta: Int) {
+        let items = filteredGalleryItems
+        guard !items.isEmpty else { return }
+        guard let currentID = activeFinderItem?.id,
+              let idx = items.firstIndex(where: { $0.id == currentID }) else {
+            selectedGalleryItemID = items[0].id
+            return
+        }
+        let nextIdx = max(0, min(items.count - 1, idx + delta))
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
+            selectedGalleryItemID = items[nextIdx].id
+        }
     }
 
     var mcpCommandPath: String {
@@ -312,6 +405,9 @@ final class EngineStore: ObservableObject {
         guard language.isChinese else { return raw }
         if raw.isEmpty || raw == "Local server not running" {
             return "本地推理服务尚未启动"
+        }
+        if raw.contains("select a model to load") || raw == "Engine initialized" {
+            return "引擎已在线 — 请选择要加载的模型"
         }
         if raw.hasPrefix("Completed in ") {
             let dur = raw.replacingOccurrences(of: "Completed in ", with: "")
@@ -420,15 +516,28 @@ final class EngineStore: ObservableObject {
     }
 
     private func selectInitialStudioArtwork(from items: [GalleryItem]) {
-        guard let first = items.first else { return }
-        activeStudioItem = first
-        if promptText.isEmpty {
-            promptText = first.prompt
+        if studioMode == .video {
+            guard let firstVid = items.first(where: { $0.isVideo }) else { return }
+            activeStudioItem = firstVid
+            if videoPromptText.isEmpty {
+                videoPromptText = firstVid.prompt
+            }
+            if videoAudioPromptText.isEmpty, let ap = firstVid.audioPrompt {
+                videoAudioPromptText = ap
+            }
+            return
         }
-        selectedModelID = first.modelID
-        selectedSize = snapSupportedSize(first.width)
-        selectedPresetID = normalizedPreset(first.presetID)
-        seedText = String(first.seed)
+        guard let firstImg = items.first(where: { !$0.isVideo }) else { return }
+        activeStudioItem = firstImg
+        if promptText.isEmpty {
+            promptText = firstImg.prompt
+        }
+        if firstImg.modelID != "minimax-h3-turbo" {
+            selectedModelID = firstImg.modelID
+        }
+        selectedSize = snapSupportedSize(firstImg.width)
+        selectedPresetID = normalizedPreset(firstImg.presetID)
+        seedText = String(firstImg.seed)
     }
 
     private func snapSupportedSize(_ raw: Int) -> Int {
@@ -585,11 +694,29 @@ final class EngineStore: ObservableObject {
     }
 
     func checkForUpdates(silent: Bool = false) {
+        if let sparkle = sparkleUpdater, sparkle.isAvailable {
+            if silent {
+                // Silent Sparkle background check + quiet GitHub metadata fallback for sidebar pill
+                sparkle.checkForUpdatesInBackground()
+            } else {
+                // Native Sparkle 2 in-app interactive update flow (download, EdDSA verify, Install & Relaunch)
+                sparkle.checkForUpdatesInteractive()
+                return
+            }
+        }
         updateCheckTask?.cancel()
         updateCheckTask = Task { [weak self] in
             guard let self else { return }
             await self.performUpdateCheck(silent: silent)
         }
+    }
+
+    func installUpdateInApp() {
+        if let sparkle = sparkleUpdater, sparkle.isAvailable {
+            sparkle.checkForUpdatesInteractive()
+            return
+        }
+        openUpdateURL()
     }
 
     private func performUpdateCheck(silent: Bool) async {
@@ -1048,11 +1175,12 @@ final class EngineStore: ObservableObject {
         let proc = Process()
         proc.executableURL = cliURL
         proc.currentDirectoryURL = repoRoot
+        // Start cleanly without forcing a heavy model into unified memory — let the user pick!
         proc.arguments = [
             "serve",
             "--host", "127.0.0.1",
             "--port", "8088",
-            "--model", selectedModelID
+            "--no-preload"
         ]
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUNBUFFERED"] = "1"
@@ -1182,6 +1310,20 @@ final class EngineStore: ObservableObject {
         }
     }
 
+    func loadModelAndAlignMode(_ modelID: String) {
+        if modelID == "minimax-h3-turbo" {
+            if studioMode != .video {
+                switchStudioMode(.video)
+            }
+        } else {
+            selectedModelID = modelID
+            if studioMode == .video {
+                switchStudioMode(.create)
+            }
+        }
+        loadModel(modelID)
+    }
+
     func switchStudioMode(_ mode: StudioMode) {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             studioMode = mode
@@ -1189,16 +1331,24 @@ final class EngineStore: ObservableObject {
         }
         if mode == .edit {
             ensureEditCapableModelSelected()
-            if editSourceImage == nil, let active = activeStudioItem, !active.isVideo {
-                loadGalleryItemAsEditSource(active, clearPrompt: false)
+            if editSourceImage == nil {
+                if let active = activeStudioItem, !active.isVideo {
+                    loadGalleryItemAsEditSource(active, clearPrompt: false)
+                } else if let latestImg = galleryItems.first(where: { !$0.isVideo }) {
+                    loadGalleryItemAsEditSource(latestImg, clearPrompt: false)
+                }
             }
         } else if mode == .video {
-            selectedModelID = "minimax-h3-turbo"
             if let latestVid = galleryItems.first(where: { $0.isVideo }) {
                 activeStudioItem = latestVid
                 if videoPromptText.isEmpty {
                     videoPromptText = latestVid.prompt
                 }
+                if videoAudioPromptText.isEmpty, let ap = latestVid.audioPrompt {
+                    videoAudioPromptText = ap
+                }
+            } else {
+                activeStudioItem = nil
             }
         } else {
             if selectedModelID == "minimax-h3-turbo" {
@@ -1209,14 +1359,14 @@ final class EngineStore: ObservableObject {
                     selectedModelID = "qwen-image-2.1-turbo"
                 }
             }
-            if let active = activeStudioItem, active.isVideo,
-               let latestImg = galleryItems.first(where: { !$0.isVideo }) {
-                activeStudioItem = latestImg
+            if activeStudioItem == nil || (activeStudioItem?.isVideo ?? false) {
+                activeStudioItem = galleryItems.first(where: { !$0.isVideo })
             }
         }
     }
 
     func enterEditMode(with item: GalleryItem) {
+        lightboxItemID = nil
         loadGalleryItemAsEditSource(item, clearPrompt: false)
         ensureEditCapableModelSelected()
         withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
@@ -1707,11 +1857,12 @@ final class EngineStore: ObservableObject {
     }
 
     func reuseInStudio(_ item: GalleryItem) {
+        lightboxItemID = nil
         withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
             if item.isVideo {
                 studioMode = .video
                 videoPromptText = item.prompt
-                selectedModelID = "minimax-h3-turbo"
+                videoAudioPromptText = item.audioPrompt ?? ""
                 selectedVideoSize = ModelSizeSpec(width: item.width, height: item.height)
                 if let nf = item.numFrames {
                     selectedVideoFrames = nf
@@ -1720,7 +1871,9 @@ final class EngineStore: ObservableObject {
             } else {
                 studioMode = .create
                 promptText = item.prompt
-                selectedModelID = item.modelID
+                if item.modelID != "minimax-h3-turbo" {
+                    selectedModelID = item.modelID
+                }
                 selectedSize = snapSupportedSize(item.width)
                 selectedPresetID = normalizedPreset(item.presetID)
             }
@@ -1812,10 +1965,15 @@ final class EngineStore: ObservableObject {
             selectedGalleryIDs.subtract(idSet)
 
             if let activeID = activeStudioItem?.id, idSet.contains(activeID) {
-                activeStudioItem = galleryItems.first
+                activeStudioItem = (studioMode == .video)
+                    ? galleryItems.first(where: { $0.isVideo })
+                    : galleryItems.first(where: { !$0.isVideo })
+            }
+            if let lbID = lightboxItemID, idSet.contains(lbID) {
+                lightboxItemID = nil
             }
             if let selID = selectedGalleryItemID, idSet.contains(selID) {
-                selectedGalleryItemID = galleryItems.first?.id
+                selectedGalleryItemID = filteredGalleryItems.first?.id
                 if galleryItems.isEmpty {
                     showGalleryInspector = false
                 }

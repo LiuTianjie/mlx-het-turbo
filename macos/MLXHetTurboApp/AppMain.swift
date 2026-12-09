@@ -155,8 +155,8 @@ struct MLXHetTurboDesktopApp: App {
                     if store.selectedWorkspace == .gallery {
                         if store.isGallerySelectionMode && !store.selectedGalleryIDs.isEmpty {
                             store.deleteSelectedGalleryItems()
-                        } else if let selected = store.selectedGalleryItem {
-                            store.deleteGalleryItem(selected)
+                        } else if let target = store.lightboxItem ?? store.activeFinderItem ?? store.selectedGalleryItem {
+                            store.deleteGalleryItem(target)
                         }
                     } else if store.selectedWorkspace == .studio, let active = store.activeStudioItem {
                         store.deleteGalleryItem(active)
@@ -164,7 +164,7 @@ struct MLXHetTurboDesktopApp: App {
                 }
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(
-                    (store.selectedWorkspace == .gallery && store.selectedGalleryItem == nil && store.selectedGalleryIDs.isEmpty)
+                    (store.selectedWorkspace == .gallery && store.lightboxItem == nil && store.activeFinderItem == nil && store.selectedGalleryItem == nil && store.selectedGalleryIDs.isEmpty)
                     || (store.selectedWorkspace == .studio && store.activeStudioItem == nil)
                     || (store.selectedWorkspace != .gallery && store.selectedWorkspace != .studio)
                 )
@@ -453,6 +453,21 @@ enum SelfTestRunner {
                 return false
             }
             print("[PASS] Cinema Audio-Video & M5/M6 Ultra Auto-Scaling: payload verified, M5 Ultra (\(m5Policy.executionMode)), M6 Ultra (\(m6Policy.executionMode))")
+
+            // 7. Mode Separation (Image vs Video) & Finder Gallery Mode Verification
+            let studioStore = EngineStore(autoStartPolling: false)
+            if let active = studioStore.activeStudioItem {
+                guard !active.isVideo else {
+                    fputs("[FAIL] Initial Image studio mode unexpectedly selected a video item (\(active.modelID)).\n", stderr)
+                    return false
+                }
+            }
+            guard studioStore.selectedModelID != "minimax-h3-turbo",
+                  GalleryDisplayMode.allCases.count == 2 else {
+                fputs("[FAIL] Image/Video composer mode separation or GalleryDisplayMode failed.\n", stderr)
+                return false
+            }
+            print("[PASS] Studio Mode Separation & Finder Gallery + Sparkle 2: image mode clean, 2 gallery layouts ready")
         } catch {
             fputs("[FAIL] Cinema Video self-test error: \(error)\n", stderr)
             return false

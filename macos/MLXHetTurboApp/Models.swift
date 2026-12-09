@@ -114,6 +114,27 @@ enum GallerySortOrder: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum GalleryDisplayMode: String, CaseIterable, Identifiable, Sendable {
+    case grid
+    case finder
+
+    var id: String { rawValue }
+
+    func title(in lang: AppLanguage) -> String {
+        switch self {
+        case .grid: return lang.tr("网格", "Grid")
+        case .finder: return lang.tr("画廊", "Gallery")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .grid: return "square.grid.2x2"
+        case .finder: return "squares.below.rectangle"
+        }
+    }
+}
+
 enum StudioMode: String, CaseIterable, Identifiable, Sendable {
     case create
     case edit
@@ -1101,6 +1122,7 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
     let durationSeconds: Double?
     let hasAudio: Bool?
     let audioSampleRate: Int?
+    let audioPrompt: String?
     var localFilePath: String?
     var localPosterPath: String?
 
@@ -1122,6 +1144,7 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         case durationSeconds = "duration_s"
         case hasAudio = "has_audio"
         case audioSampleRate = "audio_sample_rate"
+        case audioPrompt = "audio_prompt"
     }
 
     init(
@@ -1149,6 +1172,7 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         durationSeconds: Double? = nil,
         hasAudio: Bool? = nil,
         audioSampleRate: Int? = nil,
+        audioPrompt: String? = nil,
         localFilePath: String? = nil,
         localPosterPath: String? = nil
     ) {
@@ -1176,6 +1200,7 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         self.durationSeconds = durationSeconds
         self.hasAudio = hasAudio
         self.audioSampleRate = audioSampleRate
+        self.audioPrompt = audioPrompt
         self.localFilePath = localFilePath
         self.localPosterPath = localPosterPath
     }
@@ -1206,6 +1231,7 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         self.durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds)
         self.hasAudio = try c.decodeIfPresent(Bool.self, forKey: .hasAudio)
         self.audioSampleRate = try c.decodeIfPresent(Int.self, forKey: .audioSampleRate)
+        self.audioPrompt = try c.decodeIfPresent(String.self, forKey: .audioPrompt)
         self.localFilePath = nil
         self.localPosterPath = nil
     }

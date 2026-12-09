@@ -307,3 +307,15 @@ def test_edit_and_automask_routes_end_to_end_mocked(tmp_path: Path, monkeypatch)
         assert oai_body["data"][0]["url"].startswith("/outputs/")
 
 
+def test_server_default_no_forced_preload(tmp_path: Path):
+    """Verify `create_app(root)` defaults to instant on-demand startup (no forced model preload)."""
+    app = create_app(tmp_path)
+    with TestClient(app) as client:
+        r = client.get("/api/status")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["state"] == "idle"
+        assert body["active_model"] is None
+
+
+

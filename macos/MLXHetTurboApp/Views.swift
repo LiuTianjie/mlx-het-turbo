@@ -351,6 +351,7 @@ struct SlidingSegmentedControl<Option: Hashable>: View {
     struct Item: Identifiable {
         let value: Option
         let title: String
+        var symbol: String? = nil
         var id: Option { value }
     }
 
@@ -375,20 +376,26 @@ struct SlidingSegmentedControl<Option: Hashable>: View {
                         selection = item.value
                     }
                 } label: {
-                    Text(item.title)
-                        .font(
-                            monospaced
-                                ? .system(size: 11.5, weight: isSelected ? .semibold : .medium, design: .monospaced)
-                                : .system(size: 12, weight: isSelected ? .semibold : .medium)
-                        )
-                        .monospacedDigit()
-                        .foregroundStyle(
-                            isSelected
-                                ? theme.inkPrimary
-                                : (isHovered ? theme.inkPrimary.opacity(0.85) : theme.inkSecondary)
-                        )
-                        .lineLimit(1)
-                        .frame(maxWidth: expandEqually ? .infinity : nil)
+                    HStack(spacing: 5) {
+                        if let symbol = item.symbol {
+                            Image(systemName: symbol)
+                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        }
+                        Text(item.title)
+                            .font(
+                                monospaced
+                                    ? .system(size: 11.5, weight: isSelected ? .semibold : .medium, design: .monospaced)
+                                    : .system(size: 12, weight: isSelected ? .semibold : .medium)
+                            )
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(
+                        isSelected
+                            ? theme.inkPrimary
+                            : (isHovered ? theme.inkPrimary.opacity(0.85) : theme.inkSecondary)
+                    )
+                    .frame(maxWidth: expandEqually ? .infinity : nil)
                         .padding(.horizontal, itemPaddingH)
                         .frame(height: 27)
                         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -849,10 +856,10 @@ struct AppSidebarView: View {
                 .padding(.bottom, 8)
             }
 
-            // Quiet Update Available Pill
+            // Quiet Update Available Pill (triggers Sparkle 2 native in-app update dialog)
             if let newVersion = store.updateStatus.availableVersion {
                 Button {
-                    store.openUpdateURL()
+                    store.installUpdateInApp()
                 } label: {
                     HStack(spacing: 7) {
                         Circle()
@@ -863,9 +870,9 @@ struct AppSidebarView: View {
                             .foregroundStyle(theme.inkPrimary)
                             .lineLimit(1)
                         Spacer()
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(theme.inkTertiary)
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.terracotta)
                     }
                     .padding(.horizontal, 11)
                     .padding(.vertical, 8)
@@ -1166,12 +1173,12 @@ struct PreferencesPopoverView: View {
 
                     if store.updateStatus.availableVersion != nil {
                         AtelierPrimaryButton(
-                            title: store.L("前往更新", "Download Update"),
-                            symbol: "arrow.up.right",
+                            title: store.L("应用内更新", "Install Update"),
+                            symbol: "arrow.down.circle",
                             theme: theme,
                             height: 28
                         ) {
-                            store.openUpdateURL()
+                            store.installUpdateInApp()
                         }
                     } else {
                         AtelierSecondaryButton(
@@ -1784,12 +1791,17 @@ struct StudioView: View {
 
     private var floatingComposerDock: some View {
         VStack(spacing: 10) {
-            if let dl = store.modelDownloads[store.selectedModelID] {
+            if let dl = store.modelDownloads[store.effectiveComposerModelID] {
                 inlineDownloadBanner(dl)
-            } else if let record = store.selectedModelRecord, !record.downloaded {
+            } else if let record = store.effectiveComposerModelRecord, !record.downloaded {
                 missingModelPromptBanner(record)
             } else if !store.isServerOnline && !isSnapshotRendering {
                 offlineEnginePromptBanner
+            } else if store.isServerOnline
+                && store.serverStatus.activeModel == nil
+                && store.serverStatus.state.lowercased() == "idle"
+                && !isSnapshotRendering {
+                idleSelectModelBanner
             }
 
             VStack(alignment: .leading, spacing: 11) {
@@ -2411,7 +2423,11 @@ struct StudioView: View {
                 .fill(theme.ochre)
                 .frame(width: 6.5, height: 6.5)
 
-            Text(store.L("本地推理引擎未启动，启动后即可实时生成图像", "Start the local engine to generate new images"))
+            Text(
+                store.studioMode == .video
+                    ? store.L("本地推理引擎未启动，启动后可自由选择要加载的视频或生图模型", "Start the local engine, then pick which model to load")
+                    : store.L("本地推理引擎未启动，启动后可自由选择要加载的模型（不强占内存）", "Start the local engine — no model is preloaded until you choose")
+            )
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(theme.inkSecondary)
                 .lineLimit(1)
@@ -2435,6 +2451,50 @@ struct StudioView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(theme.hairline, lineWidth: 0.8)
+        )
+    }
+
+    private var idleSelectModelBanner: some View {
+        let readyModels = store.models.filter(\.downloaded)
+        return HStack(spacing: 10) {
+            Circle()
+                .fill(theme.sage)
+                .frame(width: 6.5, height: 6.5)
+
+            Text(
+                readyModels.isEmpty
+                    ? store.L("引擎已在线，请先在「引擎」页下载模型权重", "Engine online — download a model in the Engine tab")
+                    : store.L("引擎已在线 · 选择要加载的模型：", "Engine online — choose a model to load:")
+            )
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(theme.inkSecondary)
+            .lineLimit(1)
+
+            Spacer(minLength: 6)
+
+            if !readyModels.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(readyModels) { model in
+                        AtelierSecondaryButton(
+                            title: model.shortName,
+                            symbol: model.isVideoModel ? "film" : "sparkles",
+                            theme: theme,
+                            disabled: store.isMutatingModel,
+                            compact: true
+                        ) {
+                            store.loadModelAndAlignMode(model.id)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8.5)
+        .background(theme.surfaceElevated)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(theme.sage.opacity(0.32), lineWidth: 0.9)
         )
     }
 }
@@ -2697,7 +2757,7 @@ struct StudioInspectorView: View {
     }
 }
 
-// MARK: - 2. GALLERY WORKSPACE (Curated Contact Sheet + Single & Batch Trash Deletion)
+// MARK: - 2. GALLERY WORKSPACE (Grid + Silky Modal Lightbox + macOS Finder Gallery Mode)
 
 struct GalleryView: View {
     @ObservedObject var store: EngineStore
@@ -2706,6 +2766,8 @@ struct GalleryView: View {
 
     @State private var itemPendingDelete: GalleryItem?
     @State private var confirmBatchDelete: Bool = false
+    @State private var stageHovered: Bool = false
+    @State private var lightboxStageHovered: Bool = false
 
     private let gridColumns = [
         GridItem(.adaptive(minimum: 198, maximum: 280), spacing: 18)
@@ -2713,97 +2775,85 @@ struct GalleryView: View {
 
     var body: some View {
         GeometryReader { outerGeo in
-            let showInspector = store.showGalleryInspector && store.selectedGalleryItem != nil && !store.isGallerySelectionMode
-            let dockInline = outerGeo.size.width >= 860
+            let isFinderMode = (store.galleryDisplayMode == .finder) && !store.isGallerySelectionMode
 
-            ZStack(alignment: .trailing) {
-                HStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        galleryHeaderToolbar
+            ZStack {
+                // Base gallery workspace — NEVER squeezed or reflowed when clicking a card!
+                VStack(spacing: 0) {
+                    galleryHeaderToolbar
 
-                        if store.isGallerySelectionMode {
-                            batchSelectionBar
-                                .transition(.move(edge: .top).combined(with: .opacity))
-                        }
-
-                        Rectangle()
-                            .fill(theme.hairline)
-                            .frame(height: 1)
-
-                        if store.filteredGalleryItems.isEmpty {
-                            emptyGalleryPlaceholder
-                        } else {
-                            SnapshotSafeScrollContainer {
-                                LazyVGrid(columns: gridColumns, spacing: 20) {
-                                    ForEach(Array(store.filteredGalleryItems.prefix(isSnapshotRendering ? 9 : 240))) { item in
-                                        GalleryArtworkCard(
-                                            item: item,
-                                            image: store.loadImage(for: item),
-                                            isSelected: store.isGallerySelectionMode
-                                                ? store.selectedGalleryIDs.contains(item.id)
-                                                : (store.showGalleryInspector && store.selectedGalleryItemID == item.id),
-                                            isSelectionMode: store.isGallerySelectionMode,
-                                            language: store.language,
-                                            theme: theme,
-                                            onTap: {
-                                                if store.isGallerySelectionMode {
-                                                    store.toggleGalleryItemSelection(item.id)
-                                                } else {
-                                                    withAnimation(DS.Motion.panelSpring) {
-                                                        if store.selectedGalleryItemID == item.id && store.showGalleryInspector {
-                                                            store.showGalleryInspector = false
-                                                        } else {
-                                                            store.selectedGalleryItemID = item.id
-                                                            store.showGalleryInspector = true
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            onReuse: { store.reuseInStudio(item) },
-                                            onEdit: { store.enterEditMode(with: item) },
-                                            onCopyImage: { store.copyArtwork(item) },
-                                            onCopyPrompt: { store.copyText(item.prompt, label: store.L("提示词", "prompt")) },
-                                            onSave: { store.saveArtwork(item) },
-                                            onReveal: { store.revealInFinder(item) },
-                                            onDelete: { itemPendingDelete = item }
-                                        )
-                                    }
-                                }
-                                .padding(24)
-                            }
-                        }
+                    if store.isGallerySelectionMode {
+                        batchSelectionBar
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    if showInspector && dockInline, let selected = store.selectedGalleryItem {
-                        Rectangle()
-                            .fill(theme.hairline)
-                            .frame(width: 1)
+                    Rectangle()
+                        .fill(theme.hairline)
+                        .frame(height: 1)
 
-                        galleryDetailDrawer(selected)
-                            .frame(width: 296)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    if store.filteredGalleryItems.isEmpty {
+                        emptyGalleryPlaceholder
+                    } else if isFinderMode {
+                        finderGalleryWorkspace
+                            .transition(.opacity)
+                    } else {
+                        gridContactSheetWorkspace
+                            .transition(.opacity)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.canvas)
+                .animation(.easeInOut(duration: 0.2), value: isFinderMode)
+                .animation(DS.Motion.quickSpring, value: store.isGallerySelectionMode)
 
-                if showInspector && !dockInline, let selected = store.selectedGalleryItem {
-                    HStack(spacing: 0) {
-                        Spacer()
-                        galleryDetailDrawer(selected)
-                            .frame(width: 296)
-                            .background(theme.surfaceElevated)
-                            .overlay(
-                                Rectangle().fill(theme.hairlineStrong).frame(width: 1),
-                                alignment: .leading
-                            )
-                            .shadow(color: .black.opacity(theme.isDark ? 0.45 : 0.14), radius: 24, x: -6)
-                    }
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                // Silky Modal Lightbox Overlay (zero layout shift on the underlying grid!)
+                if let modalItem = store.lightboxItem, !isSnapshotRendering {
+                    galleryLightboxOverlay(modalItem, viewport: outerGeo.size)
+                        .zIndex(50)
                 }
             }
-            .animation(DS.Motion.panelSpring, value: showInspector)
-            .animation(DS.Motion.quickSpring, value: store.isGallerySelectionMode)
-            .background(theme.canvas)
+            .focusable(true)
+            .focusEffectDisabled()
+            .onKeyPress(.escape) {
+                if store.lightboxItemID != nil {
+                    store.closeLightbox()
+                    return .handled
+                }
+                return .ignored
+            }
+            .onKeyPress(.leftArrow) {
+                if store.lightboxItemID != nil {
+                    store.stepLightbox(delta: -1)
+                    return .handled
+                }
+                if store.galleryDisplayMode == .finder && !store.isGallerySelectionMode {
+                    store.stepFinderSelection(delta: -1)
+                    return .handled
+                }
+                return .ignored
+            }
+            .onKeyPress(.rightArrow) {
+                if store.lightboxItemID != nil {
+                    store.stepLightbox(delta: 1)
+                    return .handled
+                }
+                if store.galleryDisplayMode == .finder && !store.isGallerySelectionMode {
+                    store.stepFinderSelection(delta: 1)
+                    return .handled
+                }
+                return .ignored
+            }
+            .onKeyPress(.space) {
+                if store.lightboxItemID != nil {
+                    store.closeLightbox()
+                    return .handled
+                }
+                if store.galleryDisplayMode == .finder, let active = store.activeFinderItem {
+                    store.openLightbox(for: active)
+                    return .handled
+                }
+                return .ignored
+            }
             .confirmationDialog(
                 store.L("确定要将此作品移至废纸篓吗？", "Move this capture to Trash?"),
                 isPresented: Binding(
@@ -2822,7 +2872,7 @@ struct GalleryView: View {
                     itemPendingDelete = nil
                 }
             } message: {
-                Text(store.L("对应的 PNG 图像与元数据将移入系统废纸篓，随时可恢复。", "The PNG image and metadata file will be moved to your macOS Trash."))
+                Text(store.L("对应的作品文件与元数据将移入系统废纸篓，随时可恢复。", "The artwork file and metadata will be moved to your macOS Trash."))
             }
             .confirmationDialog(
                 store.L("确定要将所选的 \(store.selectedGalleryIDs.count) 张作品移至废纸篓吗？", "Move \(store.selectedGalleryIDs.count) selected captures to Trash?"),
@@ -2837,14 +2887,430 @@ struct GalleryView: View {
         }
     }
 
+    // MARK: - Grid Mode (Full-Width Contact Sheet, Click Opens Silky Modal)
+
+    private var gridContactSheetWorkspace: some View {
+        SnapshotSafeScrollContainer {
+            LazyVGrid(columns: gridColumns, spacing: 20) {
+                ForEach(Array(store.filteredGalleryItems.prefix(isSnapshotRendering ? 9 : 240))) { item in
+                    GalleryArtworkCard(
+                        item: item,
+                        image: store.loadImage(for: item),
+                        isSelected: store.isGallerySelectionMode
+                            ? store.selectedGalleryIDs.contains(item.id)
+                            : (store.lightboxItemID == item.id),
+                        isSelectionMode: store.isGallerySelectionMode,
+                        language: store.language,
+                        theme: theme,
+                        onTap: {
+                            if store.isGallerySelectionMode {
+                                store.toggleGalleryItemSelection(item.id)
+                            } else {
+                                store.openLightbox(for: item)
+                            }
+                        },
+                        onReuse: { store.reuseInStudio(item) },
+                        onEdit: { store.enterEditMode(with: item) },
+                        onCopyImage: { store.copyArtwork(item) },
+                        onCopyPrompt: { store.copyText(item.prompt, label: store.L("提示词", "prompt")) },
+                        onSave: { store.saveArtwork(item) },
+                        onReveal: { store.revealInFinder(item) },
+                        onDelete: { itemPendingDelete = item }
+                    )
+                }
+            }
+            .padding(24)
+        }
+    }
+
+    // MARK: - Authentic macOS Finder Gallery Mode (Hero Stage + Fixed Info Pane + Bottom Filmstrip)
+
+    private var finderGalleryWorkspace: some View {
+        let items = store.filteredGalleryItems
+        let active = store.activeFinderItem ?? items.first
+        let activeIdx = active.flatMap { cur in items.firstIndex(where: { $0.id == cur.id }) } ?? 0
+
+        return VStack(spacing: 0) {
+            // Top Split: Large Hero Preview + Fixed Finder Metadata Inspector
+            HStack(spacing: 0) {
+                // Hero Stage
+                GeometryReader { stageGeo in
+                    ZStack {
+                        theme.canvas
+
+                        if let active {
+                            let maxW = max(stageGeo.size.width - 76, 220)
+                            let maxH = max(stageGeo.size.height - 56, 180)
+                            let aspect = max(CGFloat(active.width) / max(CGFloat(active.height), 1), 0.35)
+                            let fitted = finderFittedSize(maxWidth: maxW, maxHeight: maxH, aspect: aspect)
+
+                            Group {
+                                if active.isVideo {
+                                    AtelierVideoPlayerView(
+                                        videoURL: store.videoFileURL(for: active),
+                                        posterImage: store.loadImage(for: active),
+                                        durationSeconds: active.durationSeconds ?? 3.0,
+                                        hasAudio: active.hasAudio ?? true,
+                                        width: fitted.width,
+                                        height: fitted.height,
+                                        theme: theme
+                                    )
+                                } else if let img = store.loadImage(for: active) {
+                                    Image(nsImage: img)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .aspectRatio(contentMode: .fit)
+                                        .frame(width: fitted.width, height: fitted.height)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .padding(6)
+                                        .background(theme.surface)
+                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                .strokeBorder(theme.hairline, lineWidth: 0.8)
+                                        )
+                                        .shadow(color: .black.opacity(theme.isDark ? 0.42 : 0.09), radius: 22, y: 10)
+                                        .onTapGesture(count: 2) {
+                                            store.openLightbox(for: active)
+                                        }
+                                } else {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(theme.well)
+                                        .frame(width: fitted.width, height: fitted.height)
+                                        .overlay(
+                                            Image(systemName: active.isVideo ? "film" : "photo")
+                                                .font(.system(size: 30, weight: .light))
+                                                .foregroundStyle(theme.inkTertiary)
+                                        )
+                                }
+                            }
+                            .id(active.id)
+                            .transition(.opacity)
+                            .animation(.easeOut(duration: 0.16), value: active.id)
+
+                            // Subtle floating navigation arrows & Lightbox zoom trigger
+                            if items.count > 1 {
+                                HStack {
+                                    finderEdgeNavButton(
+                                        symbol: "chevron.left",
+                                        disabled: activeIdx <= 0,
+                                        visible: stageHovered
+                                    ) {
+                                        store.stepFinderSelection(delta: -1)
+                                    }
+                                    Spacer()
+                                    finderEdgeNavButton(
+                                        symbol: "chevron.right",
+                                        disabled: activeIdx >= items.count - 1,
+                                        visible: stageHovered
+                                    ) {
+                                        store.stepFinderSelection(delta: 1)
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                            }
+
+                            // Top-right quick expand to Lightbox button
+                            VStack {
+                                HStack {
+                                    Spacer()
+                                    Button {
+                                        store.openLightbox(for: active)
+                                    } label: {
+                                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundStyle(theme.inkPrimary)
+                                            .frame(width: 30, height: 30)
+                                            .background(.ultraThinMaterial)
+                                            .clipShape(Circle())
+                                            .overlay(Circle().strokeBorder(theme.hairlineStrong, lineWidth: 0.7))
+                                    }
+                                    .buttonStyle(TactilePressButtonStyle())
+                                    .pointingHandCursor()
+                                    .help(store.L("弹窗放大检视 (空格键)", "Open Lightbox (Space)"))
+                                    .opacity(stageHovered ? 0.96 : 0.45)
+                                    .animation(.easeOut(duration: 0.16), value: stageHovered)
+                                }
+                                Spacer()
+                            }
+                            .padding(14)
+                        }
+                    }
+                    .onHover { hovering in
+                        stageHovered = hovering
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                // Fixed Finder Inspector Sidebar (never causes layout jump when switching items)
+                if store.showFinderInspector, let active {
+                    Rectangle()
+                        .fill(theme.hairline)
+                        .frame(width: 1)
+
+                    artworkInfoSidebar(active, showCloseButton: false, onClose: {})
+                        .frame(width: 288)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Rectangle()
+                .fill(theme.hairline)
+                .frame(height: 1)
+
+            // Bottom macOS Finder Filmstrip Carousel
+            VStack(spacing: 0) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 10) {
+                            ForEach(items) { item in
+                                let isCurrent = (item.id == active?.id)
+                                FinderFilmstripTile(
+                                    item: item,
+                                    image: store.loadImage(for: item),
+                                    isSelected: isCurrent,
+                                    theme: theme
+                                ) {
+                                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                                        store.selectedGalleryItemID = item.id
+                                    }
+                                }
+                                .id(item.id)
+                            }
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                    }
+                    .onChange(of: active?.id) { _, newID in
+                        if let newID {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                proxy.scrollTo(newID, anchor: .center)
+                            }
+                        }
+                    }
+                    .onAppear {
+                        if let id = active?.id {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
+                    }
+                }
+                .frame(height: 92)
+
+                // Subtle Finder Status Footer inside the filmstrip bar
+                if let active {
+                    HStack(spacing: 10) {
+                        Text("\(activeIdx + 1) / \(items.count)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.inkSecondary)
+
+                        Text("·")
+                            .foregroundStyle(theme.inkTertiary)
+
+                        Text(active.filename)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(theme.inkTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        Spacer()
+
+                        Text(store.L("← / → 切换 · 空格键放大检视", "← / → Navigate · Space for Lightbox"))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.inkTertiary)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 8)
+                }
+            }
+            .background(theme.rail.opacity(theme.isDark ? 0.92 : 0.65))
+        }
+    }
+
+    private func finderEdgeNavButton(
+        symbol: String,
+        disabled: Bool,
+        visible: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.inkPrimary)
+                .frame(width: 34, height: 34)
+                .background(.ultraThinMaterial)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(theme.hairlineStrong, lineWidth: 0.7))
+                .shadow(color: .black.opacity(theme.isDark ? 0.35 : 0.10), radius: 8, y: 3)
+        }
+        .buttonStyle(TactilePressButtonStyle())
+        .pointingHandCursor()
+        .disabled(disabled)
+        .opacity(disabled ? 0.0 : (visible ? 0.95 : 0.28))
+        .animation(.easeOut(duration: 0.16), value: visible)
+    }
+
+    private func finderFittedSize(maxWidth: CGFloat, maxHeight: CGFloat, aspect: CGFloat) -> CGSize {
+        let boxAspect = maxWidth / max(maxHeight, 1)
+        if aspect > boxAspect {
+            return CGSize(width: maxWidth, height: maxWidth / aspect)
+        } else {
+            return CGSize(width: maxHeight * aspect, height: maxHeight)
+        }
+    }
+
+    // MARK: - Silky Floating Modal Lightbox (Zero Layout Reflow!)
+
+    private func galleryLightboxOverlay(_ item: GalleryItem, viewport: CGSize) -> some View {
+        let items = store.filteredGalleryItems
+        let idx = items.firstIndex(where: { $0.id == item.id }) ?? 0
+        let modalW = min(max(viewport.width - 72, 620), 1160)
+        let modalH = min(max(viewport.height - 64, 460), 760)
+        let sidebarW: CGFloat = modalW >= 820 ? 304 : 264
+        let mediaMaxW = max(modalW - sidebarW - 56, 260)
+        let mediaMaxH = max(modalH - 64, 240)
+        let aspect = max(CGFloat(item.width) / max(CGFloat(item.height), 1), 0.35)
+        let fitted = finderFittedSize(maxWidth: mediaMaxW, maxHeight: mediaMaxH, aspect: aspect)
+
+        return ZStack {
+            // Translucent darkroom backdrop — click outside to dismiss smoothly
+            Color.black.opacity(theme.isDark ? 0.72 : 0.46)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    store.closeLightbox()
+                }
+                .transition(.opacity)
+
+            // Floating Theater Card
+            HStack(spacing: 0) {
+                // Left Media Stage
+                ZStack {
+                    (theme.isDark ? Color(red: 0.075, green: 0.075, blue: 0.082) : Color(red: 0.945, green: 0.937, blue: 0.922))
+
+                    Group {
+                        if item.isVideo {
+                            AtelierVideoPlayerView(
+                                videoURL: store.videoFileURL(for: item),
+                                posterImage: store.loadImage(for: item),
+                                durationSeconds: item.durationSeconds ?? 3.0,
+                                hasAudio: item.hasAudio ?? true,
+                                width: fitted.width,
+                                height: fitted.height,
+                                theme: theme
+                            )
+                        } else if let img = store.loadImage(for: item) {
+                            Image(nsImage: img)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: fitted.width, height: fitted.height)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .shadow(color: .black.opacity(theme.isDark ? 0.5 : 0.16), radius: 22, y: 10)
+                        } else {
+                            Image(systemName: item.isVideo ? "film" : "photo")
+                                .font(.system(size: 32, weight: .light))
+                                .foregroundStyle(theme.inkTertiary)
+                        }
+                    }
+                    .id(item.id)
+                    .transition(.opacity)
+                    .animation(.easeOut(duration: 0.16), value: item.id)
+
+                    // Left / Right Modal Flip Chevrons
+                    if items.count > 1 {
+                        HStack {
+                            finderEdgeNavButton(
+                                symbol: "chevron.left",
+                                disabled: false,
+                                visible: lightboxStageHovered
+                            ) {
+                                store.stepLightbox(delta: -1)
+                            }
+                            Spacer()
+                            finderEdgeNavButton(
+                                symbol: "chevron.right",
+                                disabled: false,
+                                visible: lightboxStageHovered
+                            ) {
+                                store.stepLightbox(delta: 1)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                    }
+
+                    // Bottom Frosted Counter Pill
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 8) {
+                            Text("\(idx + 1) / \(max(items.count, 1))")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                            Text("·")
+                                .foregroundStyle(theme.inkTertiary)
+                            Text("\(item.width) × \(item.height)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .monospacedDigit()
+                            if item.isVideo, let dur = item.durationSeconds {
+                                Text("·")
+                                    .foregroundStyle(theme.inkTertiary)
+                                Text(String(format: "%.1fs · %dfps", dur, item.fps ?? 24))
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .monospacedDigit()
+                            }
+                        }
+                        .foregroundStyle(theme.inkPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5.5)
+                        .background(.ultraThinMaterial)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().strokeBorder(theme.hairlineStrong, lineWidth: 0.65))
+                        .padding(.bottom, 14)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onHover { hovering in
+                    lightboxStageHovered = hovering
+                }
+
+                Rectangle()
+                    .fill(theme.hairline)
+                    .frame(width: 1)
+
+                // Right Metadata & Actions Panel
+                artworkInfoSidebar(item, showCloseButton: true) {
+                    store.closeLightbox()
+                }
+                .frame(width: sidebarW)
+            }
+            .frame(width: modalW, height: modalH)
+            .background(theme.surfaceElevated)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(theme.hairlineStrong, lineWidth: 0.9)
+            )
+            .shadow(color: .black.opacity(theme.isDark ? 0.60 : 0.24), radius: 38, y: 18)
+            .transition(
+                .asymmetric(
+                    insertion: .scale(scale: 0.94).combined(with: .opacity),
+                    removal: .scale(scale: 0.96).combined(with: .opacity)
+                )
+            )
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: store.lightboxItemID)
+    }
+
+    // MARK: - Gallery Toolbar
+
     private var galleryHeaderToolbar: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
                 gallerySearchField
-                    .frame(minWidth: 148, idealWidth: 196, maxWidth: 220)
+                    .frame(minWidth: 140, idealWidth: 188, maxWidth: 215)
                 modelFilterControl
                 sortOrderControl
                 Spacer(minLength: 4)
+                displayModeControl
                 galleryManagementButtons
             }
 
@@ -2852,6 +3318,7 @@ struct GalleryView: View {
                 HStack(spacing: 10) {
                     gallerySearchField
                         .frame(maxWidth: .infinity)
+                    displayModeControl
                     galleryManagementButtons
                 }
                 HStack(spacing: 10) {
@@ -2863,6 +3330,28 @@ struct GalleryView: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
+    }
+
+    private var displayModeControl: some View {
+        SlidingSegmentedControl(
+            items: GalleryDisplayMode.allCases.map {
+                .init(value: $0, title: $0.title(in: store.language), symbol: $0.symbolName)
+            },
+            selection: Binding(
+                get: { store.galleryDisplayMode },
+                set: { newMode in
+                    if store.isGallerySelectionMode && newMode == .finder {
+                        store.isGallerySelectionMode = false
+                    }
+                    store.galleryDisplayMode = newMode
+                    if newMode == .finder && store.selectedGalleryItemID == nil {
+                        store.selectedGalleryItemID = store.filteredGalleryItems.first?.id
+                    }
+                }
+            ),
+            theme: theme,
+            itemPaddingH: 9
+        )
     }
 
     private var gallerySearchField: some View {
@@ -2940,6 +3429,22 @@ struct GalleryView: View {
 
     private var galleryManagementButtons: some View {
         HStack(spacing: 8) {
+            if store.galleryDisplayMode == .finder && !store.isGallerySelectionMode {
+                AtelierIconButton(
+                    symbol: store.showFinderInspector ? "sidebar.right" : "info.circle",
+                    tooltip: store.showFinderInspector
+                        ? store.L("隐藏右侧信息栏", "Hide Info Sidebar")
+                        : store.L("显示右侧信息栏", "Show Info Sidebar"),
+                    theme: theme,
+                    isActive: store.showFinderInspector,
+                    size: 33
+                ) {
+                    withAnimation(DS.Motion.panelSpring) {
+                        store.showFinderInspector.toggle()
+                    }
+                }
+            }
+
             if !store.galleryItems.isEmpty {
                 AtelierSecondaryButton(
                     title: store.isGallerySelectionMode
@@ -3017,31 +3522,43 @@ struct GalleryView: View {
             )
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(theme.inkPrimary)
-            Text(store.L("在工作台生成的作品会自动归档于此，支持参数复用与批量清理。", "Generated images are archived here automatically for parameter reuse and curation."))
+            Text(store.L("在工作台生成的图像与电影音画视频会自动归档于此，支持参数复用与画廊浏览。", "Generated images and cinema audio-video clips are archived here for reuse and curation."))
                 .font(.system(size: 12.5))
                 .foregroundStyle(theme.inkSecondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 340)
+                .frame(maxWidth: 360)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func galleryDetailDrawer(_ item: GalleryItem) -> some View {
+    // MARK: - Shared Artwork Info & Actions Sidebar (Used in Both Lightbox Modal & Finder Gallery Mode)
+
+    private func artworkInfoSidebar(
+        _ item: GalleryItem,
+        showCloseButton: Bool,
+        onClose: @escaping () -> Void
+    ) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(store.L("作品检视", "Artwork Info"))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(theme.inkPrimary)
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: item.isVideo ? "film" : "photo")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(item.isVideo ? theme.terracotta : theme.inkSecondary)
+                    Text(item.isVideo ? store.L("电影音画视频", "Cinema Video") : store.L("作品检视", "Artwork Info"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.inkPrimary)
+                }
+
                 Spacer()
-                AtelierIconButton(
-                    symbol: "xmark",
-                    tooltip: store.L("关闭详情", "Close"),
-                    theme: theme,
-                    size: 26
-                ) {
-                    withAnimation(DS.Motion.panelSpring) {
-                        store.showGalleryInspector = false
-                    }
+
+                if showCloseButton {
+                    AtelierIconButton(
+                        symbol: "xmark",
+                        tooltip: store.L("关闭弹窗 (Esc)", "Close (Esc)"),
+                        theme: theme,
+                        size: 26,
+                        action: onClose
+                    )
                 }
             }
             .padding(.horizontal, 18)
@@ -3050,30 +3567,8 @@ struct GalleryView: View {
             Rectangle().fill(theme.hairline).frame(height: 1)
 
             SnapshotSafeScrollContainer {
-                VStack(alignment: .leading, spacing: 18) {
-                    if item.isVideo {
-                        AtelierVideoPlayerView(
-                            videoURL: store.videoFileURL(for: item),
-                            posterImage: store.loadImage(for: item),
-                            durationSeconds: item.durationSeconds ?? 3.0,
-                            hasAudio: item.hasAudio ?? true,
-                            width: 268,
-                            height: 152,
-                            theme: theme
-                        )
-                    } else if let img = store.loadImage(for: item) {
-                        Image(nsImage: img)
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: .fit)
-                            .frame(maxWidth: .infinity, maxHeight: 248)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(theme.hairlineStrong, lineWidth: 0.8)
-                            )
-                    }
-
+                VStack(alignment: .leading, spacing: 16) {
+                    // Primary Actions
                     HStack(spacing: 8) {
                         if !item.isVideo {
                             AtelierPrimaryButton(
@@ -3097,15 +3592,28 @@ struct GalleryView: View {
                         }
                     }
 
-                    HStack(spacing: 8) {
-                        AtelierSecondaryButton(
-                            title: store.L("复制", "Copy"),
-                            symbol: "doc.on.doc",
-                            theme: theme,
-                            fullWidth: true,
-                            compact: true
-                        ) {
-                            store.copyArtwork(item)
+                    // Quick Utility Row
+                    HStack(spacing: 7) {
+                        if !item.isVideo {
+                            AtelierSecondaryButton(
+                                title: store.L("复制", "Copy"),
+                                symbol: "doc.on.doc",
+                                theme: theme,
+                                fullWidth: true,
+                                compact: true
+                            ) {
+                                store.copyArtwork(item)
+                            }
+                        } else {
+                            AtelierSecondaryButton(
+                                title: store.L("导出", "Export"),
+                                symbol: "square.and.arrow.up",
+                                theme: theme,
+                                fullWidth: true,
+                                compact: true
+                            ) {
+                                store.saveArtwork(item)
+                            }
                         }
 
                         AtelierSecondaryButton(
@@ -3132,6 +3640,7 @@ struct GalleryView: View {
 
                     Rectangle().fill(theme.hairline).frame(height: 1)
 
+                    // Prompt Section
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text(store.L("提示词", "Prompt"))
@@ -3154,20 +3663,51 @@ struct GalleryView: View {
                             .textSelection(.enabled)
                     }
 
+                    if item.isVideo, let ap = item.audioPrompt, !ap.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "waveform")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(theme.terracotta)
+                                Text(store.L("32 kHz 立体声声景", "32 kHz Soundscape"))
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(theme.inkPrimary)
+                            }
+                            Text(ap)
+                                .font(.system(size: 11.5))
+                                .lineSpacing(3)
+                                .foregroundStyle(theme.inkSecondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+
                     Rectangle().fill(theme.hairline).frame(height: 1)
 
+                    // Technical Specs
                     VStack(spacing: 8) {
                         detailSpecRow(store.L("模型", "Model"), item.modelDisplayName)
                         detailSpecRow(store.L("分辨率", "Size"), "\(item.width) × \(item.height)")
+                        if item.isVideo, let dur = item.durationSeconds {
+                            detailSpecRow(
+                                store.L("时长 / 帧率", "Duration"),
+                                String(format: "%.1fs · %df @ %dfps", dur, item.numFrames ?? 73, item.fps ?? 24)
+                            )
+                        }
                         detailSpecRow(store.L("随机种子", "Seed"), String(item.seed))
-                        detailSpecRow(store.L("生成耗时", "Total Time"), String(format: "%.2fs", item.telemetry.totalSeconds))
+                        detailSpecRow(store.L("总耗时", "Total Time"), String(format: "%.2fs", item.telemetry.totalSeconds))
+                        if item.telemetry.ditSeconds > 0 {
+                            detailSpecRow(
+                                "DiT / VAE",
+                                String(format: "%.1fs / %.1fs", item.telemetry.ditSeconds, item.telemetry.vaeSeconds)
+                            )
+                        }
                         detailSpecRow(store.L("峰值内存", "Peak RAM"), String(format: "%.2f GB", item.telemetry.peakMemoryGB))
                     }
                 }
                 .padding(18)
             }
         }
-        .background(theme.rail.opacity(theme.isDark ? 0.88 : 0.55))
+        .background(theme.rail.opacity(theme.isDark ? 0.90 : 0.58))
     }
 
     private func detailSpecRow(_ key: String, _ val: String) -> some View {
@@ -3181,6 +3721,88 @@ struct GalleryView: View {
                 .monospacedDigit()
                 .foregroundStyle(theme.inkPrimary)
                 .lineLimit(1)
+        }
+    }
+}
+
+// MARK: - Finder Gallery Bottom Filmstrip Thumbnail Tile
+
+struct FinderFilmstripTile: View {
+    let item: GalleryItem
+    let image: NSImage?
+    let isSelected: Bool
+    let theme: InstrumentTheme
+    let onTap: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    private var tileWidth: CGFloat {
+        item.isVideo ? 92 : 66
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack(alignment: .bottomTrailing) {
+                Group {
+                    if let image {
+                        Image(nsImage: image)
+                            .resizable()
+                            .interpolation(.medium)
+                            .aspectRatio(contentMode: .fill)
+                    } else {
+                        theme.well
+                            .overlay(
+                                Image(systemName: item.isVideo ? "film" : "photo")
+                                    .font(.system(size: 15, weight: .light))
+                                    .foregroundStyle(theme.inkTertiary)
+                            )
+                    }
+                }
+                .frame(width: tileWidth, height: 64)
+                .clipped()
+
+                if item.isVideo {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 7.5))
+                        if let dur = item.durationSeconds {
+                            Text(String(format: "%.0fs", dur))
+                                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(.black.opacity(0.62))
+                    .clipShape(Capsule())
+                    .padding(4)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        isSelected
+                            ? theme.terracotta
+                            : (isHovered ? theme.hairlineStrong : theme.hairline),
+                        lineWidth: isSelected ? 2.4 : 0.8
+                    )
+            )
+            .shadow(
+                color: isSelected
+                    ? theme.terracotta.opacity(theme.isDark ? 0.42 : 0.25)
+                    : .black.opacity(theme.isDark ? 0.25 : 0.06),
+                radius: isSelected ? 8 : 3,
+                y: isSelected ? 3 : 1
+            )
+            .scaleEffect(isSelected ? 1.06 : (isHovered ? 1.025 : 1.0))
+            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isSelected)
+            .animation(.easeOut(duration: 0.14), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .pointingHandCursor()
+        .onHover { hovering in
+            isHovered = hovering
         }
     }
 }

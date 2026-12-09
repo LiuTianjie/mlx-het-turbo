@@ -2,6 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 BUILD_DIR="${SCRIPT_DIR}/build"
 APP_DISPLAY_NAME="MLX Het Turbo"
 EXECUTABLE_NAME="MLXHetTurboApp"
@@ -9,6 +10,14 @@ APP_BUNDLE="${BUILD_DIR}/${APP_DISPLAY_NAME}.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
+FRAMEWORKS_DIR="${CONTENTS_DIR}/Frameworks"
+
+APP_VERSION="${APP_VERSION:-0.5.1}"
+SPARKLE_VERSION="${SPARKLE_VERSION:-2.10.1}"
+SPARKLE_CACHE_DIR="${REPO_ROOT}/.cache/sparkle/${SPARKLE_VERSION}"
+SPARKLE_FRAMEWORK_SRC="${SPARKLE_CACHE_DIR}/Sparkle.framework"
+SPARKLE_PUBLIC_ED_KEY="${SPARKLE_PUBLIC_ED_KEY:-DLxueWPWCjIUKtcn9KSn0WFFNlM1HGsMTN6gnmj9BF0=}"
+SPARKLE_FEED_URL="${SPARKLE_FEED_URL:-https://github.com/LiuTianjie/mlx-het-turbo/releases/latest/download/appcast.xml}"
 
 case "${1:-}" in
   --clean)
@@ -24,7 +33,7 @@ case "${1:-}" in
     cat <<EOF
 Usage: bash macos/MLXHetTurboApp/build.sh [--clean]
 
-Builds the standalone native macOS 14+ desktop application bundle at:
+Builds the standalone native macOS 14+ desktop application bundle with Sparkle 2 at:
   macos/MLXHetTurboApp/build/MLX Het Turbo.app
 
 Options:
@@ -51,12 +60,27 @@ if ! command -v swiftc >/dev/null 2>&1; then
   exit 1
 fi
 
+# 0. Ensure Sparkle 2.x framework is cached locally
+if [[ ! -d "${SPARKLE_FRAMEWORK_SRC}" ]]; then
+  echo "[${EXECUTABLE_NAME}] Downloading Sparkle ${SPARKLE_VERSION}..."
+  mkdir -p "${SPARKLE_CACHE_DIR}"
+  SPARKLE_ARCHIVE="${SPARKLE_CACHE_DIR}/Sparkle-${SPARKLE_VERSION}.tar.xz"
+  curl -fsSL "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz" \
+    -o "${SPARKLE_ARCHIVE}"
+  tar -xJf "${SPARKLE_ARCHIVE}" -C "${SPARKLE_CACHE_DIR}"
+  rm -f "${SPARKLE_ARCHIVE}"
+fi
+
 ARCH="$(uname -m)"
 TARGET="${ARCH}-apple-macosx14.0"
 
-mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
+mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}" "${FRAMEWORKS_DIR}"
 
-# 1. Generate minimalist geometric AppIcon.icns via CoreGraphics + iconutil
+# 1. Embed Sparkle.framework (preserve symlinks via ditto)
+rm -rf "${FRAMEWORKS_DIR}/Sparkle.framework"
+ditto "${SPARKLE_FRAMEWORK_SRC}" "${FRAMEWORKS_DIR}/Sparkle.framework"
+
+# 2. Generate minimalist geometric AppIcon.icns via CoreGraphics + iconutil
 ICONSET_DIR="${BUILD_DIR}/AppIcon.iconset"
 rm -rf "${ICONSET_DIR}"
 echo "[${EXECUTABLE_NAME}] Generating AppIcon.icns..."
@@ -66,20 +90,22 @@ if command -v iconutil >/dev/null 2>&1; then
 fi
 rm -rf "${ICONSET_DIR}"
 
-# 2. Compile Swift 6 sources strictly (-warnings-as-errors, zero external dependencies)
+# 3. Compile Swift 6 sources strictly (-warnings-as-errors, linked against embedded Sparkle 2)
 SOURCES=(
   "${SCRIPT_DIR}/SystemTelemetry.swift"
   "${SCRIPT_DIR}/Models.swift"
   "${SCRIPT_DIR}/VideoPlayerView.swift"
+  "${SCRIPT_DIR}/SparkleUpdater.swift"
   "${SCRIPT_DIR}/EngineStore.swift"
   "${SCRIPT_DIR}/EditAnnotationView.swift"
   "${SCRIPT_DIR}/Views.swift"
   "${SCRIPT_DIR}/AppMain.swift"
 )
 
-echo "[${EXECUTABLE_NAME}] Compiling Swift 6 sources (${TARGET})..."
+echo "[${EXECUTABLE_NAME}] Compiling Swift 6 sources (${TARGET}, Sparkle ${SPARKLE_VERSION})..."
 swiftc -O -parse-as-library -swift-version 6 -warnings-as-errors \
   -target "${TARGET}" \
+  -F "${FRAMEWORKS_DIR}" \
   -framework AppKit \
   -framework SwiftUI \
   -framework Foundation \
@@ -87,11 +113,13 @@ swiftc -O -parse-as-library -swift-version 6 -warnings-as-errors \
   -framework ImageIO \
   -framework AVKit \
   -framework AVFoundation \
+  -framework Sparkle \
+  -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   "${SOURCES[@]}" \
   -o "${MACOS_DIR}/${EXECUTABLE_NAME}"
 
-# 3. Write macOS desktop Info.plist
-cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
+# 4. Write macOS desktop Info.plist with Sparkle 2 feed + EdDSA public key
+cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -113,15 +141,23 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.5.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>${APP_VERSION}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>SUFeedURL</key>
+    <string>${SPARKLE_FEED_URL}</string>
+    <key>SUPublicEDKey</key>
+    <string>${SPARKLE_PUBLIC_ED_KEY}</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUScheduledCheckInterval</key>
+    <integer>86400</integer>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>
@@ -131,15 +167,27 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# 5. Code signing (inside-out for Sparkle 2 XPCServices + Hardened Runtime + Notarization compliance)
 if command -v codesign >/dev/null 2>&1; then
+  SPARKLE_V="${FRAMEWORKS_DIR}/Sparkle.framework/Versions/B"
   if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
-    echo "[${EXECUTABLE_NAME}] Signing with Developer ID: ${CODESIGN_IDENTITY} (Hardened Runtime + timestamp)..."
-    codesign --force --deep --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"
+    echo "[${EXECUTABLE_NAME}] Signing Sparkle 2 nested components & app with Developer ID: ${CODESIGN_IDENTITY}..."
+    codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${SPARKLE_V}/XPCServices/Downloader.xpc"
+    codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${SPARKLE_V}/XPCServices/Installer.xpc"
+    codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${SPARKLE_V}/Autoupdate"
+    codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${SPARKLE_V}/Updater.app"
+    codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${FRAMEWORKS_DIR}/Sparkle.framework"
+    codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"
     codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
   else
-    codesign --force --deep --sign - "${APP_BUNDLE}" >/dev/null 2>&1 || true
+    codesign --force --sign - "${SPARKLE_V}/XPCServices/Downloader.xpc" >/dev/null 2>&1 || true
+    codesign --force --sign - "${SPARKLE_V}/XPCServices/Installer.xpc" >/dev/null 2>&1 || true
+    codesign --force --sign - "${SPARKLE_V}/Autoupdate" >/dev/null 2>&1 || true
+    codesign --force --sign - "${SPARKLE_V}/Updater.app" >/dev/null 2>&1 || true
+    codesign --force --sign - "${FRAMEWORKS_DIR}/Sparkle.framework" >/dev/null 2>&1 || true
+    codesign --force --sign - "${APP_BUNDLE}" >/dev/null 2>&1 || true
   fi
 fi
 
-echo "[${EXECUTABLE_NAME}] Built ${APP_BUNDLE}"
+echo "[${EXECUTABLE_NAME}] Built ${APP_BUNDLE} (v${APP_VERSION}, Sparkle ${SPARKLE_VERSION})"
 echo "[${EXECUTABLE_NAME}] Launch: open \"${APP_BUNDLE}\""

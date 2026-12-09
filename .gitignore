@@ -20,6 +20,7 @@ benchmarks/bench_het_grid
 benchmarks/bench_het
 benchmarks/bench_3way_amx
 .pytest_cache/
+.cache/
 dist/
 build/
 *.egg-info/
