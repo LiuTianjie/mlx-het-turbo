@@ -486,6 +486,79 @@ enum SelfTestRunner {
                 return false
             }
             print("[PASS] Studio Mode Separation & Finder Gallery + Sparkle 2: image mode clean, 2 gallery layouts ready")
+
+            // 8. Retouch Compare <-> Edit Mask & Retouch <-> Video Mode Isolation Verification
+            let sampleImg = NSImage(size: NSSize(width: 128, height: 128))
+            let fakeEditedItem = GalleryItem(
+                id: "selftest_edit_result",
+                filename: "selftest_edit_result.png",
+                url: "/outputs/selftest_edit_result.png",
+                createdAt: 1_700_000_000,
+                modelID: "qwen-image-2.1-turbo",
+                presetID: "balanced",
+                prompt: "replace chicken with psyduck",
+                width: 1024,
+                height: 1024,
+                seed: 42,
+                telemetry: GenerationTelemetry(),
+                mode: "edit"
+            )
+            guard StudioAspectRatio.allCases.contains(.vertical916) else {
+                fputs("[FAIL] StudioAspectRatio missing 9:16 portrait aspect ratio.\n", stderr)
+                return false
+            }
+            let fakeVideoItem = GalleryItem(
+                id: "selftest_video",
+                filename: "selftest_video.mp4",
+                url: "/outputs/selftest_video.mp4",
+                createdAt: 1_700_000_010,
+                modelID: "minimax-h3-turbo",
+                presetID: "fast",
+                prompt: "rain in kyoto",
+                width: 960,
+                height: 544,
+                seed: 99,
+                telemetry: GenerationTelemetry(),
+                mediaType: "video"
+            )
+            studioStore.galleryItems = [fakeVideoItem, fakeEditedItem]
+            studioStore.studioMode = .edit
+            studioStore.editSourceImage = sampleImg
+            studioStore.editBeforeCompareImage = sampleImg
+            studioStore.editResultItem = fakeEditedItem
+            studioStore.activeStudioItem = fakeEditedItem
+            studioStore.showEditResultPreview = true
+
+            // Toggle to Edit Mask and back to Compare without losing state
+            studioStore.returnToEditCanvas()
+            guard !studioStore.showEditResultPreview,
+                  studioStore.canToggleEditCompare,
+                  studioStore.editResultItem?.id == fakeEditedItem.id else {
+                fputs("[FAIL] returnToEditCanvas lost compare toggleability.\n", stderr)
+                return false
+            }
+            studioStore.showEditComparePreview()
+            guard studioStore.showEditResultPreview,
+                  studioStore.editResultItem?.id == fakeEditedItem.id else {
+                fputs("[FAIL] showEditComparePreview failed to restore compare view.\n", stderr)
+                return false
+            }
+
+            // Switch Retouch -> Cinema -> Retouch: must NEVER compare against video!
+            studioStore.switchStudioMode(.video)
+            guard studioStore.activeStudioItem?.isVideo == true else {
+                fputs("[FAIL] switchStudioMode(.video) failed to activate video item.\n", stderr)
+                return false
+            }
+            studioStore.switchStudioMode(.edit)
+            guard studioStore.editResultItem?.id == fakeEditedItem.id,
+                  studioStore.editResultItem?.isVideo == false,
+                  studioStore.activeStudioItem?.id == fakeEditedItem.id,
+                  studioStore.showEditResultPreview else {
+                fputs("[FAIL] Switching Video -> Retouch leaked video item into Retouch Compare!\n", stderr)
+                return false
+            }
+            print("[PASS] Retouch Compare <-> Mask Toggle & Cinema Mode Isolation verified")
         } catch {
             fputs("[FAIL] Cinema Video self-test error: \(error)\n", stderr)
             return false

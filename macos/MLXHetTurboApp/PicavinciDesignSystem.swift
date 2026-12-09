@@ -183,94 +183,260 @@ enum PicavinciTooltipEdge: Sendable {
     case trailing
 }
 
+private struct PicavinciTooltipBubbleView: View {
+    let text: String
+    let isDark: Bool
+
+    static let shadowPad: CGFloat = 10
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(isDark ? Color(hex: 0xF8FAFC) : Color(hex: 0x0F172A))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 9.5)
+            .padding(.vertical, 5)
+            .background(
+                Capsule()
+                    .fill(isDark ? Color(hex: 0x161A23).opacity(0.96) : Color.white.opacity(0.97))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        isDark ? Color.white.opacity(0.15) : Color(hex: 0x0F172A, alpha: 0.12),
+                        lineWidth: 0.75
+                    )
+            )
+            .shadow(
+                color: .black.opacity(isDark ? 0.34 : 0.14),
+                radius: 7,
+                y: 3
+            )
+            .padding(Self.shadowPad)
+    }
+}
+
+@MainActor
+private final class PicavinciTooltipPanelController {
+    static let shared = PicavinciTooltipPanelController()
+
+    private var panel: NSPanel?
+    private var currentToken: UUID?
+    private var eventMonitor: Any?
+    private var resignObserver: NSObjectProtocol?
+
+    private init() {
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel]) { event in
+            Task { @MainActor in
+                PicavinciTooltipPanelController.shared.hideAll()
+            }
+            return event
+        }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                PicavinciTooltipPanelController.shared.hideAll()
+            }
+        }
+    }
+
+    func show(token: UUID, text: String, anchorView: NSView, preferredEdge: PicavinciTooltipEdge, isDark: Bool) {
+        guard !text.isEmpty, let parentWindow = anchorView.window, parentWindow.isVisible else { return }
+
+        let rectInWindow = anchorView.convert(anchorView.bounds, to: nil)
+        let anchorRect = parentWindow.convertToScreen(rectInWindow)
+        guard anchorRect.width > 0, anchorRect.height > 0 else { return }
+
+        let hosting = NSHostingView(rootView: PicavinciTooltipBubbleView(text: text, isDark: isDark))
+        hosting.layoutSubtreeIfNeeded()
+        let fullSize = hosting.fittingSize
+        let pad = PicavinciTooltipBubbleView.shadowPad
+        let visualSize = NSSize(
+            width: max(20, fullSize.width - pad * 2),
+            height: max(18, fullSize.height - pad * 2)
+        )
+
+        let screenSafe = ((parentWindow.screen ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)).insetBy(dx: 8, dy: 8)
+        let windowOverlap = parentWindow.frame.intersection(screenSafe)
+        let windowSafe: NSRect = (
+            windowOverlap.width >= visualSize.width + 16 && windowOverlap.height >= visualSize.height + 16
+        ) ? windowOverlap.insetBy(dx: 8, dy: 8) : screenSafe
+
+        // Strictly place tooltip OUTSIDE anchorRect along its primary axis; only clamp the perpendicular axis.
+        let gap: CGFloat = 10
+        let candidateEdges: [PicavinciTooltipEdge] = {
+            switch preferredEdge {
+            case .top: return [.top, .bottom, .leading, .trailing]
+            case .bottom: return [.bottom, .top, .leading, .trailing]
+            case .leading: return [.leading, .trailing, .top, .bottom]
+            case .trailing: return [.trailing, .leading, .top, .bottom]
+            }
+        }()
+
+        func clampedRect(for edge: PicavinciTooltipEdge, within bounds: NSRect) -> NSRect {
+            let x: CGFloat
+            let y: CGFloat
+            switch edge {
+            case .top:
+                let rawX = anchorRect.midX - visualSize.width / 2
+                x = min(max(rawX, bounds.minX), max(bounds.minX, bounds.maxX - visualSize.width))
+                y = anchorRect.maxY + gap
+            case .bottom:
+                let rawX = anchorRect.midX - visualSize.width / 2
+                x = min(max(rawX, bounds.minX), max(bounds.minX, bounds.maxX - visualSize.width))
+                y = anchorRect.minY - gap - visualSize.height
+            case .leading:
+                x = anchorRect.minX - gap - visualSize.width
+                let rawY = anchorRect.midY - visualSize.height / 2
+                y = min(max(rawY, bounds.minY), max(bounds.minY, bounds.maxY - visualSize.height))
+            case .trailing:
+                x = anchorRect.maxX + gap
+                let rawY = anchorRect.midY - visualSize.height / 2
+                y = min(max(rawY, bounds.minY), max(bounds.minY, bounds.maxY - visualSize.height))
+            }
+            return NSRect(origin: NSPoint(x: x, y: y), size: visualSize)
+        }
+
+        // 1. Prefer an edge that fits inside the window AND never touches the anchor button
+        // 2. Otherwise allow floating outside the window edge (still inside screenSafe) — NEVER overlap the button!
+        var chosenRect: NSRect?
+        for bounds in [windowSafe, screenSafe] {
+            for edge in candidateEdges {
+                let candidate = clampedRect(for: edge, within: bounds)
+                if bounds.contains(candidate) && !candidate.intersects(anchorRect) {
+                    chosenRect = candidate
+                    break
+                }
+            }
+            if chosenRect != nil { break }
+        }
+        let finalVisualRect = chosenRect ?? clampedRect(for: candidateEdges[0], within: screenSafe)
+        let pt = finalVisualRect.origin
+
+        let panelFrame = NSRect(
+            x: round(pt.x - pad),
+            y: round(pt.y - pad),
+            width: ceil(fullSize.width),
+            height: ceil(fullSize.height)
+        )
+
+        let p: NSPanel
+        if let existing = panel {
+            p = existing
+        } else {
+            let created = NSPanel(
+                contentRect: panelFrame,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            created.isOpaque = false
+            created.backgroundColor = .clear
+            created.hasShadow = false
+            created.ignoresMouseEvents = true
+            created.level = .popUpMenu
+            created.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
+            created.animationBehavior = .none
+            panel = created
+            p = created
+        }
+
+        currentToken = token
+        p.contentView = hosting
+        p.setFrame(panelFrame, display: true)
+        p.alphaValue = 0
+        p.orderFront(nil)
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.13
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            p.animator().alphaValue = 1
+        }
+    }
+
+    func hide(token: UUID) {
+        guard currentToken == token else { return }
+        hideAll()
+    }
+
+    func hideAll() {
+        currentToken = nil
+        guard let p = panel, p.isVisible else { return }
+        p.orderOut(nil)
+    }
+}
+
+private final class TooltipAnchorBox {
+    weak var view: NSView?
+}
+
+private struct TooltipAnchorBridge: NSViewRepresentable {
+    let box: TooltipAnchorBox
+
+    func makeNSView(context: Context) -> NSView {
+        let view = PassiveAnchorNSView()
+        box.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        box.view = nsView
+    }
+
+    private final class PassiveAnchorNSView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
 private struct PicavinciTooltipModifier: ViewModifier {
     @Environment(\.isSnapshotRendering) private var isSnapshotRendering
+    @Environment(\.colorScheme) private var colorScheme
     let text: String
     let edge: PicavinciTooltipEdge
 
-    @State private var showTip: Bool = false
+    @State private var token = UUID()
+    @State private var anchorBox = TooltipAnchorBox()
     @State private var hoverTask: Task<Void, Never>?
-
-    private var anchorAlignment: Alignment {
-        switch edge {
-        case .top: return .top
-        case .bottom: return .bottom
-        case .leading: return .leading
-        case .trailing: return .trailing
-        }
-    }
-
-    private var tipOffset: CGSize {
-        switch edge {
-        case .top: return CGSize(width: 0, height: -34)
-        case .bottom: return CGSize(width: 0, height: 34)
-        case .leading: return CGSize(width: -12, height: 0)
-        case .trailing: return CGSize(width: 12, height: 0)
-        }
-    }
 
     func body(content: Content) -> some View {
         if isSnapshotRendering || text.isEmpty {
             content
         } else {
             content
-                .help(text)
-                .zIndex(showTip ? 95 : 0)
-                .overlay(alignment: anchorAlignment) {
-                    if showTip {
-                        tooltipBubble
-                            .fixedSize()
-                            .alignmentGuide(edge == .leading ? .leading : (edge == .trailing ? .trailing : .leading)) { d in
-                                switch edge {
-                                case .leading: return d[.trailing]
-                                case .trailing: return d[.leading]
-                                case .top, .bottom: return d[.leading]
-                                }
-                            }
-                            .offset(tipOffset)
-                            .allowsHitTesting(false)
-                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                    }
-                }
+                .accessibilityLabel(text)
+                .background(TooltipAnchorBridge(box: anchorBox))
                 .onHover { hovering in
                     hoverTask?.cancel()
                     if hovering {
+                        let capturedToken = token
+                        let capturedText = text
+                        let capturedEdge = edge
+                        let capturedDark = (colorScheme == .dark)
                         hoverTask = Task { @MainActor in
                             try? await Task.sleep(for: .milliseconds(180))
-                            guard !Task.isCancelled else { return }
-                            withAnimation(.spring(response: 0.20, dampingFraction: 0.86)) {
-                                showTip = true
-                            }
+                            guard !Task.isCancelled, let view = anchorBox.view else { return }
+                            PicavinciTooltipPanelController.shared.show(
+                                token: capturedToken,
+                                text: capturedText,
+                                anchorView: view,
+                                preferredEdge: capturedEdge,
+                                isDark: capturedDark
+                            )
                         }
                     } else {
-                        withAnimation(.easeOut(duration: 0.10)) {
-                            showTip = false
-                        }
+                        PicavinciTooltipPanelController.shared.hide(token: token)
                     }
                 }
                 .onDisappear {
                     hoverTask?.cancel()
-                    showTip = false
+                    PicavinciTooltipPanelController.shared.hide(token: token)
                 }
         }
-    }
-
-    private var tooltipBubble: some View {
-        Text(text)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(Color(hex: 0xF8FAFC))
-            .lineLimit(1)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(
-                Capsule()
-                    .fill(Color(hex: 0x171B24).opacity(0.95))
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
-            )
-            .shadow(color: .black.opacity(0.28), radius: 8, y: 3)
     }
 }
 
@@ -345,6 +511,7 @@ struct PicavinciGlassBackground<S: InsettableShape>: View {
                 ),
                 lineWidth: 0.85
             )
+            .allowsHitTesting(false)
         )
         .shadow(
             color: .black.opacity(darkLook ? (elevated ? 0.44 : 0.30) : (elevated ? 0.11 : 0.06)),
@@ -907,6 +1074,7 @@ struct SlidingSegmentedControl<Option: Hashable>: View {
                     .overlay(
                         Capsule()
                             .strokeBorder(darkLook ? Color.white.opacity(0.09) : theme.hairline, lineWidth: 0.75)
+                            .allowsHitTesting(false)
                     )
             }
         }
@@ -920,6 +1088,89 @@ struct SlidingSegmentedControl<Option: Hashable>: View {
             if isSelected { return theme.inkPrimary }
             return isHovered ? theme.inkPrimary.opacity(0.85) : theme.inkSecondary
         }
+    }
+}
+
+// MARK: - Native Collapsible Dropdown Parameter Pill (Clean Uncluttered Composer Controls)
+
+struct PicavinciMenuPill<MenuContent: View>: View {
+    let value: String
+    var prefix: String? = nil
+    var tooltip: String? = nil
+    let theme: InstrumentTheme
+    var monospaced: Bool = false
+    var forceDark: Bool = false
+    var height: CGFloat = 26
+    @ViewBuilder let menuContent: () -> MenuContent
+
+    @Environment(\.isSnapshotRendering) private var isSnapshotRendering
+    @State private var isHovered: Bool = false
+
+    private var darkLook: Bool { forceDark || theme.isDark }
+
+    var body: some View {
+        Group {
+            if isSnapshotRendering {
+                pillLabel
+            } else {
+                Menu {
+                    menuContent()
+                } label: {
+                    pillLabel
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .pointingHandCursor()
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        isHovered = hovering
+                    }
+                }
+                .picavinciTooltip(tooltip ?? "", edge: .top)
+            }
+        }
+    }
+
+    private var pillLabel: some View {
+        HStack(spacing: 5) {
+            if let prefix, !prefix.isEmpty {
+                Text(prefix)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(darkLook ? Color(hex: 0x94A3B8) : theme.inkTertiary)
+            }
+            Text(value)
+                .font(
+                    monospaced
+                        ? .system(size: 11, weight: .semibold, design: .monospaced)
+                        : .system(size: 11.5, weight: .semibold)
+                )
+                .foregroundStyle(darkLook ? Color(hex: 0xF1F5F9) : theme.inkPrimary)
+                .lineLimit(1)
+            PicavinciIcon(symbol: .chevronDown, size: 9.5, strokeWidth: 2.0)
+                .foregroundStyle(darkLook ? Color(hex: 0x94A3B8) : theme.inkTertiary)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: height)
+        .background {
+            Capsule()
+                .fill(
+                    darkLook
+                        ? Color.white.opacity(isHovered ? 0.12 : 0.07)
+                        : (isHovered ? Color(hex: 0x0F172A, alpha: 0.075) : theme.well)
+                )
+        }
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    darkLook
+                        ? Color.white.opacity(isHovered ? 0.18 : 0.10)
+                        : Color(hex: 0x0F172A, alpha: isHovered ? 0.13 : 0.07),
+                    lineWidth: 0.75
+                )
+                .allowsHitTesting(false)
+        )
+        .contentShape(Capsule())
     }
 }
 

@@ -187,11 +187,28 @@ def _prefetch_shard_async(path: Path) -> threading.Thread | None:
     return th
 
 
+def _evict_shard_pages(path: Path) -> None:
+    """Advise macOS VM to drop already-consumed shard file pages (`MADV_DONTNEED`) so streaming never triggers swap."""
+    dontneed = getattr(mmap, "MADV_DONTNEED", None)
+    if dontneed is None or not path.is_file():
+        return
+    try:
+        sz = path.stat().st_size
+        if sz < (1 << 20):
+            return
+        with path.open("rb") as fp, mmap.mmap(fp.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            if hasattr(mm, "madvise"):
+                mm.madvise(dontneed, 0, sz)
+    except Exception:
+        pass
+
+
 class _ShardWindowStreamer:
     """Zero-allocation functional safetensors streamer (skips unused vision/lm_head shards & nn.Module init)."""
 
-    def __init__(self, te_dir: Path) -> None:
+    def __init__(self, te_dir: Path, allowed_prefixes: tuple[str, ...] | None = None) -> None:
         self.te_dir = te_dir
+        self._allowed_prefixes = allowed_prefixes
         idx_path = te_dir / "model.safetensors.index.json"
         if not idx_path.exists():
             raise FileNotFoundError(f"Index not found: {idx_path}")
@@ -205,12 +222,19 @@ class _ShardWindowStreamer:
         self._loaded_shards: dict[str, dict[str, mx.array]] = {}
         self._prefetched: set[str] = set()
         self._prefetch_threads: list[threading.Thread] = []
+        self._touched_shards: set[str] = set()
 
     def _get_shard(self, shard_name: str) -> dict[str, mx.array]:
         d = self._loaded_shards.get(shard_name)
         if d is None:
-            d = mx.load(str(self.te_dir / shard_name))
+            raw = mx.load(str(self.te_dir / shard_name))
+            if self._allowed_prefixes is not None:
+                d = {k: v for k, v in raw.items() if k.startswith(self._allowed_prefixes)}
+                del raw
+            else:
+                d = raw
             self._loaded_shards[shard_name] = d
+            self._touched_shards.add(shard_name)
         return d
 
     def prefetch_for_key(self, key: str) -> None:
@@ -268,6 +292,7 @@ class _ShardWindowStreamer:
                 to_remove_shards.append(sname)
         for sname in to_remove_shards:
             del self._loaded_shards[sname]
+            _evict_shard_pages(self.te_dir / sname)
 
     def close(self) -> None:
         for th in self._prefetch_threads:
@@ -275,6 +300,9 @@ class _ShardWindowStreamer:
         self._prefetch_threads.clear()
         self._loaded_shards.clear()
         self._prefetched.clear()
+        for sname in self._touched_shards:
+            _evict_shard_pages(self.te_dir / sname)
+        self._touched_shards.clear()
 
 
 class FlashQwen21TextEncoder:
@@ -333,7 +361,10 @@ class FlashQwen21TextEncoder:
         if has_pad or not idx_file.exists():
             return self._encode_windowed_legacy(key)
 
-        streamer = _ShardWindowStreamer(te_dir)
+        streamer = _ShardWindowStreamer(
+            te_dir,
+            allowed_prefixes=("language_model.", "layers.", "embed_tokens.", "norm."),
+        )
         try:
             lp = "language_model." if streamer.has("language_model.embed_tokens.weight") else ""
             if not streamer.has(f"{lp}layers.0.self_attn.q_proj.weight"):
@@ -539,7 +570,10 @@ class FlashZImageTextEncoder:
         if not idx_file.exists():
             return self._encode_windowed_legacy(prompt)
 
-        streamer = _ShardWindowStreamer(te_dir)
+        streamer = _ShardWindowStreamer(
+            te_dir,
+            allowed_prefixes=("language_model.", "layers.", "embed_tokens.", "norm."),
+        )
         try:
             if not streamer.has("layers.0.self_attn.q_proj.weight"):
                 streamer.close()

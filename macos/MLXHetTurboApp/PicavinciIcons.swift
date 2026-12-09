@@ -13,6 +13,7 @@ enum PicavinciSymbol: String, CaseIterable, Sendable {
     case check
     case chevronLeft
     case chevronRight
+    case chevronDown
     case retouch
     case zoomIn
     case zoomOut
@@ -77,6 +78,7 @@ enum PicavinciSymbol: String, CaseIterable, Sendable {
         case "checkmark": return .check
         case "chevron.left": return .chevronLeft
         case "chevron.right": return .chevronRight
+        case "chevron.down": return .chevronDown
         case "paintbrush.pointed": return .retouch
         case "paintbrush.pointed.fill": return .brush
         case "plus.magnifyingglass": return .zoomIn
@@ -188,6 +190,10 @@ enum PicavinciSymbol: String, CaseIterable, Sendable {
         case .chevronRight:
             return [
             .path("M 9.2 5.6 L 15.6 12.0 L 9.2 18.4", fill: false, stroke: true, opacity: 1.0)
+            ]
+        case .chevronDown:
+            return [
+            .path("M 5.6 9.2 L 12.0 15.6 L 18.4 9.2", fill: false, stroke: true, opacity: 1.0)
             ]
         case .retouch:
             return [

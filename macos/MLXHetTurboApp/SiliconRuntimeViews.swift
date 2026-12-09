@@ -791,6 +791,7 @@ private struct ModelPortalCardView: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             // Color.clear anchors equal column width so wide 16:9 poster images never blow out the 4-column HStack!
+            // CRITICAL: .allowsHitTesting(false) prevents wide .fill poster images from overflowing hit-test bounds onto neighbor cards' buttons!
             Color.clear
                 .frame(minWidth: 0, maxWidth: .infinity)
                 .frame(height: 384)
@@ -815,6 +816,7 @@ private struct ModelPortalCardView: View {
                     }
                 }
                 .clipped()
+                .allowsHitTesting(false)
 
             LinearGradient(
                 stops: [
@@ -826,6 +828,7 @@ private struct ModelPortalCardView: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
+            .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
@@ -1005,12 +1008,14 @@ private struct ModelPortalCardView: View {
         .frame(maxWidth: .infinity)
         .frame(height: 384)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(
-                    isActiveResident ? portalAccent.opacity(0.82) : Color.white.opacity(isHovered ? 0.24 : 0.12),
-                    lineWidth: isActiveResident ? 1.6 : 0.85
+                    Color.white.opacity(isHovered ? 0.22 : 0.10),
+                    lineWidth: 0.75
                 )
+                .allowsHitTesting(false)
         )
         .shadow(
             color: Color.black.opacity(isHovered ? 0.34 : (theme.isDark ? 0.42 : 0.16)),

@@ -563,6 +563,11 @@ struct FloatingRetouchHUD: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if store.canToggleEditCompare {
+                RetouchModePillSwitch(store: store, theme: theme)
+                Rectangle().fill(theme.hairline).frame(height: 0.75)
+            }
+
             // Header + Mask Visibility Pill
             HStack {
                 Text(store.L("局部精修", "Retouch HUD"))
@@ -873,74 +878,178 @@ private enum HistogramCache {
     }
 }
 
-// MARK: - Post-Edit Review & Multi-Turn Iteration Floating Pill
+// MARK: - Bidirectional Retouch Mode Switch (Compare ↔ Edit Mask)
 
-struct EditResultReviewBar: View {
+struct RetouchModePillSwitch: View {
+    @ObservedObject var store: EngineStore
+    let theme: InstrumentTheme
+
+    var body: some View {
+        SlidingSegmentedControl(
+            items: [
+                .init(value: true, title: store.L("前后对比", "Compare")),
+                .init(value: false, title: store.L("微调遮罩", "Edit Mask"))
+            ],
+            selection: Binding(
+                get: { store.showEditResultPreview },
+                set: { wantCompare in
+                    if wantCompare {
+                        store.showEditComparePreview()
+                    } else {
+                        store.returnToEditCanvas()
+                    }
+                }
+            ),
+            theme: theme,
+            expandEqually: true,
+            itemPaddingH: 8,
+            height: 27
+        )
+    }
+}
+
+// MARK: - Right-Side Floating Split-Curtain Compare HUD (Zero Image Overlap)
+
+struct FloatingRetouchCompareHUD: View {
     @ObservedObject var store: EngineStore
     let item: GalleryItem
     let theme: InstrumentTheme
 
     var body: some View {
-        HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
+            // Top Bidirectional Switch: Compare ↔ Edit Mask
+            RetouchModePillSwitch(store: store, theme: theme)
+
+            // Result Status & Elapsed Readout
             HStack(spacing: 6) {
                 Circle()
                     .fill(theme.sage)
                     .frame(width: 6.5, height: 6.5)
 
-                Text((item.maskUsed == true) ? store.L("局部重绘完成", "Masked Retouch") : store.L("精修完成", "Edited"))
-                    .font(.system(size: 11.5, weight: .semibold))
+                Text((item.maskUsed == true) ? store.L("局部重绘完成", "Masked Retouch") : store.L("精修完成", "Retouched"))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(theme.inkPrimary)
+                    .lineLimit(1)
 
-                Text(String(format: "%.1fs", item.telemetry.totalSeconds))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(theme.inkSecondary)
-            }
+                Spacer()
 
-            Rectangle().fill(theme.hairline).frame(width: 1, height: 15)
-
-            if store.editBeforeCompareImage != nil {
-                Button {
-                    PicavinciHaptics.alignment()
-                    withAnimation(DS.Motion.quickSpring) {
-                        store.splitCompareFraction = 0.5
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        PicavinciIcon(symbol: .splitCompare, size: 13.5, strokeWidth: 1.7)
-                        Text(store.L("中线对比 50%", "Center 50%"))
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(theme.inkSecondary)
-                    .padding(.horizontal, 9)
-                    .frame(height: 26)
-                    .background(theme.hoverFill, in: Capsule())
+                if item.telemetry.totalSeconds > 0 {
+                    Text(String(format: "%.1fs", item.telemetry.totalSeconds))
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.inkSecondary)
                 }
-                .buttonStyle(TactilePressButtonStyle())
-                .pointingHandCursor()
             }
 
-            AtelierSecondaryButton(
-                title: store.L("微调遮罩", "Refine Mask"),
-                symbol: "paintbrush.pointed",
-                theme: theme,
-                compact: true
-            ) {
-                store.returnToEditCanvas()
+            Rectangle().fill(theme.hairline).frame(height: 0.75)
+
+            // Split Curtain Precision Slider & Quick Snap Presets
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(store.L("对比卷帘", "Split Curtain"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(theme.inkSecondary)
+                    Spacer()
+                    Text("\(Int((store.splitCompareFraction * 100).rounded()))%")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.inkPrimary)
+                }
+
+                AtelierPrecisionSlider(
+                    value: $store.splitCompareFraction,
+                    range: 0.04...0.96,
+                    step: 0.01,
+                    accentColor: theme.accent,
+                    theme: theme
+                )
+
+                HStack(spacing: 4) {
+                    curtainSnapButton(title: store.L("原图", "Before"), target: 0.96, isSelected: store.splitCompareFraction > 0.88)
+                    curtainSnapButton(title: store.L("中线", "50%"), target: 0.50, isSelected: abs(store.splitCompareFraction - 0.5) < 0.04)
+                    curtainSnapButton(title: store.L("结果", "After"), target: 0.04, isSelected: store.splitCompareFraction < 0.12)
+                }
+                .padding(3)
+                .background(theme.well, in: Capsule())
             }
 
+            Rectangle().fill(theme.hairline).frame(height: 0.75)
+
+            // Multi-Turn Iterative Promotion CTA
             AtelierPrimaryButton(
-                title: store.L("继续精修此图", "Iterate"),
+                title: store.L("继续精修此图", "Continue Retouch"),
                 symbol: "arrow.right",
                 theme: theme,
-                height: 28
+                fullWidth: true,
+                height: 32
             ) {
                 store.promoteActiveResultToEditSource()
             }
+
+            // Quick Export & Inspector Actions
+            HStack(spacing: 4) {
+                AtelierIconButton(
+                    symbol: "doc.on.doc",
+                    tooltip: store.L("复制图像", "Copy Image"),
+                    theme: theme,
+                    size: 28
+                ) { store.copyArtwork(item) }
+
+                AtelierIconButton(
+                    symbol: "square.and.arrow.down",
+                    tooltip: store.L("导出 PNG…", "Export PNG..."),
+                    theme: theme,
+                    size: 28
+                ) { store.saveArtwork(item) }
+
+                AtelierIconButton(
+                    symbol: "folder",
+                    tooltip: store.L("在访达中显示", "Reveal in Finder"),
+                    theme: theme,
+                    size: 28
+                ) { store.revealInFinder(item) }
+
+                Spacer()
+
+                AtelierIconButton(
+                    symbol: "sidebar.right",
+                    tooltip: store.L("作品规格与耗时 (⌘I)", "Inspector (⌘I)"),
+                    theme: theme,
+                    isActive: store.showInspector,
+                    size: 28
+                ) {
+                    withAnimation(DS.Motion.panelSpring) {
+                        store.showInspector.toggle()
+                    }
+                }
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .picavinciGlass(in: Capsule(), theme: theme, elevated: true)
+        .padding(15)
+        .frame(width: 236)
+        .picavinciGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), theme: theme, elevated: true)
+    }
+
+    private func curtainSnapButton(title: String, target: Double, isSelected: Bool) -> some View {
+        Button {
+            PicavinciHaptics.alignment()
+            withAnimation(DS.Motion.quickSpring) {
+                store.splitCompareFraction = target
+            }
+        } label: {
+            Text(title)
+                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? theme.accentForeground : theme.inkSecondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 24)
+                .background {
+                    if isSelected {
+                        Capsule().fill(theme.accent)
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(TactilePressButtonStyle(pressedScale: 0.96))
+        .pointingHandCursor()
     }
 }
 

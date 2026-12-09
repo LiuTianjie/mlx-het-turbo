@@ -32,9 +32,16 @@ struct StudioView: View {
         )
     }
 
+    private var hasRetouchRightPanel: Bool {
+        store.studioMode == .edit && (
+            store.editSourceImage != nil
+            || (store.showEditResultPreview && store.canToggleEditCompare)
+        )
+    }
+
     private var currentAuraImage: NSImage? {
         if store.studioMode == .edit {
-            if store.showEditResultPreview, let item = store.activeStudioItem {
+            if store.showEditResultPreview, let item = store.editResultItem, !item.isVideo {
                 return store.loadImage(for: item)
             }
             return store.editSourceImage
@@ -46,7 +53,10 @@ struct StudioView: View {
     }
 
     private var currentAuraKey: String {
-        if store.studioMode == .edit && !store.showEditResultPreview {
+        if store.studioMode == .edit {
+            if store.showEditResultPreview, let item = store.editResultItem, !item.isVideo {
+                return item.id
+            }
             return store.editSourceItemID ?? "edit_source_\(store.editSourceLabel)"
         }
         return store.activeStudioItem?.id ?? "studio_default"
@@ -65,12 +75,13 @@ struct StudioView: View {
             // Main Stage Layer (Full-Bleed Direct Manipulation Canvas)
             GeometryReader { geo in
                 ZStack {
-                    // Center Hero Stage
+                    // Center Hero Stage (Reserves Clean Right Track for Retouch HUD — Zero Overlap!)
                     stageCanvas(in: geo.size)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .padding(.top, 46)
                         .padding(.bottom, composerReservedHeight)
-                        .padding(.horizontal, store.studioMode == .edit ? 24 : 56)
+                        .padding(.leading, hasRetouchRightPanel ? 24 : 56)
+                        .padding(.trailing, hasRetouchRightPanel ? 272 : 56)
 
                     // Top Floating Mode & Spec Controls
                     VStack {
@@ -80,24 +91,29 @@ struct StudioView: View {
                         Spacer()
                     }
 
-                    // Post-Edit Floating Review Bar (Centered Under Top Strip when Showing Split-Curtain)
-                    if store.studioMode == .edit, store.showEditResultPreview, let item = store.activeStudioItem {
-                        VStack {
-                            EditResultReviewBar(store: store, item: item, theme: theme)
-                                .padding(.top, 48)
-                                .transition(.move(edge: .top).combined(with: .opacity))
-                            Spacer()
-                        }
-                    }
-
-                    // Right Floating Controls: Either Photomator Retouch HUD OR Circular Glass Tool Orbs
+                    // Right Floating Controls: Unified Retouch HUD (Compare ↔ Mask) OR Circular Glass Tool Orbs
                     HStack {
                         Spacer()
-                        if store.studioMode == .edit && !store.showEditResultPreview && store.editSourceImage != nil {
-                            FloatingRetouchHUD(store: store, theme: theme)
-                                .padding(.trailing, 18)
-                                .padding(.bottom, 64)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        if hasRetouchRightPanel {
+                            HStack(spacing: 12) {
+                                if store.showInspector,
+                                   store.showEditResultPreview,
+                                   let item = store.editResultItem, !item.isVideo {
+                                    StudioInspectorHUD(store: store, item: item, theme: theme, forceDark: stageForceDark)
+                                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                                }
+                                if store.showEditResultPreview,
+                                   store.canToggleEditCompare,
+                                   let item = store.editResultItem {
+                                    FloatingRetouchCompareHUD(store: store, item: item, theme: theme)
+                                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .trailing)))
+                                } else if store.editSourceImage != nil {
+                                    FloatingRetouchHUD(store: store, theme: theme)
+                                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .trailing)))
+                                }
+                            }
+                            .padding(.trailing, 18)
+                            .padding(.bottom, 64)
                         } else {
                             HStack(spacing: 12) {
                                 if store.showInspector, let item = store.activeStudioItem {
@@ -234,18 +250,12 @@ struct StudioView: View {
             return "MiniMax-H3 · \(store.selectedVideoSize.width)×\(store.selectedVideoSize.height)"
         }
         if store.studioMode == .edit {
+            if store.showEditResultPreview, let item = store.editResultItem, !item.isVideo {
+                let sec = item.telemetry.totalSeconds > 0 ? String(format: " · %.1fs", item.telemetry.totalSeconds) : ""
+                return "\(item.modelDisplayName) · \(item.width)×\(item.height)\(sec)"
+            }
             let px = store.editSourcePixelSize
-            let cleanLabel: String = {
-                if let src = store.activeStudioItem, !src.isVideo {
-                    return src.modelDisplayName
-                }
-                let raw = store.editSourceLabel
-                if raw.isEmpty || (raw.contains("_") && (raw.hasSuffix(".png") || raw.hasSuffix(".jpg"))) {
-                    return "Qwen-Image-2.1"
-                }
-                return raw
-            }()
-            return "\(cleanLabel) · \(px.width)×\(px.height)"
+            return "Qwen-Image-2.1 · \(px.width)×\(px.height)"
         }
         if let item = store.activeStudioItem {
             let sec = item.telemetry.totalSeconds > 0 ? String(format: " · %.1fs", item.telemetry.totalSeconds) : ""
@@ -259,7 +269,7 @@ struct StudioView: View {
 
     @ViewBuilder
     private func stageCanvas(in bounds: CGSize) -> some View {
-        let availW = max(bounds.width - (store.studioMode == .edit ? 290 : 120), 280)
+        let availW = max(bounds.width - (hasRetouchRightPanel ? 316 : 132), 280)
         let availH = max(bounds.height - composerReservedHeight - 64, 220)
 
         ZStack {
@@ -345,7 +355,7 @@ struct StudioView: View {
             PicavinciPrismMarkView(theme: theme, size: 46)
                 .shadow(color: theme.accent.opacity(0.35), radius: 18, y: 6)
 
-            Text(store.L("光感暗房已就绪", "Darkroom Stage Ready"))
+            Text(store.L("创作画布已就绪", "Studio Stage Ready"))
                 .font(.system(size: 16.5, weight: .semibold))
                 .foregroundStyle(theme.inkPrimary)
 
@@ -361,10 +371,10 @@ struct StudioView: View {
     @ViewBuilder
     private func retouchStage(availW: CGFloat, availH: CGFloat) -> some View {
         if store.showEditResultPreview,
-           let item = store.activeStudioItem,
+           let item = store.editResultItem, !item.isVideo,
            let afterImg = store.loadImage(for: item) {
             let aspect = max(0.45, min(2.2, afterImg.size.width / max(afterImg.size.height, 1)))
-            let fitted = fitRect(aspect: aspect, maxW: availW + 180, maxH: availH)
+            let fitted = fitRect(aspect: aspect, maxW: availW, maxH: availH)
 
             if let beforeImg = store.editBeforeCompareImage {
                 SplitCurtainCompareView(
@@ -376,7 +386,7 @@ struct StudioView: View {
                     language: store.language,
                     theme: theme
                 )
-                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                .transition(.opacity.combined(with: .scale(scale: 0.985)))
             } else {
                 Image(nsImage: afterImg)
                     .resizable()
@@ -404,7 +414,6 @@ struct StudioView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
             }
-            .offset(x: -96) // Balance visually against floating right Retouch HUD
         } else {
             emptyRetouchDropStage
         }
@@ -774,69 +783,117 @@ struct StudioView: View {
     private var composerDrawerStrip: some View {
         switch store.studioMode {
         case .create:
-            HStack(spacing: 7) {
-                // Image Model Switcher (Compact Crisp Names — Zero Truncation!)
+            HStack(spacing: 8) {
+                // 1. Model Dropdown Pill
                 let imageModels = store.models.filter { !$0.isVideoModel }
                 if !imageModels.isEmpty {
-                    SlidingSegmentedControl(
-                        items: imageModels.map { model in
-                            let chipLabel: String = {
-                                switch model.id {
-                                case "z-image-turbo": return "Z-Image"
-                                case "qwen-image-2.1-turbo": return "Qwen-2.1"
-                                case "flux1-schnell-turbo": return "FLUX.1"
-                                default: return model.shortName
-                                }
-                            }()
-                            return .init(value: model.id, title: chipLabel)
-                        },
-                        selection: $store.selectedModelID,
+                    let activeModelLabel: String = {
+                        switch store.selectedModelID {
+                        case "z-image-turbo": return "Z-Image"
+                        case "qwen-image-2.1-turbo": return "Qwen-2.1"
+                        case "flux1-schnell-turbo": return "FLUX.1"
+                        default: return store.selectedModelRecord?.shortName ?? "Qwen-2.1"
+                        }
+                    }()
+                    PicavinciMenuPill(
+                        value: activeModelLabel,
                         theme: theme,
-                        itemPaddingH: 9,
-                        height: 24,
                         forceDark: stageForceDark
-                    )
-                    .fixedSize(horizontal: true, vertical: false)
+                    ) {
+                        ForEach(imageModels) { model in
+                            Button {
+                                store.selectedModelID = model.id
+                                PicavinciHaptics.generic()
+                            } label: {
+                                let statusSuffix = model.downloaded ? "" : store.L("（未下载）", " (Not Downloaded)")
+                                if store.selectedModelID == model.id {
+                                    Label("\(model.name)\(statusSuffix)", systemImage: "checkmark")
+                                } else {
+                                    Text("\(model.name)\(statusSuffix)")
+                                }
+                            }
+                        }
+                    }
                 }
 
-                // Aspect Ratio Selector (1:1 / 4:3 / 16:9 / 3:4 — Unified Monochrome Glass Pill, Zero Web Blue!)
-                SlidingSegmentedControl(
-                    items: StudioAspectRatio.allCases.map { .init(value: $0, title: $0.rawValue) },
-                    selection: $store.selectedAspectRatio,
+                // 2. Aspect Ratio Dropdown Pill (1:1 / 4:3 / 3:4 / 16:9 / 9:16)
+                PicavinciMenuPill(
+                    value: store.selectedAspectRatio.rawValue,
                     theme: theme,
                     monospaced: true,
-                    itemPaddingH: 7.5,
-                    height: 24,
                     forceDark: stageForceDark
-                )
-                .fixedSize(horizontal: true, vertical: false)
+                ) {
+                    ForEach(StudioAspectRatio.allCases) { ratio in
+                        let dims = ratio.dimensions(baseSize: store.selectedSize)
+                        Button {
+                            store.selectedAspectRatio = ratio
+                            PicavinciHaptics.generic()
+                        } label: {
+                            let label = "\(ratio.label(in: store.language))  ·  \(dims.width)×\(dims.height)"
+                            if store.selectedAspectRatio == ratio {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                }
 
-                // Resolution Base
-                SlidingSegmentedControl(
-                    items: [512, 768, 1024].map { .init(value: $0, title: "\($0)") },
-                    selection: $store.selectedSize,
+                // 3. Resolution Dropdown Pill (512 / 768 / 1024)
+                PicavinciMenuPill(
+                    value: "\(store.selectedSize)px",
                     theme: theme,
                     monospaced: true,
-                    itemPaddingH: 7.5,
-                    height: 24,
                     forceDark: stageForceDark
-                )
-                .fixedSize(horizontal: true, vertical: false)
+                ) {
+                    ForEach([512, 768, 1024], id: \.self) { size in
+                        let dims = store.selectedAspectRatio.dimensions(baseSize: size)
+                        Button {
+                            store.selectedSize = size
+                            PicavinciHaptics.generic()
+                        } label: {
+                            let label = "\(size)px  (\(dims.width)×\(dims.height))"
+                            if store.selectedSize == size {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                }
 
-                // Preset
-                SlidingSegmentedControl(
-                    items: [
-                        .init(value: "fast", title: store.L("极速", "Fast")),
-                        .init(value: "balanced", title: store.L("均衡", "Bal")),
-                        .init(value: "exact", title: store.L("无损", "Exact"))
-                    ],
-                    selection: $store.selectedPresetID,
+                // 4. Quality / Speed Preset Dropdown Pill
+                let activePresetLabel: String = {
+                    switch store.selectedPresetID {
+                    case "fast": return store.L("极速", "Fast")
+                    case "exact": return store.L("无损", "Exact")
+                    default: return store.L("均衡", "Balanced")
+                    }
+                }()
+                PicavinciMenuPill(
+                    value: activePresetLabel,
                     theme: theme,
-                    itemPaddingH: 7.5,
-                    height: 24,
                     forceDark: stageForceDark
-                )
-                .fixedSize(horizontal: true, vertical: false)
+                ) {
+                    let presets: [(id: String, zh: String, en: String)] = [
+                        ("fast", "极速 · 更快出图", "Fast · Quick Draft"),
+                        ("balanced", "均衡 · 推荐画质", "Balanced · Recommended"),
+                        ("exact", "无损 · 全步精绘", "Exact · Full Steps")
+                    ]
+                    ForEach(presets, id: \.id) { preset in
+                        Button {
+                            store.selectedPresetID = preset.id
+                            PicavinciHaptics.generic()
+                        } label: {
+                            let label = store.L(preset.zh, preset.en)
+                            if store.selectedPresetID == preset.id {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                }
 
                 Spacer(minLength: 4)
 
@@ -852,7 +909,8 @@ struct StudioView: View {
                         .aspectRatio(contentMode: .fill)
                         .frame(width: 24, height: 24)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.7))
+                        .allowsHitTesting(false)
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.7).allowsHitTesting(false))
                 }
 
                 HStack(spacing: 5) {
@@ -876,6 +934,7 @@ struct StudioView: View {
                                 .aspectRatio(contentMode: .fill)
                                 .frame(width: 24, height: 24)
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .allowsHitTesting(false)
                             Button {
                                 store.removeReferenceAttachment(att.id)
                             } label: {
@@ -921,45 +980,90 @@ struct StudioView: View {
 
         case .video:
             HStack(spacing: 8) {
-                SlidingSegmentedControl(
-                    items: [
-                        .init(value: ModelSizeSpec(width: 832, height: 480), title: "480p"),
-                        .init(value: ModelSizeSpec(width: 960, height: 544), title: "544p"),
-                        .init(value: ModelSizeSpec(width: 1216, height: 704), title: "704p")
-                    ],
-                    selection: $store.selectedVideoSize,
+                let videoSizeLabel = "\(store.selectedVideoSize.height)p"
+                PicavinciMenuPill(
+                    value: videoSizeLabel,
                     theme: theme,
                     monospaced: true,
-                    itemPaddingH: 8,
-                    height: 24,
                     forceDark: stageForceDark
-                )
+                ) {
+                    let specs: [(spec: ModelSizeSpec, title: String)] = [
+                        (ModelSizeSpec(width: 832, height: 480), "480p  (832×480)"),
+                        (ModelSizeSpec(width: 960, height: 544), "544p  (960×544)"),
+                        (ModelSizeSpec(width: 1216, height: 704), "704p  (1216×704)")
+                    ]
+                    ForEach(specs, id: \.title) { entry in
+                        Button {
+                            store.selectedVideoSize = entry.spec
+                            PicavinciHaptics.generic()
+                        } label: {
+                            if store.selectedVideoSize == entry.spec {
+                                Label(entry.title, systemImage: "checkmark")
+                            } else {
+                                Text(entry.title)
+                            }
+                        }
+                    }
+                }
 
-                SlidingSegmentedControl(
-                    items: [
-                        .init(value: 56, title: "2.3s"),
-                        .init(value: 73, title: "3.0s"),
-                        .init(value: 124, title: "5.2s")
-                    ],
-                    selection: $store.selectedVideoFrames,
+                let durationLabel: String = {
+                    switch store.selectedVideoFrames {
+                    case 56: return "2.3s"
+                    case 124: return "5.2s"
+                    default: return "3.0s"
+                    }
+                }()
+                PicavinciMenuPill(
+                    value: durationLabel,
                     theme: theme,
                     monospaced: true,
-                    itemPaddingH: 8,
-                    height: 24,
                     forceDark: stageForceDark
-                )
+                ) {
+                    let durations: [(frames: Int, label: String)] = [
+                        (56, store.L("2.3s · 56 帧", "2.3s · 56 frames")),
+                        (73, store.L("3.0s · 73 帧", "3.0s · 73 frames")),
+                        (124, store.L("5.2s · 124 帧", "5.2s · 124 frames"))
+                    ]
+                    ForEach(durations, id: \.frames) { d in
+                        Button {
+                            store.selectedVideoFrames = d.frames
+                            PicavinciHaptics.generic()
+                        } label: {
+                            if store.selectedVideoFrames == d.frames {
+                                Label(d.label, systemImage: "checkmark")
+                            } else {
+                                Text(d.label)
+                            }
+                        }
+                    }
+                }
 
-                SlidingSegmentedControl(
-                    items: [
-                        .init(value: "fast", title: store.L("4步极速", "4-Step")),
-                        .init(value: "exact", title: store.L("8步原味", "8-Step"))
-                    ],
-                    selection: $store.selectedVideoPresetID,
+                let videoPresetLabel = (store.selectedVideoPresetID == "exact")
+                    ? store.L("8步原味", "8-Step")
+                    : store.L("4步极速", "4-Step")
+                PicavinciMenuPill(
+                    value: videoPresetLabel,
                     theme: theme,
-                    itemPaddingH: 9,
-                    height: 24,
                     forceDark: stageForceDark
-                )
+                ) {
+                    let presets: [(id: String, zh: String, en: String)] = [
+                        ("fast", "4步极速 · 更快生成", "4-Step · Faster"),
+                        ("exact", "8步原味 · 更高细节", "8-Step · Full Detail")
+                    ]
+                    ForEach(presets, id: \.id) { p in
+                        Button {
+                            store.selectedVideoPresetID = p.id
+                            PicavinciHaptics.generic()
+                        } label: {
+                            let label = store.L(p.zh, p.en)
+                            if store.selectedVideoPresetID == p.id {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                }
 
                 Spacer(minLength: 4)
 

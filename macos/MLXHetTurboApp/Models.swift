@@ -78,7 +78,7 @@ enum AppearancePreference: String, CaseIterable, Identifiable, Sendable {
 
     func title(in lang: AppLanguage) -> String {
         switch self {
-        case .dark: return lang.tr("深色暗房", "Darkroom")
+        case .dark: return lang.tr("深色", "Dark")
         case .light: return lang.tr("浅色冷银", "Titanium Light")
         case .system: return lang.tr("自动", "Auto")
         }
@@ -114,8 +114,9 @@ enum AccentThemePreference: String, CaseIterable, Identifiable, Sendable {
 enum StudioAspectRatio: String, CaseIterable, Identifiable, Sendable {
     case square = "1:1"
     case landscape43 = "4:3"
-    case widescreen169 = "16:9"
     case portrait34 = "3:4"
+    case widescreen169 = "16:9"
+    case vertical916 = "9:16"
 
     var id: String { rawValue }
 
@@ -123,8 +124,19 @@ enum StudioAspectRatio: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .square: return 1.0
         case .landscape43: return 4.0 / 3.0
-        case .widescreen169: return 16.0 / 9.0
         case .portrait34: return 3.0 / 4.0
+        case .widescreen169: return 16.0 / 9.0
+        case .vertical916: return 9.0 / 16.0
+        }
+    }
+
+    func label(in lang: AppLanguage) -> String {
+        switch self {
+        case .square: return lang.tr("1:1 正方形", "1:1 Square")
+        case .landscape43: return lang.tr("4:3 横屏", "4:3 Classic")
+        case .portrait34: return lang.tr("3:4 竖屏", "3:4 Portrait")
+        case .widescreen169: return lang.tr("16:9 宽屏", "16:9 Widescreen")
+        case .vertical916: return lang.tr("9:16 竖屏", "9:16 Vertical")
         }
     }
 
@@ -138,10 +150,12 @@ enum StudioAspectRatio: String, CaseIterable, Identifiable, Sendable {
             return (base, base)
         case .landscape43:
             return (snap64(Double(base) * 1.15), snap64(Double(base) * 0.87))
-        case .widescreen169:
-            return (snap64(Double(base) * 1.33), snap64(Double(base) * 0.75))
         case .portrait34:
             return (snap64(Double(base) * 0.87), snap64(Double(base) * 1.15))
+        case .widescreen169:
+            return (snap64(Double(base) * 1.33), snap64(Double(base) * 0.75))
+        case .vertical916:
+            return (snap64(Double(base) * 0.75), snap64(Double(base) * 1.33))
         }
     }
 }
@@ -1164,6 +1178,8 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
     let telemetry: GenerationTelemetry
     let mode: String?
     let sourceImageID: String?
+    let beforeFilename: String?
+    let beforeURL: String?
     let maskUsed: Bool?
     let strength: Double?
     let rewrittenPrompt: String?
@@ -1186,6 +1202,8 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         case presetID = "preset_id"
         case prompt, width, height, seed, telemetry, mode
         case sourceImageID = "source_image_id"
+        case beforeFilename = "before_filename"
+        case beforeURL = "before_url"
         case maskUsed = "mask_used"
         case strength
         case rewrittenPrompt = "rewritten_prompt"
@@ -1214,6 +1232,8 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         telemetry: GenerationTelemetry,
         mode: String? = nil,
         sourceImageID: String? = nil,
+        beforeFilename: String? = nil,
+        beforeURL: String? = nil,
         maskUsed: Bool? = nil,
         strength: Double? = nil,
         rewrittenPrompt: String? = nil,
@@ -1242,6 +1262,8 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         self.telemetry = telemetry
         self.mode = mode
         self.sourceImageID = sourceImageID
+        self.beforeFilename = beforeFilename
+        self.beforeURL = beforeURL
         self.maskUsed = maskUsed
         self.strength = strength
         self.rewrittenPrompt = rewrittenPrompt
@@ -1273,6 +1295,8 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         self.telemetry = try c.decodeIfPresent(GenerationTelemetry.self, forKey: .telemetry) ?? GenerationTelemetry()
         self.mode = try c.decodeIfPresent(String.self, forKey: .mode)
         self.sourceImageID = try c.decodeIfPresent(String.self, forKey: .sourceImageID)
+        self.beforeFilename = try c.decodeIfPresent(String.self, forKey: .beforeFilename)
+        self.beforeURL = try c.decodeIfPresent(String.self, forKey: .beforeURL)
         self.maskUsed = try c.decodeIfPresent(Bool.self, forKey: .maskUsed)
         self.strength = try c.decodeIfPresent(Double.self, forKey: .strength)
         self.rewrittenPrompt = try c.decodeIfPresent(String.self, forKey: .rewrittenPrompt)
@@ -1331,6 +1355,29 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
             let candidate = repoRoot.appendingPathComponent("outputs").appendingPathComponent(filename)
             if fm.fileExists(atPath: candidate.path) {
                 return candidate
+            }
+        }
+        return nil
+    }
+
+    func localBeforeURL(repoRoot: URL?) -> URL? {
+        guard let repoRoot else { return nil }
+        let fm = FileManager.default
+        let outputsDir = repoRoot.appendingPathComponent("outputs")
+        if let bf = beforeFilename, !bf.isEmpty {
+            let cand = outputsDir.appendingPathComponent(bf)
+            if fm.fileExists(atPath: cand.path) {
+                return cand
+            }
+        }
+        let implicitBefore = outputsDir.appendingPathComponent("\(id).before.png")
+        if fm.fileExists(atPath: implicitBefore.path) {
+            return implicitBefore
+        }
+        if let sid = sourceImageID, !sid.isEmpty {
+            let cand = outputsDir.appendingPathComponent("\(sid).png")
+            if fm.fileExists(atPath: cand.path) {
+                return cand
             }
         }
         return nil

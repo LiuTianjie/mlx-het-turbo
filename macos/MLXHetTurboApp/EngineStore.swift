@@ -95,6 +95,7 @@ final class EngineStore: ObservableObject {
     @Published var editSourceLabel: String = ""
     @Published var editReferenceAttachments: [EditReferenceAttachment] = []
     @Published var editBeforeCompareImage: NSImage?
+    @Published var editResultItem: GalleryItem?
     @Published var isComparingBefore: Bool = false
     @Published var splitCompareFraction: Double = 0.5
     @Published var isMaskVisible: Bool = true
@@ -118,6 +119,8 @@ final class EngineStore: ObservableObject {
     // Gallery & Curation Management
     @Published var galleryItems: [GalleryItem] = []
     @Published var activeStudioItem: GalleryItem?
+    @Published var activeCreateItem: GalleryItem?
+    @Published var activeVideoItem: GalleryItem?
     @Published var selectedGalleryItemID: String?
     @Published var showGalleryInspector: Bool = false
     @Published var galleryColumnCount: Int = 4 {
@@ -255,7 +258,7 @@ final class EngineStore: ObservableObject {
         if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
             return ver
         }
-        return "0.6.0"
+        return "0.6.1"
     }
 
     var needsRuntimeBootstrap: Bool {
@@ -596,8 +599,14 @@ final class EngineStore: ObservableObject {
     }
 
     private func selectInitialStudioArtwork(from items: [GalleryItem]) {
+        if activeCreateItem == nil {
+            activeCreateItem = items.first(where: { !$0.isVideo })
+        }
+        if activeVideoItem == nil {
+            activeVideoItem = items.first(where: { $0.isVideo })
+        }
         if studioMode == .video {
-            guard let firstVid = items.first(where: { $0.isVideo }) else { return }
+            guard let firstVid = activeVideoItem else { return }
             activeStudioItem = firstVid
             if videoPromptText.isEmpty {
                 videoPromptText = firstVid.prompt
@@ -607,7 +616,7 @@ final class EngineStore: ObservableObject {
             }
             return
         }
-        guard let firstImg = items.first(where: { !$0.isVideo }) else { return }
+        guard let firstImg = activeCreateItem else { return }
         activeStudioItem = firstImg
         if promptText.isEmpty {
             promptText = firstImg.prompt
@@ -769,7 +778,7 @@ final class EngineStore: ObservableObject {
                 return copy
             }
             self.galleryItems = resolved
-            if activeStudioItem == nil && !resolved.isEmpty {
+            if studioMode != .edit && activeStudioItem == nil && !resolved.isEmpty {
                 selectInitialStudioArtwork(from: resolved)
             }
             if let selID = selectedGalleryItemID, !resolved.contains(where: { $0.id == selID }) {
@@ -1147,7 +1156,10 @@ final class EngineStore: ObservableObject {
                     }
                 }
                 withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
-                    self.activeStudioItem = item
+                    self.activeCreateItem = item
+                    if self.studioMode == .create {
+                        self.activeStudioItem = item
+                    }
                     self.seedText = String(item.seed)
                     self.galleryItems.removeAll(where: { $0.id == item.id })
                     self.galleryItems.insert(item, at: 0)
@@ -1521,7 +1533,10 @@ final class EngineStore: ObservableObject {
                     }
                 }
                 withAnimation(.spring(response: 0.40, dampingFraction: 0.86)) {
-                    self.activeStudioItem = item
+                    self.activeVideoItem = item
+                    if self.studioMode == .video {
+                        self.activeStudioItem = item
+                    }
                     self.seedText = String(item.seed)
                     self.galleryItems.removeAll(where: { $0.id == item.id })
                     self.galleryItems.insert(item, at: 0)
@@ -1551,6 +1566,11 @@ final class EngineStore: ObservableObject {
         loadModel(modelID)
     }
 
+    var canToggleEditCompare: Bool {
+        guard let result = editResultItem, !result.isVideo else { return false }
+        return editBeforeCompareImage != nil
+    }
+
     func switchStudioMode(_ mode: StudioMode) {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             studioMode = mode
@@ -1558,24 +1578,63 @@ final class EngineStore: ObservableObject {
         }
         if mode == .edit {
             ensureEditCapableModelSelected()
-            if editSourceImage == nil {
-                if let active = activeStudioItem, !active.isVideo {
-                    loadGalleryItemAsEditSource(active, clearPrompt: false)
-                } else if let latestImg = galleryItems.first(where: { !$0.isVideo }) {
-                    loadGalleryItemAsEditSource(latestImg, clearPrompt: false)
+            // Preserve any active Retouch session verbatim when switching tabs back & forth!
+            if editSourceImage != nil || editResultItem != nil {
+                if showEditResultPreview && !canToggleEditCompare {
+                    showEditResultPreview = false
+                }
+                if let result = editResultItem, !result.isVideo {
+                    activeStudioItem = result
+                } else if let sid = editSourceItemID,
+                          let srcItem = galleryItems.first(where: { $0.id == sid && !$0.isVideo }) {
+                    activeStudioItem = srcItem
+                } else {
+                    activeStudioItem = nil
+                }
+            } else {
+                // First time entering Retouch with an empty canvas: seed from active image or latest image
+                let candidate: GalleryItem? = {
+                    if let cur = activeCreateItem, !cur.isVideo { return cur }
+                    if let cur = activeStudioItem, !cur.isVideo { return cur }
+                    return galleryItems.first(where: { !$0.isVideo })
+                }()
+                if let candidate {
+                    if (candidate.isEditResult || candidate.sourceImageID != nil || candidate.beforeFilename != nil),
+                       let beforeImg = resolveBeforeCompareImage(for: candidate) {
+                        editSourceImage = beforeImg
+                        editSourceItemID = candidate.sourceImageID
+                        editSourceBase64 = nil
+                        editSourceLabel = candidate.filename
+                        editBeforeCompareImage = beforeImg
+                        editResultItem = candidate
+                        activeStudioItem = candidate
+                        if editPromptText.isEmpty {
+                            editPromptText = candidate.prompt
+                        }
+                        showEditResultPreview = true
+                        splitCompareFraction = 0.5
+                    } else {
+                        loadGalleryItemAsEditSource(candidate, clearPrompt: false)
+                        editResultItem = nil
+                        editBeforeCompareImage = nil
+                        showEditResultPreview = false
+                        activeStudioItem = candidate
+                    }
+                } else {
+                    activeStudioItem = nil
                 }
             }
         } else if mode == .video {
-            if let latestVid = galleryItems.first(where: { $0.isVideo }) {
-                activeStudioItem = latestVid
+            let vid = activeVideoItem ?? galleryItems.first(where: { $0.isVideo })
+            activeVideoItem = vid
+            activeStudioItem = vid
+            if let vid {
                 if videoPromptText.isEmpty {
-                    videoPromptText = latestVid.prompt
+                    videoPromptText = vid.prompt
                 }
-                if videoAudioPromptText.isEmpty, let ap = latestVid.audioPrompt {
+                if videoAudioPromptText.isEmpty, let ap = vid.audioPrompt {
                     videoAudioPromptText = ap
                 }
-            } else {
-                activeStudioItem = nil
             }
         } else {
             if selectedModelID == "minimax-h3-turbo" {
@@ -1586,40 +1645,116 @@ final class EngineStore: ObservableObject {
                     selectedModelID = "qwen-image-2.1-turbo"
                 }
             }
-            if activeStudioItem == nil || (activeStudioItem?.isVideo ?? false) {
-                activeStudioItem = galleryItems.first(where: { !$0.isVideo })
-            }
+            let img = activeCreateItem ?? galleryItems.first(where: { !$0.isVideo })
+            activeCreateItem = img
+            activeStudioItem = img
         }
     }
 
     func enterEditMode(with item: GalleryItem) {
-        loadGalleryItemAsEditSource(item, clearPrompt: false)
+        guard !item.isVideo else { return }
         ensureEditCapableModelSelected()
+        let isEditedWork = item.isEditResult || item.sourceImageID != nil || item.beforeFilename != nil
+        if isEditedWork, let beforeImg = resolveBeforeCompareImage(for: item) {
+            editSourceImage = beforeImg
+            editSourceItemID = item.sourceImageID
+            editSourceBase64 = nil
+            editSourceLabel = item.filename
+            selectedSize = snapSupportedSize(max(item.width, item.height))
+            editPromptText = item.prompt
+            resetMaskState()
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                lightboxItemID = nil
+                editResultItem = item
+                activeStudioItem = item
+                studioMode = .edit
+                selectedWorkspace = .studio
+                editBeforeCompareImage = beforeImg
+                showEditResultPreview = true
+                isComparingBefore = false
+                splitCompareFraction = 0.5
+            }
+            showNotice(L("已恢复精修前后对比，可拖拽卷帘或切换微调遮罩", "Restored before/after comparison"), isError: false)
+            return
+        }
+
+        loadGalleryItemAsEditSource(item, clearPrompt: false)
         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
             lightboxItemID = nil
+            editResultItem = nil
+            activeStudioItem = item
             studioMode = .edit
             selectedWorkspace = .studio
+            editBeforeCompareImage = nil
             showEditResultPreview = false
             isComparingBefore = false
             splitCompareFraction = 0.5
         }
-        showNotice(L("已载入暗房精修，可涂抹光感遮罩或拖拽对比", "Loaded into Retouch darkroom"), isError: false)
+        showNotice(L("已载入局部精修，可涂抹或框选区域重绘", "Loaded into Local Retouch"), isError: false)
+    }
+
+    func resolveBeforeCompareURL(for item: GalleryItem) -> URL? {
+        if let direct = item.localBeforeURL(repoRoot: repoRoot) {
+            return direct
+        }
+        if let sid = item.sourceImageID,
+           let srcItem = galleryItems.first(where: { $0.id == sid }),
+           let srcURL = srcItem.localMediaURL(repoRoot: repoRoot) {
+            return srcURL
+        }
+        return nil
+    }
+
+    func hasBeforeCompareImage(for item: GalleryItem) -> Bool {
+        guard !item.isVideo else { return false }
+        return resolveBeforeCompareURL(for: item) != nil
+    }
+
+    func resolveBeforeCompareImage(for item: GalleryItem) -> NSImage? {
+        guard !item.isVideo else { return nil }
+        let cacheKey = "\(item.id)#before" as NSString
+        if let cached = imageCache.object(forKey: cacheKey) {
+            return cached
+        }
+        if let url = resolveBeforeCompareURL(for: item),
+           let img = NSImage(contentsOf: url) {
+            imageCache.setObject(img, forKey: cacheKey)
+            return img
+        }
+        if let sid = item.sourceImageID,
+           let srcItem = galleryItems.first(where: { $0.id == sid }),
+           let img = loadImage(for: srcItem) {
+            imageCache.setObject(img, forKey: cacheKey)
+            return img
+        }
+        return nil
     }
 
     func promoteActiveResultToEditSource() {
-        guard let active = activeStudioItem else { return }
-        loadGalleryItemAsEditSource(active, clearPrompt: false)
+        guard let result = editResultItem, !result.isVideo else { return }
+        loadGalleryItemAsEditSource(result, clearPrompt: false)
         withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
             showEditResultPreview = false
             isComparingBefore = false
+            editResultItem = nil
             editBeforeCompareImage = nil
+            activeStudioItem = result
         }
-        showNotice(L("已切换为当前结果，可继续多轮编辑", "Result promoted as new source for iterative editing"), isError: false)
+        showNotice(L("已切换为当前结果，可继续多轮精修", "Result promoted as new source for iterative editing"), isError: false)
     }
 
     func returnToEditCanvas() {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
             showEditResultPreview = false
+            isComparingBefore = false
+        }
+    }
+
+    func showEditComparePreview() {
+        guard canToggleEditCompare, let result = editResultItem else { return }
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+            activeStudioItem = result
+            showEditResultPreview = true
             isComparingBefore = false
         }
     }
@@ -1675,6 +1810,8 @@ final class EngineStore: ObservableObject {
             selectedSize = snapSupportedSize(max(encoded.width, encoded.height))
             studioMode = .edit
             selectedWorkspace = .studio
+            editResultItem = nil
+            activeStudioItem = nil
             showEditResultPreview = false
             isComparingBefore = false
             editBeforeCompareImage = nil
@@ -1977,11 +2114,14 @@ final class EngineStore: ObservableObject {
                     }
                 }
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                    self.activeStudioItem = item
+                    self.editResultItem = item
                     self.editBeforeCompareImage = beforeSnapshot
                     self.showEditResultPreview = true
                     self.isComparingBefore = false
                     self.splitCompareFraction = 0.5
+                    if self.studioMode == .edit {
+                        self.activeStudioItem = item
+                    }
                     self.seedText = String(item.seed)
                     self.galleryItems.removeAll(where: { $0.id == item.id })
                     self.galleryItems.insert(item, at: 0)
@@ -2106,6 +2246,7 @@ final class EngineStore: ObservableObject {
             lightboxItemID = nil
             if item.isVideo {
                 studioMode = .video
+                activeVideoItem = item
                 videoPromptText = item.prompt
                 videoAudioPromptText = item.audioPrompt ?? ""
                 selectedVideoSize = ModelSizeSpec(width: item.width, height: item.height)
@@ -2113,8 +2254,24 @@ final class EngineStore: ObservableObject {
                     selectedVideoFrames = nf
                 }
                 selectedVideoPresetID = (item.presetID == "exact") ? "exact" : "fast"
+            } else if (item.isEditResult || item.sourceImageID != nil || item.beforeFilename != nil),
+                      let beforeImg = resolveBeforeCompareImage(for: item) {
+                ensureEditCapableModelSelected()
+                studioMode = .edit
+                editSourceImage = beforeImg
+                editSourceItemID = item.sourceImageID
+                editSourceBase64 = nil
+                editSourceLabel = item.filename
+                editBeforeCompareImage = beforeImg
+                editResultItem = item
+                editPromptText = item.prompt
+                selectedSize = snapSupportedSize(max(item.width, item.height))
+                showEditResultPreview = true
+                isComparingBefore = false
+                splitCompareFraction = 0.5
             } else {
                 studioMode = .create
+                activeCreateItem = item
                 promptText = item.prompt
                 if item.modelID != "minimax-h3-turbo" {
                     selectedModelID = item.modelID
@@ -2194,6 +2351,11 @@ final class EngineStore: ObservableObject {
                 if let pf = item.posterFilename {
                     fileURLs.append(outDir.appendingPathComponent(pf))
                 }
+                if let bf = item.beforeFilename {
+                    fileURLs.append(outDir.appendingPathComponent(bf))
+                } else {
+                    fileURLs.append(outDir.appendingPathComponent("\(item.id).before.png"))
+                }
             }
 
             for url in fileURLs where fm.fileExists(atPath: url.path) {
@@ -2209,10 +2371,26 @@ final class EngineStore: ObservableObject {
             galleryItems.removeAll { idSet.contains($0.id) }
             selectedGalleryIDs.subtract(idSet)
 
+            if let cid = activeCreateItem?.id, idSet.contains(cid) {
+                activeCreateItem = galleryItems.first(where: { !$0.isVideo })
+            }
+            if let vid = activeVideoItem?.id, idSet.contains(vid) {
+                activeVideoItem = galleryItems.first(where: { $0.isVideo })
+            }
+            if let eid = editResultItem?.id, idSet.contains(eid) {
+                editResultItem = nil
+                editBeforeCompareImage = nil
+                showEditResultPreview = false
+            }
             if let activeID = activeStudioItem?.id, idSet.contains(activeID) {
-                activeStudioItem = (studioMode == .video)
-                    ? galleryItems.first(where: { $0.isVideo })
-                    : galleryItems.first(where: { !$0.isVideo })
+                switch studioMode {
+                case .video:
+                    activeStudioItem = activeVideoItem
+                case .edit:
+                    activeStudioItem = editResultItem
+                case .create:
+                    activeStudioItem = activeCreateItem
+                }
             }
             if let lbID = lightboxItemID, idSet.contains(lbID) {
                 lightboxItemID = nil
@@ -2551,6 +2729,7 @@ final class EngineStore: ObservableObject {
         }
 
         if let chosen {
+            self.activeCreateItem = chosen
             self.activeStudioItem = chosen
             self.promptText = chosen.prompt
             self.selectedModelID = chosen.modelID

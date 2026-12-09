@@ -236,7 +236,6 @@ struct AtelierVideoPlayerView: View {
             }
             .buttonStyle(TactilePressButtonStyle(pressedScale: 0.92))
             .pointingHandCursor()
-            .picavinciTooltip(controller.isPlaying ? "暂停 (Space)" : "播放 (Space)", edge: .top)
 
             // Frame-Accurate Timeline Scrubber
             GeometryReader { geo in

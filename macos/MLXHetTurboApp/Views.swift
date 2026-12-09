@@ -70,25 +70,20 @@ struct MainWindowView: View {
                     .zIndex(70)
             }
 
-            // Non-Intrusive Bottom-Right Floating Glass Toast
+        }
+        .overlay(alignment: .top) {
+            // Non-Intrusive Top-Center Floating Glass Toast (Zero Overlap with Bottom Composer CTA)
             if let message = store.noticeMessage {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        CornerToastView(
-                            message: message,
-                            isError: store.noticeIsError,
-                            theme: theme,
-                            onDismiss: { store.dismissNotice() }
-                        )
-                        .padding(.trailing, 20)
-                        .padding(.bottom, 20)
-                    }
-                }
-                .zIndex(80)
+                CornerToastView(
+                    message: message,
+                    isError: store.noticeIsError,
+                    theme: theme,
+                    onDismiss: { store.dismissNotice() }
+                )
+                .padding(.top, DS.topBarHeight + 4)
             }
         }
+        .animation(DS.Motion.quickSpring, value: store.noticeMessage)
         .frame(minWidth: DS.minWindowWidth, minHeight: DS.minWindowHeight)
         .background(
             WindowBoundsEnforcer(
@@ -613,7 +608,7 @@ struct WorkspaceHostView: View {
     }
 }
 
-// MARK: - Non-Intrusive Bottom-Right Floating Glass Toast
+// MARK: - Non-Intrusive Top-Center Floating Glass Toast
 
 struct CornerToastView: View {
     let message: String
@@ -647,14 +642,10 @@ struct CornerToastView: View {
         .padding(.vertical, 8)
         .fixedSize(horizontal: true, vertical: false)
         .picavinciGlass(in: Capsule(), theme: theme, elevated: true)
-        .overlay(
-            Capsule()
-                .strokeBorder(isError ? theme.crimson.opacity(0.45) : .clear, lineWidth: 0.9)
-        )
         .transition(
             .asymmetric(
-                insertion: .move(edge: .trailing).combined(with: .opacity),
-                removal: .opacity.combined(with: .scale(scale: 0.95))
+                insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)),
+                removal: .opacity.combined(with: .scale(scale: 0.96))
             )
         )
     }

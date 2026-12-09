@@ -324,7 +324,7 @@ struct GalleryView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(theme.inkPrimary)
             Text(store.galleryItems.isEmpty
-                 ? store.L("在暗房创作的第一张图像或音画视频将自动收藏于此。", "Images and cinema videos you create in Studio appear here automatically.")
+                 ? store.L("在工作台创作的第一张图像或音画视频将自动收藏于此。", "Images and cinema videos you create in Studio appear here automatically.")
                  : store.L("尝试清空搜索关键词或切换全部模型筛选。", "Clear your search query or switch back to All Models."))
                 .font(.system(size: 12.5))
                 .foregroundStyle(theme.inkSecondary)
@@ -336,7 +336,7 @@ struct GalleryView: View {
                 }
                 .padding(.top, 4)
             } else {
-                AtelierPrimaryButton(title: store.L("前往暗房创作", "Open Studio"), symbol: "sparkles", theme: theme) {
+                AtelierPrimaryButton(title: store.L("前往工作台创作", "Open Studio"), symbol: "sparkles", theme: theme) {
                     withAnimation(DS.Motion.tabSpring) {
                         store.selectedWorkspace = .studio
                     }
@@ -438,6 +438,7 @@ private struct GalleryArtworkTile: View {
                     }
                 }
                 .clipped()
+                .allowsHitTesting(false)
 
             // Subtle Hover Whisper Scrim (Zero Text Clutter at Rest!)
             if isHovered && !isSelectionMode {
@@ -612,7 +613,7 @@ private struct GalleryArtworkTile: View {
                     store.deleteGalleryItem(item)
                 }
             } else {
-                Button(store.L("暗房查看大图", "Open in Darkroom Lightbox")) {
+                Button(store.L("查看大图", "Open in Lightbox")) {
                     withAnimation(DS.Motion.panelSpring) { store.openLightbox(for: item) }
                 }
                 Button(store.L("进入局部精修", "Retouch in Darkroom")) {
@@ -693,10 +694,9 @@ private struct GalleryFinderWorkspaceView: View {
                                 HStack {
                                     PicavinciGlassOrbButton(
                                         symbol: "chevron.left",
-                                        tooltip: store.L("上一张 (←)", "Previous (←)"),
+                                        tooltip: "",
                                         theme: theme,
-                                        size: 38,
-                                        tooltipEdge: .trailing
+                                        size: 38
                                     ) {
                                         withAnimation(DS.Motion.quickSpring) {
                                             store.stepFinderSelection(delta: -1)
@@ -708,10 +708,9 @@ private struct GalleryFinderWorkspaceView: View {
 
                                     PicavinciGlassOrbButton(
                                         symbol: "chevron.right",
-                                        tooltip: store.L("下一张 (→)", "Next (→)"),
+                                        tooltip: "",
                                         theme: theme,
-                                        size: 38,
-                                        tooltipEdge: .leading
+                                        size: 38
                                     ) {
                                         withAnimation(DS.Motion.quickSpring) {
                                             store.stepFinderSelection(delta: 1)
@@ -1005,6 +1004,7 @@ private struct GalleryFinderWorkspaceView: View {
                 }
                 .frame(width: item.isVideo ? 88 : 62, height: 62)
                 .clipped()
+                .allowsHitTesting(false)
 
                 if item.isVideo {
                     PicavinciIcon(symbol: .play, size: 8.5)
@@ -1051,6 +1051,10 @@ struct RootGalleryLightboxOverlay: View {
     @State private var isPresented: Bool = false
     @State private var fullResImage: NSImage?
     @State private var fullResItemID: String = ""
+    @State private var fullResBeforeImage: NSImage?
+    @State private var fullResBeforeItemID: String = ""
+    @State private var isSplitComparing: Bool = false
+    @State private var splitFraction: Double = 0.5
     @State private var stepDirection: CGFloat = 1
     @State private var zoomScale: CGFloat = 1.0
     @State private var gestureZoomFactor: CGFloat = 1.0
@@ -1093,16 +1097,38 @@ struct RootGalleryLightboxOverlay: View {
         }
     }
 
+    private var canCompareBeforeAfter: Bool {
+        !item.isVideo && store.hasBeforeCompareImage(for: item)
+    }
+
+    private var displayedBeforeImage: NSImage? {
+        if isSnapshotRendering {
+            return store.resolveBeforeCompareImage(for: item)
+        }
+        if fullResBeforeItemID == item.id, let fullResBeforeImage {
+            return fullResBeforeImage
+        }
+        return store.resolveBeforeCompareImage(for: item)
+    }
+
     private func hydrateFullResolution(for target: GalleryItem) {
         guard !isSnapshotRendering, !target.isVideo else { return }
         let targetID = target.id
         let fileURL = target.localMediaURL(repoRoot: store.repoRoot)
+        let beforeURL = store.resolveBeforeCompareURL(for: target)
         Task.detached(priority: .userInitiated) {
             let loaded: NSImage? = fileURL.flatMap { NSImage(contentsOf: $0) }
+            let loadedBefore: NSImage? = beforeURL.flatMap { NSImage(contentsOf: $0) }
             await MainActor.run {
-                if self.item.id == targetID, let loaded {
-                    self.fullResImage = loaded
-                    self.fullResItemID = targetID
+                if self.item.id == targetID {
+                    if let loaded {
+                        self.fullResImage = loaded
+                        self.fullResItemID = targetID
+                    }
+                    if let loadedBefore {
+                        self.fullResBeforeImage = loadedBefore
+                        self.fullResBeforeItemID = targetID
+                    }
                 }
             }
         }
@@ -1150,6 +1176,38 @@ struct RootGalleryLightboxOverlay: View {
 
                     // Right: Direct Action Orbs
                     HStack(spacing: 8) {
+                        if canCompareBeforeAfter {
+                            Button {
+                                PicavinciHaptics.alignment()
+                                withAnimation(DS.Motion.quickSpring) {
+                                    isSplitComparing.toggle()
+                                    if isSplitComparing {
+                                        zoomScale = 1.0
+                                        panOffset = .zero
+                                        splitFraction = 0.5
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    PicavinciIcon(symbol: .splitCompare, size: 13.5, strokeWidth: 1.75)
+                                    Text(isSplitComparing ? store.L("退出对比", "Exit Compare") : store.L("前后对比", "Compare"))
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                .foregroundStyle(isSplitComparing ? theme.accentForeground : theme.inkPrimary)
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .background {
+                                    if isSplitComparing {
+                                        Capsule().fill(theme.accent)
+                                    } else {
+                                        PicavinciGlassBackground(shape: Capsule(), theme: theme, interactive: true)
+                                    }
+                                }
+                            }
+                            .buttonStyle(TactilePressButtonStyle())
+                            .pointingHandCursor()
+                        }
+
                         if !item.isVideo {
                             Button {
                                 store.enterEditMode(with: item)
@@ -1197,10 +1255,9 @@ struct RootGalleryLightboxOverlay: View {
 
                         PicavinciGlassOrbButton(
                             symbol: "xmark",
-                            tooltip: store.L("关闭大图 (Esc)", "Close Lightbox (Esc)"),
+                            tooltip: "",
                             theme: theme,
-                            size: 32,
-                            tooltipEdge: .leading
+                            size: 32
                         ) {
                             dismissSmoothly()
                         }
@@ -1217,10 +1274,9 @@ struct RootGalleryLightboxOverlay: View {
                     if canNavigate {
                         PicavinciGlassOrbButton(
                             symbol: "chevron.left",
-                            tooltip: store.L("上一张 (←)", "Previous (←)"),
+                            tooltip: "",
                             theme: theme,
-                            size: 42,
-                            tooltipEdge: .trailing
+                            size: 42
                         ) {
                             stepDirection = -1
                             zoomScale = 1.0
@@ -1252,6 +1308,18 @@ struct RootGalleryLightboxOverlay: View {
                                 )
                                 .shadow(color: .black.opacity(isDark ? 0.55 : 0.16), radius: 34, y: 16)
                                 .id(item.id)
+                            } else if isSplitComparing, let afterImg = displayedImage, let beforeImg = displayedBeforeImage {
+                                SplitCurtainCompareView(
+                                    beforeImage: beforeImg,
+                                    afterImage: afterImg,
+                                    displayWidth: fitted.width,
+                                    displayHeight: fitted.height,
+                                    splitFraction: $splitFraction,
+                                    language: store.language,
+                                    theme: theme
+                                )
+                                .id("\(item.id)-compare")
+                                .transition(.opacity)
                             } else if let img = displayedImage {
                                 Image(nsImage: img)
                                     .resizable()
@@ -1296,10 +1364,9 @@ struct RootGalleryLightboxOverlay: View {
                     if canNavigate {
                         PicavinciGlassOrbButton(
                             symbol: "chevron.right",
-                            tooltip: store.L("下一张 (→)", "Next (→)"),
+                            tooltip: "",
                             theme: theme,
-                            size: 42,
-                            tooltipEdge: .leading
+                            size: 42
                         ) {
                             stepDirection = 1
                             zoomScale = 1.0
@@ -1370,6 +1437,8 @@ struct RootGalleryLightboxOverlay: View {
         .onChange(of: item.id) { _, _ in
             zoomScale = 1.0
             panOffset = .zero
+            isSplitComparing = false
+            splitFraction = 0.5
             hydrateFullResolution(for: item)
         }
     }

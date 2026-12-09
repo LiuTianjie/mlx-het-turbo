@@ -233,7 +233,6 @@ struct PicavinciSettingsContentView: View {
                         }
                         .buttonStyle(TactilePressButtonStyle(pressedScale: 0.92))
                         .pointingHandCursor()
-                        .picavinciTooltip(store.L("关闭设置 (Esc)", "Close (Esc)"), edge: .leading)
                     }
                 }
                 .padding(.horizontal, 22)

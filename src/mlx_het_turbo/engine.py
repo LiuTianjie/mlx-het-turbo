@@ -507,7 +507,11 @@ class ResidentEngine:
                     enhance_prompt=enhance_prompt,
                     progress_cb=_on_step,
                 )
-                record = self._persist_result(result, source_image_id=source_image_id)
+                record = self._persist_result(
+                    result,
+                    source_image_id=source_image_id,
+                    before_image=images[0] if images else None,
+                )
                 self._state = "ready"
                 self._op_started_at = None
                 self._status_detail = f"Edit completed in {result.telemetry.total_s:.2f}s"
@@ -634,6 +638,7 @@ class ResidentEngine:
         result: GenerationResult,
         source_image_id: str | None = None,
         forced_id: str | None = None,
+        before_image: Image.Image | None = None,
     ) -> dict[str, Any]:
         ts = int(time.time() * 1000)
         item_id = forced_id or f"{ts}_{result.model_id}_{result.seed}"
@@ -691,6 +696,15 @@ class ResidentEngine:
             }
         if source_image_id:
             record["source_image_id"] = source_image_id
+        if result.mode == "edit" and before_image is not None:
+            before_filename = f"{item_id}.before.png"
+            before_path = self.outputs_root / before_filename
+            try:
+                before_image.convert("RGB").save(before_path, format="PNG")
+                record["before_filename"] = before_filename
+                record["before_url"] = f"/outputs/{before_filename}"
+            except Exception:
+                pass
         if result.mask_used:
             record["mask_used"] = True
         if result.strength < 1.0:
@@ -778,6 +792,7 @@ class ResidentEngine:
         png_path = (self.outputs_root / f"{item_id}.png").resolve()
         mp4_path = (self.outputs_root / f"{item_id}.mp4").resolve()
         poster_path = (self.outputs_root / f"{item_id}.poster.jpg").resolve()
+        before_path = (self.outputs_root / f"{item_id}.before.png").resolve()
         if meta_path.parent != outputs_resolved or png_path.parent != outputs_resolved:
             raise ValueError(f"Invalid gallery item path: {item_id!r}")
 
@@ -785,7 +800,7 @@ class ResidentEngine:
         if meta_path.is_file():
             try:
                 rec = json.loads(meta_path.read_text(encoding="utf-8"))
-                for key in ("filename", "poster_filename"):
+                for key in ("filename", "poster_filename", "before_filename"):
                     fname = str(rec.get(key) or "").strip()
                     if fname and "/" not in fname and "\\" not in fname and ".." not in fname:
                         cand = (self.outputs_root / fname).resolve()
@@ -795,7 +810,7 @@ class ResidentEngine:
                 pass
 
         removed_any = False
-        for target in (meta_path, png_path, mp4_path, poster_path, *extra_targets):
+        for target in (meta_path, png_path, mp4_path, poster_path, before_path, *extra_targets):
             if target is not None and target.is_file():
                 target.unlink(missing_ok=True)
                 removed_any = True
