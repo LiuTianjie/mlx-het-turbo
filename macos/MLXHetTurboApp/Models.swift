@@ -43,17 +43,17 @@ enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .studio: return lang.tr("工作台", "Studio")
         case .gallery: return lang.tr("图库", "Gallery")
-        case .silicon: return lang.tr("芯片算力", "Silicon")
-        case .runtime: return lang.tr("运行环境", "Runtime")
+        case .silicon: return lang.tr("算力", "Silicon")
+        case .runtime: return lang.tr("引擎", "Engine")
         }
     }
 
     var symbolName: String {
         switch self {
-        case .studio: return "photo"
-        case .gallery: return "square.grid.2x2"
+        case .studio: return "camera.aperture"
+        case .gallery: return "photo.on.rectangle.angled"
         case .silicon: return "cpu"
-        case .runtime: return "dial.low"
+        case .runtime: return "bolt.horizontal.circle"
         }
     }
 
@@ -98,6 +98,203 @@ enum PrecisionMode: String, CaseIterable, Identifiable, Sendable {
     case q8 = "INT8 / Q8"
 
     var id: String { rawValue }
+}
+
+enum GallerySortOrder: String, CaseIterable, Identifiable, Sendable {
+    case newest
+    case fastest
+
+    var id: String { rawValue }
+
+    func title(in lang: AppLanguage) -> String {
+        switch self {
+        case .newest: return lang.tr("最新", "Newest")
+        case .fastest: return lang.tr("最快", "Fastest")
+        }
+    }
+}
+
+enum StudioMode: String, CaseIterable, Identifiable, Sendable {
+    case create
+    case edit
+
+    var id: String { rawValue }
+
+    func title(in lang: AppLanguage) -> String {
+        switch self {
+        case .create: return lang.tr("文生图", "Create")
+        case .edit: return lang.tr("标注编辑", "Edit")
+        }
+    }
+}
+
+enum AnnotationTool: String, CaseIterable, Identifiable, Sendable {
+    case brush
+    case box
+    case eraser
+
+    var id: String { rawValue }
+
+    var symbolName: String {
+        switch self {
+        case .brush: return "paintbrush.pointed.fill"
+        case .box: return "rectangle.dashed"
+        case .eraser: return "eraser.fill"
+        }
+    }
+
+    func title(in lang: AppLanguage) -> String {
+        switch self {
+        case .brush: return lang.tr("画笔", "Brush")
+        case .box: return lang.tr("框选", "Box")
+        case .eraser: return lang.tr("橡皮", "Eraser")
+        }
+    }
+}
+
+struct NormalizedPoint: Sendable, Equatable {
+    let x: Double
+    let y: Double
+}
+
+struct NormalizedRect: Sendable, Equatable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+}
+
+enum MaskAnnotationKind: Sendable, Equatable {
+    case stroke(points: [NormalizedPoint], diameterFraction: Double, isEraser: Bool)
+    case box(rect: NormalizedRect, isEraser: Bool)
+    case invert
+}
+
+struct MaskAnnotationOp: Sendable, Equatable, Identifiable {
+    let id: UUID
+    let kind: MaskAnnotationKind
+
+    init(id: UUID = UUID(), kind: MaskAnnotationKind) {
+        self.id = id
+        self.kind = kind
+    }
+}
+
+struct EditReferenceAttachment: Sendable, Identifiable, Equatable {
+    let id: UUID
+    let label: String
+    let pngBase64: String
+    let width: Int
+    let height: Int
+
+    init(id: UUID = UUID(), label: String, pngBase64: String, width: Int, height: Int) {
+        self.id = id
+        self.label = label
+        self.pngBase64 = pngBase64
+        self.width = width
+        self.height = height
+    }
+}
+
+// MARK: - Model Download & App Update Contracts
+
+struct ModelDownloadProgress: Sendable, Equatable {
+    let modelID: String
+    var percent: Double
+    var downloadedBytes: Int64
+    var totalBytes: Int64
+    var speedMBps: Double
+    var currentFile: String
+    var filesDone: Int
+    var filesTotal: Int
+
+    var fraction: Double {
+        min(max(percent / 100.0, 0.0), 1.0)
+    }
+
+    var formattedBytes: String {
+        guard totalBytes > 1024 else { return "" }
+        let dlGB = Double(downloadedBytes) / 1_073_741_824.0
+        let totGB = Double(totalBytes) / 1_073_741_824.0
+        if totGB >= 1.0 {
+            return String(format: "%.2f / %.2f GB", dlGB, totGB)
+        }
+        let dlMB = Double(downloadedBytes) / 1_048_576.0
+        let totMB = Double(totalBytes) / 1_048_576.0
+        return String(format: "%.0f / %.0f MB", dlMB, totMB)
+    }
+
+    var formattedSpeed: String {
+        guard speedMBps > 0.05 else { return "" }
+        return String(format: "%.1f MB/s", speedMBps)
+    }
+}
+
+struct ModelDownloadNDJSONEvent: Decodable, Sendable {
+    let event: String
+    let modelID: String?
+    let percent: Double?
+    let downloadedBytes: Int64?
+    let totalBytes: Int64?
+    let speedMBps: Double?
+    let currentFile: String?
+    let filesDone: Int?
+    let filesTotal: Int?
+    let path: String?
+    let message: String?
+
+    enum CodingKeys: String, CodingKey {
+        case event
+        case modelID = "model_id"
+        case percent
+        case downloadedBytes = "downloaded_bytes"
+        case totalBytes = "total_bytes"
+        case speedMBps = "speed_mbps"
+        case currentFile = "current_file"
+        case filesDone = "files_done"
+        case filesTotal = "files_total"
+        case path
+        case message
+    }
+}
+
+enum AppUpdateStatus: Sendable, Equatable {
+    case idle
+    case checking
+    case upToDate(current: String)
+    case available(version: String, url: URL, notes: String?)
+    case failed(message: String)
+
+    var availableVersion: String? {
+        if case let .available(v, _, _) = self { return v }
+        return nil
+    }
+
+    var releaseURL: URL? {
+        if case let .available(_, url, _) = self { return url }
+        return nil
+    }
+}
+
+struct GitHubLatestReleaseDTO: Decodable, Sendable {
+    let tagName: String
+    let htmlURL: String
+    let body: String?
+
+    enum CodingKeys: String, CodingKey {
+        case tagName = "tag_name"
+        case htmlURL = "html_url"
+        case body
+    }
+}
+
+struct BatchDeleteGalleryRequestBody: Encodable, Sendable {
+    let ids: [String]
+}
+
+struct BatchDeleteGalleryResponse: Decodable, Sendable {
+    let ok: Bool
+    let count: Int
 }
 
 // MARK: - Server Status & Progress Contracts
@@ -485,6 +682,7 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
     let defaultPreset: String
     let presets: [QualityPresetSpec]
     let optimizations: [String]
+    let capabilities: [String]
     var aneCacheStatus: ANECacheStatus
 
     enum CodingKeys: String, CodingKey {
@@ -498,7 +696,7 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         case defaultHeight = "default_height"
         case supportedSizes = "supported_sizes"
         case defaultPreset = "default_preset"
-        case presets, optimizations
+        case presets, optimizations, capabilities
     }
 
     init(
@@ -521,6 +719,7 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         defaultPreset: String = "balanced",
         presets: [QualityPresetSpec] = [],
         optimizations: [String] = [],
+        capabilities: [String] = ["txt2img"],
         aneCacheStatus: ANECacheStatus = .notCompiled
     ) {
         self.id = id
@@ -538,6 +737,7 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         self.defaultPreset = defaultPreset
         self.presets = presets
         self.optimizations = optimizations
+        self.capabilities = capabilities
         self.aneCacheStatus = aneCacheStatus
     }
 
@@ -558,7 +758,15 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         self.defaultPreset = try c.decodeIfPresent(String.self, forKey: .defaultPreset) ?? "balanced"
         self.presets = try c.decodeIfPresent([QualityPresetSpec].self, forKey: .presets) ?? []
         self.optimizations = try c.decodeIfPresent([String].self, forKey: .optimizations) ?? []
+        let defaultCaps = (self.id == "qwen-image-2.1-turbo")
+            ? ["txt2img", "edit", "inpaint", "auto_mask", "multi_ref"]
+            : ["txt2img"]
+        self.capabilities = try c.decodeIfPresent([String].self, forKey: .capabilities) ?? defaultCaps
         self.aneCacheStatus = .notCompiled
+    }
+
+    var supportsEdit: Bool {
+        capabilities.contains("edit")
     }
 
     var diskStatusLabel: String { diskStatusLabel(in: .en) }
@@ -613,6 +821,9 @@ struct GenerationTelemetry: Codable, Sendable, Equatable {
     let totalSteps: Int
     let perStepSeconds: [Double]
     let backend: String?
+    let vaeEncodeSeconds: Double
+    let prefixCacheSeconds: Double
+    let prefixCacheHit: Bool
 
     enum CodingKeys: String, CodingKey {
         case textEncodeSeconds = "text_encode_s"
@@ -624,6 +835,9 @@ struct GenerationTelemetry: Codable, Sendable, Equatable {
         case totalSteps = "total_steps"
         case perStepSeconds = "per_step_s"
         case backend
+        case vaeEncodeSeconds = "vae_encode_s"
+        case prefixCacheSeconds = "prefix_cache_s"
+        case prefixCacheHit = "prefix_cache_hit"
     }
 
     init(
@@ -635,7 +849,10 @@ struct GenerationTelemetry: Codable, Sendable, Equatable {
         computedSteps: Int = 0,
         totalSteps: Int = 0,
         perStepSeconds: [Double] = [],
-        backend: String? = nil
+        backend: String? = nil,
+        vaeEncodeSeconds: Double = 0,
+        prefixCacheSeconds: Double = 0,
+        prefixCacheHit: Bool = false
     ) {
         self.textEncodeSeconds = textEncodeSeconds
         self.ditSeconds = ditSeconds
@@ -646,6 +863,9 @@ struct GenerationTelemetry: Codable, Sendable, Equatable {
         self.totalSteps = totalSteps
         self.perStepSeconds = perStepSeconds
         self.backend = backend
+        self.vaeEncodeSeconds = vaeEncodeSeconds
+        self.prefixCacheSeconds = prefixCacheSeconds
+        self.prefixCacheHit = prefixCacheHit
     }
 
     init(from decoder: Decoder) throws {
@@ -659,6 +879,9 @@ struct GenerationTelemetry: Codable, Sendable, Equatable {
         self.totalSteps = try c.decodeIfPresent(Int.self, forKey: .totalSteps) ?? 0
         self.perStepSeconds = try c.decodeIfPresent([Double].self, forKey: .perStepSeconds) ?? []
         self.backend = try c.decodeIfPresent(String.self, forKey: .backend)
+        self.vaeEncodeSeconds = try c.decodeIfPresent(Double.self, forKey: .vaeEncodeSeconds) ?? 0
+        self.prefixCacheSeconds = try c.decodeIfPresent(Double.self, forKey: .prefixCacheSeconds) ?? 0
+        self.prefixCacheHit = try c.decodeIfPresent(Bool.self, forKey: .prefixCacheHit) ?? false
     }
 
     var backendLabel: String {
@@ -681,6 +904,11 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
     let height: Int
     let seed: Int
     let telemetry: GenerationTelemetry
+    let mode: String?
+    let sourceImageID: String?
+    let maskUsed: Bool?
+    let strength: Double?
+    let rewrittenPrompt: String?
     var localFilePath: String?
 
     enum CodingKeys: String, CodingKey {
@@ -688,7 +916,11 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         case createdAt = "created_at"
         case modelID = "model_id"
         case presetID = "preset_id"
-        case prompt, width, height, seed, telemetry
+        case prompt, width, height, seed, telemetry, mode
+        case sourceImageID = "source_image_id"
+        case maskUsed = "mask_used"
+        case strength
+        case rewrittenPrompt = "rewritten_prompt"
     }
 
     init(
@@ -703,6 +935,11 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         height: Int,
         seed: Int,
         telemetry: GenerationTelemetry,
+        mode: String? = nil,
+        sourceImageID: String? = nil,
+        maskUsed: Bool? = nil,
+        strength: Double? = nil,
+        rewrittenPrompt: String? = nil,
         localFilePath: String? = nil
     ) {
         self.id = id
@@ -716,6 +953,11 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         self.height = height
         self.seed = seed
         self.telemetry = telemetry
+        self.mode = mode
+        self.sourceImageID = sourceImageID
+        self.maskUsed = maskUsed
+        self.strength = strength
+        self.rewrittenPrompt = rewrittenPrompt
         self.localFilePath = localFilePath
     }
 
@@ -732,7 +974,17 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         self.height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 768
         self.seed = try c.decodeIfPresent(Int.self, forKey: .seed) ?? 0
         self.telemetry = try c.decodeIfPresent(GenerationTelemetry.self, forKey: .telemetry) ?? GenerationTelemetry()
+        self.mode = try c.decodeIfPresent(String.self, forKey: .mode)
+        self.sourceImageID = try c.decodeIfPresent(String.self, forKey: .sourceImageID)
+        self.maskUsed = try c.decodeIfPresent(Bool.self, forKey: .maskUsed)
+        self.strength = try c.decodeIfPresent(Double.self, forKey: .strength)
+        self.rewrittenPrompt = try c.decodeIfPresent(String.self, forKey: .rewrittenPrompt)
         self.localFilePath = nil
+    }
+
+    var isEditResult: Bool {
+        guard let m = mode?.lowercased() else { return false }
+        return m == "edit" || m == "inpaint"
     }
 
     var modelDisplayName: String {
@@ -777,6 +1029,100 @@ struct LoadModelRequestBody: Encodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case modelID = "model_id"
+    }
+}
+
+struct EditImageRequestBody: Encodable, Sendable {
+    let prompt: String
+    let sourceImageBase64: String?
+    let sourceImageID: String?
+    let referenceImagesBase64: [String]
+    let maskImageBase64: String?
+    let maskFeather: Int
+    let strength: Double
+    let modelID: String
+    let presetID: String
+    let width: Int
+    let height: Int
+    let seed: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case prompt
+        case sourceImageBase64 = "source_image_b64"
+        case sourceImageID = "source_image_id"
+        case referenceImagesBase64 = "reference_images_b64"
+        case maskImageBase64 = "mask_image_b64"
+        case maskFeather = "mask_feather"
+        case strength
+        case modelID = "model_id"
+        case presetID = "preset_id"
+        case width, height, seed
+    }
+}
+
+struct AutoMaskRequestBody: Encodable, Sendable {
+    let query: String
+    let sourceImageBase64: String?
+    let sourceImageID: String?
+    let modelID: String
+    let width: Int
+    let height: Int
+
+    enum CodingKeys: String, CodingKey {
+        case query
+        case sourceImageBase64 = "source_image_b64"
+        case sourceImageID = "source_image_id"
+        case modelID = "model_id"
+        case width, height
+    }
+}
+
+struct AutoMaskAPIResponse: Decodable, Sendable {
+    let ok: Bool
+    let query: String
+    let bbox: [Double]
+    let maskBase64: String
+    let width: Int
+    let height: Int
+    let elapsedSeconds: Double
+
+    enum CodingKeys: String, CodingKey {
+        case ok, query, bbox
+        case maskBase64 = "mask_b64"
+        case width, height
+        case elapsedSeconds = "elapsed_s"
+    }
+}
+
+struct EnhancePromptRequestBody: Encodable, Sendable {
+    let prompt: String
+    let sourceImageBase64: String?
+    let sourceImageID: String?
+    let referenceImagesBase64: [String]
+    let maskImageBase64: String?
+    let modelID: String
+
+    enum CodingKeys: String, CodingKey {
+        case prompt
+        case sourceImageBase64 = "source_image_b64"
+        case sourceImageID = "source_image_id"
+        case referenceImagesBase64 = "reference_images_b64"
+        case maskImageBase64 = "mask_image_b64"
+        case modelID = "model_id"
+    }
+}
+
+struct EnhancePromptAPIResponse: Decodable, Sendable {
+    let ok: Bool
+    let originalPrompt: String
+    let rewrittenPrompt: String
+    let elapsedSeconds: Double
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case originalPrompt = "original_prompt"
+        case rewrittenPrompt = "rewritten_prompt"
+        case elapsedSeconds = "elapsed_s"
     }
 }
 
@@ -1055,6 +1401,7 @@ enum LocalRepoDiscovery {
                     "Read-only NVMe Qwen3-VL stream (frees 8.8 GB unified RAM)",
                     "Scale-equivariant NHWC FP16 + fused RMSNorm VAE"
                 ],
+                capabilities: ["txt2img", "edit", "inpaint", "auto_mask", "multi_ref"],
                 aneCacheStatus: detectANECacheStatus(for: "qwen-image-2.1-turbo", repoRoot: repoRoot)
             ),
             ModelRecord(

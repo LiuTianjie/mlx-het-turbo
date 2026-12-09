@@ -27,10 +27,15 @@ def test_studio_and_api_routes(tmp_path: Path):
 
         res_models = client.get("/api/models")
         assert res_models.status_code == 200
-        ids = [m["id"] for m in res_models.json()["models"]]
+        models = res_models.json()["models"]
+        ids = [m["id"] for m in models]
         assert "qwen-image-2.1-turbo" in ids
         assert "z-image-turbo" in ids
         assert "flux1-schnell-turbo" in ids
+        q21 = next(m for m in models if m["id"] == "qwen-image-2.1-turbo")
+        assert "edit" in q21["capabilities"]
+        assert "inpaint" in q21["capabilities"]
+        assert "auto_mask" in q21["capabilities"]
 
         res_hw = client.get("/api/hardware")
         assert res_hw.status_code == 200
@@ -40,6 +45,33 @@ def test_studio_and_api_routes(tmp_path: Path):
         res_gallery = client.get("/api/gallery")
         assert res_gallery.status_code == 200
         assert res_gallery.json()["items"] == []
+
+        # Create synthetic gallery items and verify single + batch deletion + traversal guard
+        outputs = tmp_path / "outputs"
+        for item_id in ("sample_1", "sample_2", "sample_3"):
+            (outputs / f"{item_id}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+            (outputs / f"{item_id}.json").write_text(
+                json.dumps({"id": item_id, "filename": f"{item_id}.png", "prompt": "test"}),
+                encoding="utf-8",
+            )
+        assert len(client.get("/api/gallery").json()["items"]) == 3
+
+        res_del_one = client.delete("/api/gallery/sample_1")
+        assert res_del_one.status_code == 200
+        assert res_del_one.json()["ok"] is True
+        assert not (outputs / "sample_1.png").exists()
+        assert not (outputs / "sample_1.json").exists()
+
+        res_del_missing = client.delete("/api/gallery/sample_1")
+        assert res_del_missing.status_code == 404
+
+        res_del_batch = client.post("/api/gallery/delete", json={"ids": ["sample_2", "sample_3"]})
+        assert res_del_batch.status_code == 200
+        assert res_del_batch.json()["count"] == 2
+        assert client.get("/api/gallery").json()["items"] == []
+
+        res_bad_id = client.post("/api/gallery/delete", json={"ids": ["../outside"]})
+        assert res_bad_id.status_code == 400
 
         res_oai_models = client.get("/v1/models")
         assert res_oai_models.status_code == 200
@@ -56,6 +88,16 @@ def test_studio_and_api_routes(tmp_path: Path):
             json={"model": "qwen-image-2.1-turbo", "prompt": "test", "size": "badsize"},
         )
         assert res_bad.status_code == 400
+
+        # Edit & auto-mask API validation guards
+        res_edit_no_src = client.post("/api/edit", json={"prompt": "change lighting"})
+        assert res_edit_no_src.status_code == 400
+        res_edit_missing_id = client.post("/api/edit", json={"prompt": "change lighting", "source_image_id": "nonexistent"})
+        assert res_edit_missing_id.status_code == 404
+        res_am_no_src = client.post("/api/auto-mask", json={"query": "jacket"})
+        assert res_am_no_src.status_code == 400
+        res_oai_edit_missing = client.post("/v1/images/edits", json={"prompt": "change sky"})
+        assert res_oai_edit_missing.status_code == 400
 
 
 def test_mcp_stdio_handshake_and_tools(monkeypatch):
@@ -78,6 +120,7 @@ def test_mcp_stdio_handshake_and_tools(monkeypatch):
     assert tool_names == [
         "list_image_models",
         "generate_local_image",
+        "edit_local_image",
         "get_hardware_telemetry",
         "calibrate_apple_silicon",
         "unload_model",
@@ -121,4 +164,122 @@ def test_engine_pins_mlx_compiled_ops_to_single_worker_thread(tmp_path: Path):
 
     assert results == [3.0, 7.0]
     assert tids[0] == tids[1] == engine._worker_tid
+
+
+def test_edit_and_automask_routes_end_to_end_mocked(tmp_path: Path, monkeypatch):
+    """End-to-end test of /api/edit, /api/auto-mask, and /v1/images/edits (JSON + multipart)."""
+    import base64
+    from PIL import Image
+    from mlx_het_turbo.adapters.base import BaseImageAdapter, GenerationResult, StepTelemetry
+    from mlx_het_turbo.adapters.qwen21_turbo import QWEN21_SPEC
+    import mlx_het_turbo.engine as engine_mod
+
+    (tmp_path / "models").mkdir()
+
+    class _MockEditAdapter(BaseImageAdapter):
+        spec = QWEN21_SPEC
+
+        def load(self, models_root, progress_cb=None):
+            pass
+
+        def warmup(self):
+            return 0.01
+
+        def generate(self, prompt, width, height, seed, preset_id=None, progress_cb=None):
+            return GenerationResult(
+                image=Image.new("RGB", (width, height), (40, 80, 120)),
+                seed=seed,
+                width=width,
+                height=height,
+                model_id=self.spec.id,
+                preset_id=preset_id or "exact",
+                prompt=prompt,
+                telemetry=StepTelemetry(0.1, 0.2, 0.05, 0.35, 1.0, 4, 8),
+            )
+
+        def edit(self, prompt, images, seed, width=None, height=None, preset_id=None, mask_image=None,
+                 auto_mask=None, mask_feather=8, strength=1.0, enhance_prompt=False, progress_cb=None):
+            w = width or images[0].width
+            h = height or images[0].height
+            return GenerationResult(
+                image=Image.new("RGB", (w, h), (220, 150, 80)),
+                seed=seed,
+                width=w,
+                height=h,
+                model_id=self.spec.id,
+                preset_id=preset_id or "exact",
+                prompt=prompt,
+                mode="inpaint" if (mask_image is not None or auto_mask) else "edit",
+                mask_used=mask_image is not None or bool(auto_mask),
+                strength=strength,
+                telemetry=StepTelemetry(0.1, 0.5, 0.05, 0.65, 2.0, 8, 8, prefix_cache_hit=True),
+            )
+
+        def auto_mask(self, image, query, width=None, height=None):
+            w = width or image.width
+            h = height or image.height
+            return Image.new("L", (w, h), 128), (0.2, 0.2, 0.8, 0.8)
+
+        def unload(self):
+            pass
+
+    monkeypatch.setitem(engine_mod.ADAPTER_REGISTRY, "qwen-image-2.1-turbo", _MockEditAdapter)
+    monkeypatch.setattr(engine_mod.ResidentEngine, "is_model_downloaded", lambda self, mid: mid == "qwen-image-2.1-turbo")
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(buf, format="PNG")
+    src_bytes = buf.getvalue()
+    src_b64 = "data:image/png;base64," + base64.b64encode(src_bytes).decode("ascii")
+
+    mbuf = io.BytesIO()
+    Image.new("L", (64, 64), 255).save(mbuf, format="PNG")
+    mask_b64 = "data:image/png;base64," + base64.b64encode(mbuf.getvalue()).decode("ascii")
+
+    app = create_app(tmp_path, autoload_model=None)
+    with TestClient(app) as client:
+        # 1. /api/auto-mask
+        r_am = client.post("/api/auto-mask", json={"query": "jacket", "source_image_b64": src_b64, "width": 512, "height": 512})
+        assert r_am.status_code == 200
+        am_body = r_am.json()
+        assert am_body["ok"] is True
+        assert am_body["bbox"] == [0.2, 0.2, 0.8, 0.8]
+        assert am_body["mask_b64"].startswith("data:image/png;base64,")
+
+        # 2. /api/edit with mask
+        r_ed = client.post("/api/edit", json={
+            "prompt": "make jacket red",
+            "source_image_b64": src_b64,
+            "mask_image_b64": mask_b64,
+            "width": 512,
+            "height": 512,
+            "strength": 0.85,
+            "seed": 7,
+        })
+        assert r_ed.status_code == 200
+        ed_body = r_ed.json()
+        assert ed_body["mode"] == "inpaint"
+        assert ed_body["mask_used"] is True
+        assert ed_body["telemetry"]["prefix_cache_hit"] is True
+
+        # 3. Edit directly from gallery item id!
+        r_ed2 = client.post("/api/edit", json={
+            "prompt": "add warm rim light",
+            "source_image_id": ed_body["id"],
+            "width": 512,
+            "height": 512,
+        })
+        assert r_ed2.status_code == 200
+        assert r_ed2.json()["source_image_id"] == ed_body["id"]
+
+        # 4. OpenAI /v1/images/edits via multipart/form-data (stdlib parser, zero python-multipart!)
+        r_oai = client.post(
+            "/v1/images/edits",
+            data={"prompt": "cinematic golden hour", "model": "qwen-image-2.1-turbo", "size": "512x512", "response_format": "url"},
+            files={"image": ("src.png", src_bytes, "image/png"), "mask": ("mask.png", mbuf.getvalue(), "image/png")},
+        )
+        assert r_oai.status_code == 200
+        oai_body = r_oai.json()
+        assert len(oai_body["data"]) == 1
+        assert oai_body["data"][0]["url"].startswith("/outputs/")
+
 

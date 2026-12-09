@@ -130,6 +130,7 @@ class ModelSpec:
     presets: tuple[QualityPreset, ...]
     default_preset: str
     optimizations: tuple[str, ...]
+    capabilities: tuple[str, ...] = ("txt2img",)
 
 
 @dataclass
@@ -143,6 +144,9 @@ class StepTelemetry:
     total_steps: int
     per_step_s: list[float] = field(default_factory=list)
     backend: str = "Metal GPU"
+    vae_encode_s: float = 0.0
+    prefix_cache_s: float = 0.0
+    prefix_cache_hit: bool = False
 
 
 @dataclass
@@ -155,6 +159,11 @@ class GenerationResult:
     preset_id: str
     prompt: str
     telemetry: StepTelemetry
+    mode: str = "txt2img"
+    mask_used: bool = False
+    strength: float = 1.0
+    rewritten_prompt: str | None = None
+    auto_mask_bbox: tuple[float, float, float, float] | None = None
 
 
 ProgressCallback = Callable[[int, int, str], None]
@@ -182,6 +191,43 @@ class BaseImageAdapter(ABC):
         progress_cb: ProgressCallback | None = None,
     ) -> GenerationResult:
         """Generate a single image with full stage-by-stage telemetry."""
+
+    def edit(
+        self,
+        prompt: str,
+        images: list[Image.Image],
+        seed: int,
+        width: int | None = None,
+        height: int | None = None,
+        preset_id: str | None = None,
+        mask_image: Image.Image | None = None,
+        auto_mask: str | None = None,
+        mask_feather: int = 8,
+        strength: float = 1.0,
+        enhance_prompt: bool = False,
+        progress_cb: ProgressCallback | None = None,
+    ) -> GenerationResult:
+        """Edit one or more input images with optional mask/auto-mask & strength."""
+        raise NotImplementedError(f"Model `{self.spec.id}` does not support native image editing.")
+
+    def auto_mask(
+        self,
+        image: Image.Image,
+        query: str,
+        width: int | None = None,
+        height: int | None = None,
+    ) -> tuple[Image.Image, tuple[float, float, float, float]]:
+        """Locate an object described by `query` and return `(feathered_mask, normalized_bbox)`."""
+        raise NotImplementedError(f"Model `{self.spec.id}` does not support VLM auto-mask grounding.")
+
+    def enhance_prompt(
+        self,
+        prompt: str,
+        images: list[Image.Image],
+        mask_image: Image.Image | None = None,
+    ) -> str:
+        """Rewrite a terse edit instruction using the model's VLM if available."""
+        raise NotImplementedError(f"Model `{self.spec.id}` does not support VLM prompt rewriting.")
 
     @abstractmethod
     def unload(self) -> None:

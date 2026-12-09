@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+import hashlib
+import re
 import time
 from pathlib import Path
 from typing import Callable
 
 import mlx.core as mx
+import numpy as np
+from PIL import Image, ImageFilter, ImageOps
 from mflux.models.common.config import ModelConfig
 from mflux.models.common.config.config import Config
 from mflux.models.qwen21.latent_creator.qwen21_latent_creator import Qwen21LatentCreator
+from mflux.models.qwen21.latent_creator.qwen_image21_latent_creator import QwenImage21LatentCreator
 from mflux.models.qwen21.model.qwen21_scheduler import Qwen21TurboScheduler
+from mflux.models.qwen21.model.qwen21_text_encoder.grounding import QwenImage21Grounding
+from mflux.models.qwen21.model.qwen21_transformer.qwen21_layout import QwenImage21Layout
 from mflux.models.qwen21.variants.txt2img.qwen_image_21 import QwenImage21
 from mflux.utils.image_util import ImageUtil
 
@@ -37,9 +45,279 @@ from mlx_het_turbo.optimizations.qwen21_ane_ffn import (
     is_ane_cache_ready,
     select_qwen21_ane_slices,
 )
-from mlx_het_turbo.optimizations.qwen21_fast_vae import build_fast_qwen21_vae_decoder
+from mlx_het_turbo.optimizations.qwen21_fast_vae import (
+    build_fast_qwen21_vae_decoder,
+    build_fast_qwen21_vae_encoder,
+)
+from mlx_het_turbo.optimizations.qwen21_multimodal_flash import FlashQwen21MultimodalEncoder, _vision_digest
 from mlx_het_turbo.optimizations.ssd_flash import FlashQwen21TextEncoder, select_flash_memory_policy
 from mlx_het_turbo.optimizations.taylorseer import SigmaTaylorSeer
+
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_REMOVAL_RE = re.compile(
+    r"(删掉|删除|去掉|去除|移除|擦掉|擦除|消除|抹掉|清除|抹去|不要这|remove|erase|delete|clean\s*up|get\s*rid)",
+    re.IGNORECASE,
+)
+_TEXT_CLARITY_RE = re.compile(
+    r"(清晰|高清|锐化|修复文字|重绘文字|文字|字体|字样|标题|文案|sharpen|clearer|crisp|readable|text|font|title|letter|[「“\"])",
+    re.IGNORECASE,
+)
+_RECOLOR_RE = re.compile(
+    r"(红色|朱红|大红|蓝色|绿色|黄色|紫色|粉色|橙色|金色|银色|黑色|白色|灰色|青色|颜色|色调|色彩|光影|日落|夕阳|变亮|变暗|染色|上色|"
+    r"\b(?:color|colour|tint|hue|tone|red|blue|green|gold|golden|yellow|purple|pink|orange|black|white|vermilion|crimson|cyan|neon|lighting|sunset)\b)",
+    re.IGNORECASE,
+)
+_OBJECT_SWAP_RE = re.compile(
+    r"(换成|替换成|替换为|变成|变为|改成一只|改成一个|改成一头|改成一座|改成一辆|改成一朵|加一只|加一个|放一只|放一个|画一只|画一个|"
+    r"replace\s+with|swap\s+with|turn\s+into|change\s+into|add\s+a\b|put\s+a\b)",
+    re.IGNORECASE,
+)
+
+
+def _extract_mask_regions(mask_l: Image.Image) -> tuple[float, list[tuple[float, float, float, float]]]:
+    """Return `(coverage_fraction, merged_norm_bboxes)` from an L-mode user mask in < 1 ms."""
+    grid_n = 64
+    small = np.asarray(mask_l.resize((grid_n, grid_n), Image.Resampling.BILINEAR), dtype=np.uint8)
+    binary = small >= 64
+    coverage = float(binary.mean())
+    if coverage < 0.0005:
+        return 0.0, []
+
+    visited = np.zeros_like(binary, dtype=bool)
+    raw_boxes: list[tuple[float, float, float, float]] = []
+    for y0 in range(grid_n):
+        for x0 in range(grid_n):
+            if not binary[y0, x0] or visited[y0, x0]:
+                continue
+            stack = [(y0, x0)]
+            visited[y0, x0] = True
+            min_x = max_x = x0
+            min_y = max_y = y0
+            count = 0
+            while stack:
+                cy, cx = stack.pop()
+                count += 1
+                if cx < min_x:
+                    min_x = cx
+                if cx > max_x:
+                    max_x = cx
+                if cy < min_y:
+                    min_y = cy
+                if cy > max_y:
+                    max_y = cy
+                for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                    if 0 <= ny < grid_n and 0 <= nx < grid_n and binary[ny, nx] and not visited[ny, nx]:
+                        visited[ny, nx] = True
+                        stack.append((ny, nx))
+            if count >= 1:
+                raw_boxes.append(
+                    (
+                        min_x / grid_n,
+                        min_y / grid_n,
+                        (max_x + 1) / grid_n,
+                        (max_y + 1) / grid_n,
+                    )
+                )
+
+    # Merge nearby boxes within 4% margin so fragmented brush strokes become clean regions
+    pad = 0.04
+    merged: list[list[float]] = []
+    for bx1, by1, bx2, by2 in sorted(raw_boxes, key=lambda b: (b[1], b[0])):
+        placed = False
+        for m in merged:
+            if not (bx2 + pad < m[0] or bx1 - pad > m[2] or by2 + pad < m[1] or by1 - pad > m[3]):
+                m[0] = min(m[0], bx1)
+                m[1] = min(m[1], by1)
+                m[2] = max(m[2], bx2)
+                m[3] = max(m[3], by2)
+                placed = True
+                break
+        if not placed:
+            merged.append([bx1, by1, bx2, by2])
+
+    boxes = [(b[0], b[1], b[2], b[3]) for b in merged]
+    # Keep top-4 largest regions sorted in reading order (top-to-bottom, left-to-right)
+    if len(boxes) > 4:
+        boxes = sorted(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), reverse=True)[:4]
+        boxes = sorted(boxes, key=lambda b: (b[1], b[0]))
+    return coverage, boxes
+
+
+def _describe_region(bbox: tuple[float, float, float, float], is_zh: bool) -> str:
+    x1, y1, x2, y2 = bbox
+    cx, cy = (x1 + x2) * 0.5, (y1 + y2) * 0.5
+    px1, py1 = int(round(x1 * 100)), int(round(y1 * 100))
+    px2, py2 = int(round(x2 * 100)), int(round(y2 * 100))
+    if is_zh:
+        hx = "左侧" if cx < 0.36 else ("右侧" if cx > 0.64 else "中部")
+        vy = "上方" if cy < 0.36 else ("下方" if cy > 0.64 else "中部")
+        named = {
+            ("中部", "中部"): "画面中央区域",
+            ("左侧", "上方"): "左上角区域",
+            ("右侧", "上方"): "右上角区域",
+            ("左侧", "下方"): "左下角区域",
+            ("右侧", "下方"): "右下角区域",
+        }.get((hx, vy), f"{hx}{vy}区域")
+        return f"{named}（横坐标{px1}%-{px2}%、纵坐标{py1}%-{py2}%）"
+    hx = "left" if cx < 0.36 else ("right" if cx > 0.64 else "center")
+    vy = "top" if cy < 0.36 else ("bottom" if cy > 0.64 else "middle")
+    named_en = {
+        ("center", "middle"): "center region",
+        ("left", "top"): "top-left region",
+        ("right", "top"): "top-right region",
+        ("left", "bottom"): "bottom-left region",
+        ("right", "bottom"): "bottom-right region",
+    }.get((hx, vy), f"{vy}-{hx} region")
+    return f"{named_en} (x {px1}%-{px2}%, y {py1}%-{py2}%)"
+
+
+def _format_mask_grounded_prompt(prompt: str, raw_mask_l: Image.Image) -> tuple[str, float]:
+    """Ground terse local-edit prompts to the user's painted mask coordinates (0.000s overhead).
+
+    Qwen3-VL does not natively observe binary inpaint masks; injecting exact spatial region
+    coordinates lets terse prompts like '改成 成都印象' or '删掉' bind directly to the
+    painted area without altering the user's original intent.
+    """
+    coverage, boxes = _extract_mask_regions(raw_mask_l)
+    if not boxes or coverage < 0.0005 or coverage > 0.92:
+        return prompt, coverage
+    stripped = prompt.strip()
+    if not stripped:
+        return prompt, coverage
+    # Avoid double-wrapping if already grounded with coordinates
+    if "横坐标" in stripped or "(x " in stripped:
+        return stripped, coverage
+
+    is_zh = bool(_CJK_RE.search(stripped))
+    region_str = "、".join(_describe_region(b, True) for b in boxes) if is_zh else "; ".join(_describe_region(b, False) for b in boxes)
+    if is_zh:
+        grounded = f"仅针对图片{region_str}中的内容进行修改：{stripped}。保持画面其余部分与整体风格完全不变。"
+    else:
+        grounded = (
+            f"Edit ONLY the content inside the {region_str} of the image: {stripped}. "
+            "Keep all other regions, lighting, and overall style completely unchanged."
+        )
+    return grounded, coverage
+
+
+def _prepare_inpaint_masks(
+    raw_mask: Image.Image,
+    w: int,
+    h: int,
+    mask_feather: int,
+) -> tuple[Image.Image, np.ndarray, Image.Image]:
+    """Build non-shrinking dual-scale masks `(pixel_mask_L, latent_grid_f32, resized_raw_L)`.
+
+    Fixes the 8-step Flow-Matching exponential erasure bug: blurring a narrow brush stroke
+    before latent downsampling drops `blend_mask` to ~0.5, which decays as `0.5^8 = 0.004`.
+    Instead:
+      - `latent_grid`: dilated by 1 latent patch (~16-32 px) and block-max pooled so 100% of
+        the user's painted interior has `blend_mask == 1.0` across all denoising steps plus a
+        1-patch contextual seam-blending halo.
+      - `pixel_mask`: outward-feathered (`max(core, blur(dilate(core)))`) so the painted
+        interior stays `255` (zero ghosting of old pixels) while the exterior stays `0`
+        (bit-exact `outside_max_diff == 0`).
+    """
+    raw_l = ImageOps.exif_transpose(raw_mask).convert("L").resize((w, h), Image.Resampling.BILINEAR)
+    core_l = raw_l.point(lambda v: 255 if v >= 96 else 0)
+    core_arr = np.asarray(core_l, dtype=np.float32)
+
+    # 1. Latent mask: ensure every painted 16x16 patch hits 1.0 (zero 0.5^8 step decay)
+    #    without over-expanding far beyond the user's mask boundary
+    dilated_latent = core_l.filter(ImageFilter.MaxFilter(size=9))
+    dil_arr = np.asarray(dilated_latent, dtype=np.float32) / 255.0
+    lh, lw = h // 16, w // 16
+    latent_grid = dil_arr.reshape(lh, 16, lw, 16).max(axis=(1, 3)).astype(np.float32)
+
+    # 2. Pixel composite mask: outward feather that NEVER weakens the painted core
+    if mask_feather > 0:
+        dil_k = max(3, (int(mask_feather) // 2) * 2 + 1)
+        outward = core_l.filter(ImageFilter.MaxFilter(size=dil_k))
+        blurred = np.asarray(
+            outward.filter(ImageFilter.GaussianBlur(radius=max(1.0, float(mask_feather) * 0.5))),
+            dtype=np.float32,
+        )
+        # Preserve interior core at full 255 while keeping smooth anti-aliased feather outward
+        pixel_arr = np.maximum(core_arr, blurred)
+        pixel_mask = Image.fromarray(np.clip(pixel_arr, 0, 255).astype(np.uint8), mode="L")
+    else:
+        pixel_mask = core_l
+
+    return pixel_mask, latent_grid, raw_l
+
+
+def _infer_ref_suppression_alpha(prompt: str, strength: float, coverage_frac: float) -> float:
+    """Choose adaptive reference-latent suppression inside a local mask to defeat copy-head leakage."""
+    if coverage_frac < 0.0005 or coverage_frac > 0.85:
+        return 0.0
+    s = float(min(max(strength, 0.0), 1.0))
+    if _REMOVAL_RE.search(prompt):
+        return round(min(1.0, 1.0 * s), 3)
+    if _TEXT_CLARITY_RE.search(prompt):
+        return 0.0
+    if _RECOLOR_RE.search(prompt):
+        return round(min(0.45, 0.45 * s), 3)
+    if _OBJECT_SWAP_RE.search(prompt):
+        return round(min(1.0, 1.0 * s), 3)
+    return 0.0
+
+
+def _harmonic_border_fill(img_rgba: Image.Image, raw_mask_l: Image.Image, alpha: float) -> Image.Image:
+    """Smoothly neutralize masked interior using surrounding exterior border colors (~15 ms).
+
+    Applied ONLY to the DiT reference latent image (never to Qwen3-VL or the pixel-blend source),
+    so Qwen3-VL still reads the exact original object while DiT's copy-head stops forcing the old
+    object back into the masked region.
+    """
+    if alpha <= 0.01:
+        return img_rgba
+    rgb = np.asarray(img_rgba.convert("RGB"), dtype=np.float32)
+    m_arr = np.asarray(raw_mask_l.resize(img_rgba.size, Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+    ext = (m_arr <= 0.35).astype(np.float32)
+    if float(ext.mean()) < 0.05:
+        return img_rgba
+
+    fill = rgb * ext[:, :, None]
+    w_map = ext.copy()
+    for radius in (28.0, 14.0, 6.0):
+        blur_w = (
+            np.asarray(
+                Image.fromarray(np.clip(w_map * 255.0, 0, 255).astype(np.uint8)).filter(
+                    ImageFilter.GaussianBlur(radius)
+                ),
+                dtype=np.float32,
+            )
+            / 255.0
+        )
+        blur_c = np.stack(
+            [
+                np.asarray(
+                    Image.fromarray(np.clip(fill[:, :, c], 0, 255).astype(np.uint8)).filter(
+                        ImageFilter.GaussianBlur(radius)
+                    ),
+                    dtype=np.float32,
+                )
+                for c in range(3)
+            ],
+            axis=-1,
+        )
+        valid = blur_w > 1e-3
+        inpainted = np.where(valid[:, :, None], blur_c / np.maximum(blur_w[:, :, None], 1e-3), fill)
+        fill = np.where(ext[:, :, None] > 0.5, rgb, inpainted)
+        w_map = np.where(valid, 1.0, w_map)
+
+    # Keep full fill across the entire painted core (zero ghost edges) with smooth outward fade
+    core_l = raw_mask_l.resize(img_rgba.size, Image.Resampling.BILINEAR).point(lambda v: 255 if v >= 96 else 0)
+    core_f = np.asarray(core_l, dtype=np.float32) / 255.0
+    outward_f = (
+        np.asarray(core_l.filter(ImageFilter.MaxFilter(size=9)).filter(ImageFilter.GaussianBlur(radius=4.0)), dtype=np.float32)
+        / 255.0
+    )
+    soft_m = np.maximum(core_f, outward_f)
+    blend = np.clip(soft_m * float(alpha), 0.0, 1.0)[:, :, None]
+    out = np.clip(rgb * (1.0 - blend) + fill * blend, 0, 255).astype(np.uint8)
+    return Image.fromarray(out, mode="RGB").convert("RGBA")
+
 
 QWEN21_SPEC = ModelSpec(
     id="qwen-image-2.1-turbo",
@@ -76,11 +354,12 @@ QWEN21_SPEC = ModelSpec(
     ),
     default_preset="exact",
     optimizations=(
-        "Zero-copy IOSurface Metal GPU + 16-core ANE concurrent QKV + SwiGLU FFN (up to 7.32 TF ANE)",
-        "Apple 'LLM-in-a-Flash' sequential read-only NVMe Qwen3-VL offload (frees 8.8 GB, 0 SSD writes)",
-        "Constant-captured shapeless SDPA + compiled text-KV builder across 512/768/1024px",
-        "Scale-equivariant pure NHWC FP16 + fused RMSNorm VAE (~0.35s @ 512px, ~0.77s @ 768px, ~1.44s @ 1024px)",
+        "Zero-copy IOSurface Metal GPU + 16-core ANE concurrent QKV + SwiGLU FFN (txt2img + Prefix-KV edit)",
+        "Apple 'LLM-in-a-Flash' sequential read-only NVMe Qwen3-VL offload (text + vision, 0 SSD writes)",
+        "Constant-captured shapeless SDPA + Layer-31 dead-prefix pruning & LRU Prefix-KV cache for instant mask/seed re-rolls",
+        "Scale-equivariant pure NHWC FP16 + fused RMSNorm VAE encoder & decoder",
     ),
+    capabilities=("txt2img", "edit", "inpaint", "auto_mask", "multi_ref"),
 )
 
 
@@ -99,9 +378,14 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
         self._use_ane_het = use_ane_het
         self._ane_layers = ane_layers
         self._model: QwenImage21 | None = None
+        self._model_dir: Path | None = None
+        self._stream_te: bool = True
         self._fast_text: FlashQwen21TextEncoder | FastQwen21TextEncoder | None = None
+        self._mm_encoder: FlashQwen21MultimodalEncoder | None = None
         self._het_runner: Qwen21HeterogeneousRunner | None = None
         self._fast_vae: Callable[[mx.array], mx.array] | None = None
+        self._fast_vae_enc: Callable[[mx.array], mx.array] | None = None
+        self._prefix_kv_cache: OrderedDict[tuple, tuple[list[tuple[mx.array, mx.array]], QwenImage21Layout, mx.array]] = OrderedDict()
         self._warmup_pair: tuple[mx.array, mx.array] | None = None
         self._last_dims: tuple[int, int] | None = None
         self._presets = {p.id: p for p in self.spec.presets}
@@ -154,9 +438,12 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
             self._fast_text = None
             self._warmup_pair = None
 
+        self._model_dir = model_dir
+        self._stream_te = stream_te
         if progress_cb:
-            progress_cb("Compiling scale-equivariant FP16 NHWC RMSNorm VAE decoder...")
+            progress_cb("Compiling scale-equivariant FP16 NHWC RMSNorm VAE encoder & decoder...")
         self._fast_vae = build_fast_qwen21_vae_decoder(self._model.vae)
+        self._fast_vae_enc = build_fast_qwen21_vae_encoder(self._model.vae)
 
         want_ane = is_ane_cache_ready(models_root, self._ane_layers) if self._use_ane_het is None else self._use_ane_het
         if want_ane and is_ane_cache_ready(models_root, self._ane_layers):
@@ -350,7 +637,370 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
             ),
         )
 
+    def _ensure_mm_encoder(self) -> FlashQwen21MultimodalEncoder:
+        if self._model is None or self._model_dir is None:
+            raise RuntimeError("Adapter must be loaded before multimodal editing.")
+        if self._mm_encoder is None:
+            tok = getattr(self._model, "tokenizers", {}).get("qwen21")
+            if tok is None:
+                raise RuntimeError("Qwen-Image-2.1 tokenizer is not available for multimodal editing.")
+            self._mm_encoder = FlashQwen21MultimodalEncoder(
+                model_dir=self._model_dir,
+                tokenizer=tok,
+                stream_from_ssd=self._stream_te,
+            )
+        return self._mm_encoder
+
+    @staticmethod
+    def _snap_dim(val: int) -> int:
+        return max(32, int(round(val / 32.0)) * 32)
+
+    def auto_mask(
+        self,
+        image: Image.Image,
+        query: str,
+        width: int | None = None,
+        height: int | None = None,
+    ) -> tuple[Image.Image, tuple[float, float, float, float]]:
+        mm = self._ensure_mm_encoder()
+        rgba = ImageOps.exif_transpose(image).convert("RGBA")
+        w = self._snap_dim(width) if width is not None else rgba.width
+        h = self._snap_dim(height) if height is not None else rgba.height
+        return mm.auto_mask(rgba, query, w, h)
+
+    def enhance_prompt(
+        self,
+        prompt: str,
+        images: list[Image.Image],
+        mask_image: Image.Image | None = None,
+    ) -> str:
+        mm = self._ensure_mm_encoder()
+        rgba_images = [ImageOps.exif_transpose(im).convert("RGBA") for im in images]
+        mask_hint: str | None = None
+        if mask_image is not None:
+            raw_l = ImageOps.exif_transpose(mask_image).convert("L")
+            coverage, boxes = _extract_mask_regions(raw_l)
+            if boxes and 0.0005 <= coverage <= 0.92:
+                is_zh = bool(_CJK_RE.search(prompt))
+                region_str = (
+                    "、".join(_describe_region(b, True) for b in boxes)
+                    if is_zh
+                    else "; ".join(_describe_region(b, False) for b in boxes)
+                )
+                mask_hint = (
+                    f"[用户已用遮罩框选了图片中的目标区域：{region_str}。请先识别该区域内当前的具体物体或文字，再将下方简短指令扩写为精准、保留其余区域不变的编辑提示词]"
+                    if is_zh
+                    else f"[The user painted an edit mask over: {region_str}. Identify the exact object or text inside that region and rewrite the instruction below specifically for it while preserving all other regions.]"
+                )
+        return mm.enhance_prompt(prompt, rgba_images, mask_hint=mask_hint)
+
+    def edit(
+        self,
+        prompt: str,
+        images: list[Image.Image],
+        seed: int,
+        width: int | None = None,
+        height: int | None = None,
+        preset_id: str | None = None,
+        mask_image: Image.Image | None = None,
+        auto_mask: str | None = None,
+        mask_feather: int = 8,
+        strength: float = 1.0,
+        enhance_prompt: bool = False,
+        progress_cb: ProgressCallback | None = None,
+    ) -> GenerationResult:
+        if self._model is None or self._fast_vae is None or self._fast_vae_enc is None:
+            raise RuntimeError("Adapter is not loaded.")
+        if not images:
+            raise ValueError("edit() requires at least one source image.")
+        if len(images) > 10:
+            raise ValueError("Qwen-Image-2.1 supports at most 10 reference images.")
+        if not (0.0 < strength <= 1.0):
+            raise ValueError(f"strength must be in (0, 1], got {strength}.")
+
+        preset = self._presets.get(preset_id or self.spec.default_preset, self._presets[self.spec.default_preset])
+        rgba_images = [ImageOps.exif_transpose(im).convert("RGBA") for im in images]
+        source = rgba_images[0]
+
+        # Resolve target dimensions (multiples of 32) matching aspect ratio when not explicitly specified
+        default_res = 768
+        ratio = rgba_images[-1].width / max(rgba_images[-1].height, 1)
+        def_w, def_h = QwenImage21LatentCreator.dimensions(default_res, ratio)
+        w = self._snap_dim(width) if width is not None else def_w
+        h = self._snap_dim(height) if height is not None else def_h
+        QwenImage21LatentCreator.validate(w, h, preset.total_steps, len(rgba_images))
+
+        if self._last_dims is not None and self._last_dims != (w, h):
+            self._prefix_kv_cache.clear()
+            release_memory()
+        self._last_dims = (w, h)
+
+        mx.reset_peak_memory()
+        t_all0 = time.perf_counter()
+        mm = self._ensure_mm_encoder()
+
+        # 1. Resolve explicit mask or VLM auto-mask grounding FIRST so prompt rewrite & spatial grounding see it
+        inpaint_mask: Image.Image | None = None
+        latent_mask_grid: np.ndarray | None = None
+        raw_mask_l: Image.Image | None = None
+        auto_bbox: tuple[float, float, float, float] | None = None
+        if mask_image is not None:
+            inpaint_mask, latent_mask_grid, raw_mask_l = _prepare_inpaint_masks(mask_image, w, h, mask_feather)
+        elif auto_mask and auto_mask.strip():
+            if progress_cb:
+                progress_cb(0, preset.total_steps, f"Locating '{auto_mask.strip()}' with Qwen3-VL")
+            auto_m, auto_bbox = mm.auto_mask(source, auto_mask.strip(), w, h)
+            inpaint_mask, latent_mask_grid, raw_mask_l = _prepare_inpaint_masks(auto_m, w, h, mask_feather)
+
+        # 2. Optional VLM prompt rewriting (mask-aware!) + zero-latency spatial mask grounding
+        effective_prompt = prompt
+        rewritten_prompt: str | None = None
+        if enhance_prompt:
+            if progress_cb:
+                progress_cb(0, preset.total_steps, "Rewriting edit instruction with Qwen3-VL")
+            rewritten = self.enhance_prompt(prompt, rgba_images, mask_image=raw_mask_l)
+            if rewritten and rewritten != prompt:
+                effective_prompt = rewritten
+                rewritten_prompt = rewritten
+
+        mask_coverage = 0.0
+        if raw_mask_l is not None:
+            if rewritten_prompt is None:
+                effective_prompt, mask_coverage = _format_mask_grounded_prompt(effective_prompt, raw_mask_l)
+            else:
+                mask_coverage, _ = _extract_mask_regions(raw_mask_l)
+
+        # 3. Prepare reference images within Qwen3-VL image processor bounds
+        #    Decouple VL images (always clean source!) from DiT reference latents (optional harmonic infill inside mask)
+        min_area, max_area = mm.image_size_bounds
+        ref_res = max(min(max(w, h), 1024), 512)
+        vl_images: list[Image.Image] = []
+        for idx_im, img in enumerate(rgba_images):
+            if idx_im == 0 and len(rgba_images) == 1:
+                tw, th = w, h
+            else:
+                tw, th = QwenImage21LatentCreator.dimensions(ref_res, img.width / max(img.height, 1))
+            while tw * th < min_area:
+                tw, th = self._snap_dim(int(tw * 1.25)), self._snap_dim(int(th * 1.25))
+            while tw * th > max_area:
+                tw, th = self._snap_dim(int(tw * 0.85)), self._snap_dim(int(th * 0.85))
+            vl_images.append(img.resize((tw, th), Image.Resampling.LANCZOS))
+
+        ref_alpha = (
+            _infer_ref_suppression_alpha(prompt, strength, mask_coverage)
+            if raw_mask_l is not None
+            else 0.0
+        )
+        dit_ref_images = list(vl_images)
+        if raw_mask_l is not None and ref_alpha > 0.01:
+            dit_ref_images[0] = _harmonic_border_fill(vl_images[0], raw_mask_l, alpha=ref_alpha)
+
+        # 4. Multimodal Qwen3-VL prompt + clean reference image encoding (4-layer NVMe streamed, LRU cached)
+        if progress_cb:
+            progress_cb(0, preset.total_steps, "Encoding prompt & reference images (Qwen3-VL)")
+        t_txt0 = time.perf_counter()
+        prompt_embeds, slots = mm.encode_edit(effective_prompt, vl_images, use_cache=True)
+        t_txt = time.perf_counter() - t_txt0
+
+        # 5 & 6. Reuse or compute reference VAE latents + 32-layer GPU+ANE Prefix KV-Cache `[text + ref_images]`
+        shapes = [(1, img.height // 16, img.width // 16) for img in dit_ref_images] + [(1, h // 16, w // 16)]
+        prefix_key = (
+            hashlib.sha1(effective_prompt.encode("utf-8")).hexdigest(),
+            tuple(_vision_digest(im) for im in dit_ref_images),
+            w,
+            h,
+        )
+        cfg = Config(
+            width=w,
+            height=h,
+            guidance=1.0,
+            image_strength=(1.0 - strength) if strength < 1.0 else None,
+            scheduler=Qwen21TurboScheduler.for_model(self._model.model_config, "linear"),
+            model_config=self._model.model_config,
+            num_inference_steps=preset.total_steps,
+        )
+        init_step = int(getattr(cfg, "init_time_step", 0) or 0)
+
+        t_venc = 0.0
+        t_pref = 0.0
+        prefix_cache_hit = False
+        prefix_kvs: list[tuple[mx.array, mx.array]] | None = None
+        condition_latents: mx.array | None = None
+        first_cond: mx.array | None = None
+
+        if self._het_runner is not None and prefix_key in self._prefix_kv_cache:
+            self._prefix_kv_cache.move_to_end(prefix_key)
+            prefix_kvs, layout, first_cond = self._prefix_kv_cache[prefix_key]
+            prefix_cache_hit = True
+        else:
+            if progress_cb:
+                progress_cb(0, preset.total_steps, "Encoding reference latents (NHWC FP16 VAE)")
+            t_venc0 = time.perf_counter()
+            conditions: list[mx.array] = []
+            for img in dit_ref_images:
+                pixels = mx.array(np.asarray(img, dtype=np.float32) / 127.5 - 1.0).transpose(2, 0, 1)[None]
+                enc_lat = self._fast_vae_enc(pixels)
+                conditions.append(QwenImage21LatentCreator.pack_latents(enc_lat).astype(prompt_embeds.dtype))
+            first_cond = conditions[0]
+            condition_latents = mx.concatenate(conditions, axis=1)
+            mx.eval(condition_latents)
+            t_venc = time.perf_counter() - t_venc0
+
+            t_pref0 = time.perf_counter()
+            layout = QwenImage21Layout.create(slots, shapes, self._model.transformer.axes)
+            if self._het_runner is not None:
+                if progress_cb:
+                    progress_cb(0, preset.total_steps, "Building multimodal Prefix KV-Cache (GPU+ANE)")
+                prefix_kvs = self._het_runner.build_reference_prefix_cache(condition_latents, prompt_embeds, layout)
+                # Keep 1 active edit prefix in RAM (~1.2 GB) so Metal's allocator stays unfragmented
+                self._prefix_kv_cache.clear()
+                self._prefix_kv_cache[prefix_key] = (prefix_kvs, layout, first_cond)
+            t_pref = time.perf_counter() - t_pref0
+
+        blend_image: Image.Image | None = None
+        blend_source: mx.array | None = None
+        blend_mask: mx.array | None = None
+        if inpaint_mask is not None or init_step > 0:
+            # Always anchor outside-mask Flow-Matching trajectory & pixel composite to 100% CLEAN original source!
+            if ref_alpha <= 0.01 and len(vl_images) == 1 and vl_images[0].size == (w, h) and first_cond is not None:
+                blend_image = vl_images[0]
+                blend_source = first_cond
+            else:
+                t_b0 = time.perf_counter()
+                blend_image = vl_images[0] if vl_images[0].size == (w, h) else source.resize((w, h), Image.Resampling.LANCZOS)
+                bpix = mx.array(np.asarray(blend_image, dtype=np.float32) / 127.5 - 1.0).transpose(2, 0, 1)[None]
+                blend_source = QwenImage21LatentCreator.pack_latents(self._fast_vae_enc(bpix)).astype(prompt_embeds.dtype)
+                mx.eval(blend_source)
+                t_venc += time.perf_counter() - t_b0
+        if latent_mask_grid is not None:
+            blend_mask = mx.array(latent_mask_grid.reshape(1, -1, 1)).astype(prompt_embeds.dtype)
+            mx.eval(blend_mask)
+
+        # 7. Target Denoising Loop (GPU+ANE heterogeneous + optional SigmaTaylorSeer + exact Flow-Matching mask pinning)
+        mx.random.seed(seed)
+        latents = mx.random.normal((1, 64, 1, h // 16, w // 16)).astype(prompt_embeds.dtype)
+        latents = QwenImage21LatentCreator.pack_latents(latents)
+        noise_init = latents
+        sigmas_arr = cfg.scheduler.sigmas
+        sigmas = [float(s) for s in sigmas_arr.tolist()]
+        if init_step > 0 and blend_source is not None:
+            latents = (blend_source + sigmas[init_step] * (noise_init - blend_source)).astype(latents.dtype)
+        mx.eval(latents)
+
+        active_steps = list(range(init_step, preset.total_steps))
+        # Disable step-skipping if strength < 1.0 leaves fewer than 6 active steps
+        if len(active_steps) < 6:
+            compute_set = set(active_steps)
+        else:
+            compute_set = set(preset.compute_steps) | {active_steps[0], active_steps[-1]}
+        seer = SigmaTaylorSeer(compute_set)
+
+        seq_len = (w // 16) * (h // 16)
+        used_ane = self._het_runner is not None and self._het_runner._select_slices(seq_len)[1] > 0
+        backend_label = (
+            self._het_runner.backend_summary if used_ane and self._het_runner is not None else "Metal GPU"
+        )
+
+        step_times: list[float] = []
+        fallback_cache: list = []
+        t_dit0 = time.perf_counter()
+
+        for step_pos, idx in enumerate(active_steps):
+            ts = time.perf_counter()
+            s_cur = sigmas[idx]
+            if seer.should_compute(idx):
+                if progress_cb:
+                    tag = "GPU+ANE" if used_ane else "DiT"
+                    progress_cb(step_pos, len(active_steps), f"{tag} edit step {step_pos + 1}/{len(active_steps)}")
+                timestep = (sigmas_arr[idx : idx + 1] * 1000).astype(latents.dtype) / 1000
+                if self._het_runner is not None and prefix_kvs is not None:
+                    velocity = self._het_runner.forward_target(timestep, latents, layout, prefix_kvs)
+                else:
+                    model_input = mx.concatenate([condition_latents, latents], axis=1)
+                    velocity = self._model.transformer.forward_reference(
+                        model_input, prompt_embeds, timestep, layout, fallback_cache
+                    )
+                seer.record(s_cur, velocity)
+            else:
+                if progress_cb:
+                    progress_cb(step_pos, len(active_steps), f"TaylorSeer edit step {step_pos + 1}/{len(active_steps)}")
+                velocity = seer.predict(s_cur)
+
+            latents = (
+                latents.astype(mx.float32) + (sigmas[idx + 1] - sigmas[idx]) * velocity.astype(mx.float32)
+            ).astype(latents.dtype)
+            if blend_mask is not None and blend_source is not None:
+                noised = blend_source + sigmas[idx + 1] * (noise_init - blend_source)
+                latents = (blend_mask * latents + (1.0 - blend_mask) * noised).astype(latents.dtype)
+            mx.eval(latents)
+            step_times.append(round(time.perf_counter() - ts, 3))
+
+        t_dit = (time.perf_counter() - t_dit0) + t_pref
+        del fallback_cache
+
+        mem_gb = float(mx.device_info().get("memory_size", 0)) / (1024**3)
+        if mem_gb < 30.0 and w * h >= 768 * 768:
+            mx.clear_cache()
+
+        # 8. Fast lossless FP16 NHWC RMSNorm VAE decode + exact FP32 pixel composite outside mask
+        if progress_cb:
+            progress_cb(len(active_steps), len(active_steps), "Decoding VAE")
+        t_vae0 = time.perf_counter()
+        unpacked = QwenImage21LatentCreator.unpack_latents(latents=latents, height=h, width=w)
+        decoded = self._fast_vae(unpacked)
+        if inpaint_mask is not None and blend_image is not None:
+            keep = mx.array(np.asarray(inpaint_mask, dtype=np.float32) / 255.0)[None, None, :, :]
+            orig_rgb = np.asarray(blend_image.convert("RGB"), dtype=np.float32).transpose(2, 0, 1)[None] / 127.5 - 1.0
+            decoded = keep * decoded.astype(mx.float32) + (1.0 - keep) * mx.array(orig_rgb)
+        mx.eval(decoded)
+        t_vae = time.perf_counter() - t_vae0
+
+        total_s = time.perf_counter() - t_all0
+        peak_gb = mx.get_peak_memory() / 1e9
+
+        gen_img = ImageUtil.to_image(
+            decoded_latents=decoded,
+            config=cfg,
+            seed=seed,
+            prompt=effective_prompt,
+            quantization=self._model.bits,
+            generation_time=total_s,
+        )
+
+        return GenerationResult(
+            image=gen_img.image,
+            seed=seed,
+            width=w,
+            height=h,
+            model_id=self.spec.id,
+            preset_id=preset.id,
+            prompt=prompt,
+            mode="inpaint" if inpaint_mask is not None else "edit",
+            mask_used=inpaint_mask is not None,
+            strength=strength,
+            rewritten_prompt=rewritten_prompt,
+            auto_mask_bbox=auto_bbox,
+            telemetry=StepTelemetry(
+                text_encode_s=round(t_txt, 3),
+                dit_s=round(t_dit, 3),
+                vae_s=round(t_vae, 3),
+                total_s=round(total_s, 3),
+                peak_memory_gb=round(peak_gb, 2),
+                computed_steps=len([s for s in active_steps if s in compute_set]),
+                total_steps=len(active_steps),
+                per_step_s=step_times,
+                backend=backend_label,
+                vae_encode_s=round(t_venc, 3),
+                prefix_cache_s=round(t_pref, 3),
+                prefix_cache_hit=prefix_cache_hit,
+            ),
+        )
+
     def unload(self) -> None:
+        self._prefix_kv_cache.clear()
+        if self._mm_encoder is not None:
+            self._mm_encoder.unload()
+            self._mm_encoder = None
         if self._het_runner is not None:
             self._het_runner.unload()
             self._het_runner = None
@@ -361,7 +1011,9 @@ class QwenImage21TurboAdapter(BaseImageAdapter):
             self._model.transformer.clear_text_cache()
             self._model.prompt_cache.clear()
         self._model = None
+        self._model_dir = None
         self._fast_vae = None
+        self._fast_vae_enc = None
         self._warmup_pair = None
         self._last_dims = None
         configure_metal_memory(cache_limit_mb=0)

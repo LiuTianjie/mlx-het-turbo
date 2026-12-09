@@ -9,7 +9,9 @@ Usage:
 
 from __future__ import annotations
 
+import base64
 import json
+from pathlib import Path
 import sys
 import urllib.error
 import urllib.request
@@ -49,6 +51,47 @@ TOOLS = [
                 "width": {"type": "integer", "default": 768},
                 "height": {"type": "integer", "default": 768},
                 "seed": {"type": "integer", "default": -1},
+            },
+            "required": ["prompt"],
+        },
+    },
+    {
+        "name": "edit_local_image",
+        "description": "Edit or locally inpaint an image on Apple Silicon using Qwen-Image-2.1-Turbo (supports brush/box mask PNG, VLM auto_mask object grounding, multi-reference images, and partial strength).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "description": "Edit instruction in Chinese or English.",
+                },
+                "image_path": {
+                    "type": "string",
+                    "description": "Absolute or local path to the source image to edit (optional if source_image_id is provided).",
+                },
+                "source_image_id": {
+                    "type": "string",
+                    "description": "Gallery image ID to edit directly without uploading.",
+                },
+                "mask_path": {
+                    "type": "string",
+                    "description": "Optional path to grayscale mask PNG (white=repaint, black=preserve).",
+                },
+                "auto_mask": {
+                    "type": "string",
+                    "description": "Optional object name to automatically locate via Qwen3-VL grounding and mask.",
+                },
+                "reference_paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional extra reference image paths (up to 9).",
+                },
+                "strength": {"type": "number", "default": 1.0},
+                "preset_id": {"type": "string", "enum": ["fast", "balanced", "exact"], "default": "exact"},
+                "width": {"type": "integer"},
+                "height": {"type": "integer"},
+                "seed": {"type": "integer", "default": -1},
+                "enhance_prompt": {"type": "boolean", "default": False},
             },
             "required": ["prompt"],
         },
@@ -157,6 +200,33 @@ def serve_mcp_stdio(server_url: str = "http://127.0.0.1:8088", outputs_dir: str 
                     text = json.dumps(res, ensure_ascii=False, indent=2)
                 elif tool_name == "generate_local_image":
                     res = _http_json(f"{base}/api/generate", payload=args)
+                    res["local_path"] = f"{outputs_dir.rstrip('/')}/{res['filename']}"
+                    text = json.dumps(res, ensure_ascii=False, indent=2)
+                elif tool_name == "edit_local_image":
+                    payload: dict[str, Any] = {
+                        "prompt": args["prompt"],
+                        "preset_id": args.get("preset_id", "exact"),
+                        "strength": float(args.get("strength", 1.0)),
+                        "seed": int(args.get("seed", -1)),
+                        "enhance_prompt": bool(args.get("enhance_prompt", False)),
+                    }
+                    if args.get("width"):
+                        payload["width"] = int(args["width"])
+                    if args.get("height"):
+                        payload["height"] = int(args["height"])
+                    if args.get("auto_mask"):
+                        payload["auto_mask"] = str(args["auto_mask"])
+                    if args.get("source_image_id"):
+                        payload["source_image_id"] = str(args["source_image_id"])
+                    if args.get("image_path"):
+                        payload["source_image_b64"] = base64.b64encode(Path(args["image_path"]).read_bytes()).decode("ascii")
+                    if args.get("mask_path"):
+                        payload["mask_image_b64"] = base64.b64encode(Path(args["mask_path"]).read_bytes()).decode("ascii")
+                    if args.get("reference_paths"):
+                        payload["reference_images_b64"] = [
+                            base64.b64encode(Path(p).read_bytes()).decode("ascii") for p in args["reference_paths"]
+                        ]
+                    res = _http_json(f"{base}/api/edit", payload=payload)
                     res["local_path"] = f"{outputs_dir.rstrip('/')}/{res['filename']}"
                     text = json.dumps(res, ensure_ascii=False, indent=2)
                 elif tool_name == "get_hardware_telemetry":

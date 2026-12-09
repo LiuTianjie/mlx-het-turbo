@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
-// MARK: - Snapshot Rendering Environment Key (Pure SwiftUI Fallback for ImageRenderer)
+// MARK: - Snapshot Rendering Environment Key (Pure SwiftUI Mode for ImageRenderer)
 
 private struct SnapshotRenderingKey: EnvironmentKey {
     static let defaultValue: Bool = false
@@ -14,29 +15,150 @@ extension EnvironmentValues {
     }
 }
 
-// MARK: - Design Tokens (8pt Spatial Grid, Radii & Typography Scale)
+// MARK: - AppKit Window Minimum Size & Chrome Enforcer
+
+struct WindowBoundsEnforcer: NSViewRepresentable {
+    let minContentSize: CGSize
+
+    func makeNSView(context: Context) -> NSView {
+        let view = WindowConfigNSView()
+        view.targetMinSize = minContentSize
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let cfgView = nsView as? WindowConfigNSView {
+            cfgView.targetMinSize = minContentSize
+            cfgView.applyWindowConfiguration()
+        }
+    }
+
+    private final class WindowConfigNSView: NSView {
+        var targetMinSize: CGSize = CGSize(width: 960, height: 640)
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            applyWindowConfiguration()
+        }
+
+        func applyWindowConfiguration() {
+            guard let window else { return }
+            let minNSSize = NSSize(width: targetMinSize.width, height: targetMinSize.height)
+            if window.contentMinSize != minNSSize {
+                window.contentMinSize = minNSSize
+            }
+            let minFrameSize = window.frameRect(
+                forContentRect: NSRect(origin: .zero, size: minNSSize)
+            ).size
+            if window.minSize != minFrameSize {
+                window.minSize = minFrameSize
+            }
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = false
+        }
+    }
+}
+
+// MARK: - Native AppKit Pointing-Hand Cursor Modifier (Leak-Free & Pass-Through)
+
+private struct PointingHandCursorOverlay: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        CursorPassThroughNSView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        nsView.window?.invalidateCursorRects(for: nsView)
+    }
+
+    private final class CursorPassThroughNSView: NSView {
+        private var trackingArea: NSTrackingArea?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let existing = trackingArea {
+                removeTrackingArea(existing)
+            }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func cursorUpdate(with event: NSEvent) {
+            NSCursor.pointingHand.set()
+        }
+
+        override func resetCursorRects() {
+            super.resetCursorRects()
+            addCursorRect(bounds, cursor: .pointingHand)
+        }
+    }
+}
+
+private struct InteractiveCursorModifier: ViewModifier {
+    @Environment(\.isSnapshotRendering) private var isSnapshotRendering
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if isSnapshotRendering || !enabled {
+            content
+        } else {
+            content.overlay(PointingHandCursorOverlay().allowsHitTesting(false))
+        }
+    }
+}
+
+extension View {
+    func pointingHandCursor(_ enabled: Bool = true) -> some View {
+        modifier(InteractiveCursorModifier(enabled: enabled))
+    }
+}
+
+// MARK: - Tactile Spring Button Style
+
+struct TactilePressButtonStyle: ButtonStyle {
+    var pressedScale: CGFloat = 0.978
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(.spring(response: 0.2, dampingFraction: 0.76), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Design Tokens & Warm Alabaster Atelier Theme
 
 enum DS {
+    static let minWindowWidth: CGFloat = 960
+    static let minWindowHeight: CGFloat = 640
+    static let railWidth: CGFloat = 208
+
     enum Space {
         static let xs: CGFloat = 4
         static let sm: CGFloat = 8
         static let md: CGFloat = 12
         static let lg: CGFloat = 16
-        static let xl: CGFloat = 20
-        static let cardPad: CGFloat = 22
-        static let pageX: CGFloat = 32
-        static let pageY: CGFloat = 24
-        static let maxContentWidth: CGFloat = 920
+        static let xl: CGFloat = 24
+        static let xxl: CGFloat = 32
+        static let maxDocumentWidth: CGFloat = 880
     }
 
-    enum Radius {
-        static let control: CGFloat = 7
-        static let inner: CGFloat = 8
-        static let card: CGFloat = 12
+    enum Motion {
+        static let tabSpring = Animation.spring(response: 0.30, dampingFraction: 0.84)
+        static let panelSpring = Animation.spring(response: 0.34, dampingFraction: 0.86)
+        static let quickSpring = Animation.spring(response: 0.22, dampingFraction: 0.80)
     }
 }
-
-// MARK: - Swiss Editorial × Cupertino Pro Color Palette
 
 struct InstrumentTheme: Sendable {
     let isDark: Bool
@@ -45,70 +167,86 @@ struct InstrumentTheme: Sendable {
         self.isDark = (colorScheme == .dark)
     }
 
+    // Archival Gallery Paper (Light) / Darkroom Obsidian (Dark)
     var canvas: Color {
-        isDark ? Color(hex: 0x131312) : Color(hex: 0xF6F5F0)
+        isDark ? Color(hex: 0x10100F) : Color(hex: 0xF5F3EE)
     }
 
-    var sidebar: Color {
-        isDark ? Color(hex: 0x171715) : Color(hex: 0xEFECE5)
+    var rail: Color {
+        isDark ? Color(hex: 0x151513) : Color(hex: 0xECE9E1)
     }
 
     var surface: Color {
-        isDark ? Color(hex: 0x1B1B19) : Color(hex: 0xFFFFFF)
+        isDark ? Color(hex: 0x1C1C19) : Color(hex: 0xFFFFFF)
+    }
+
+    var surfaceElevated: Color {
+        isDark ? Color(hex: 0x22221E) : Color(hex: 0xFFFFFF)
+    }
+
+    var bezelTray: Color {
+        isDark ? Color(hex: 0x141412) : Color(hex: 0xEAE7DF)
     }
 
     var well: Color {
-        isDark ? Color(hex: 0x242421) : Color(hex: 0xECEAE3)
+        isDark ? Color(hex: 0x252521) : Color(hex: 0xEFECE5)
     }
 
-    var wellRaised: Color {
-        isDark ? Color(hex: 0x2D2D29) : Color(hex: 0xE2DFD6)
+    var hoverFill: Color {
+        isDark
+            ? Color(red: 244 / 255, green: 242 / 255, blue: 236 / 255, opacity: 0.06)
+            : Color(red: 24 / 255, green: 23 / 255, blue: 21 / 255, opacity: 0.048)
+    }
+
+    var hoverFillStrong: Color {
+        isDark
+            ? Color(red: 244 / 255, green: 242 / 255, blue: 236 / 255, opacity: 0.10)
+            : Color(red: 24 / 255, green: 23 / 255, blue: 21 / 255, opacity: 0.08)
     }
 
     var inkPrimary: Color {
-        isDark ? Color(hex: 0xF2F0EA) : Color(hex: 0x161614)
+        isDark ? Color(hex: 0xF3F1EB) : Color(hex: 0x181715)
     }
 
     var inkSecondary: Color {
-        isDark ? Color(hex: 0x8E8C84) : Color(hex: 0x6B6962)
+        isDark ? Color(hex: 0x96938A) : Color(hex: 0x67645C)
     }
 
     var inkTertiary: Color {
-        isDark ? Color(hex: 0x63615A) : Color(hex: 0x918E85)
+        isDark ? Color(hex: 0x64625A) : Color(hex: 0x98948A)
     }
 
     var hairline: Color {
         isDark
-            ? Color(red: 242 / 255, green: 240 / 255, blue: 234 / 255, opacity: 0.09)
-            : Color(red: 22 / 255, green: 22 / 255, blue: 20 / 255, opacity: 0.09)
+            ? Color(red: 243 / 255, green: 241 / 255, blue: 235 / 255, opacity: 0.075)
+            : Color(red: 24 / 255, green: 23 / 255, blue: 21 / 255, opacity: 0.075)
     }
 
     var hairlineStrong: Color {
         isDark
-            ? Color(red: 242 / 255, green: 240 / 255, blue: 234 / 255, opacity: 0.16)
-            : Color(red: 22 / 255, green: 22 / 255, blue: 20 / 255, opacity: 0.16)
+            ? Color(red: 243 / 255, green: 241 / 255, blue: 235 / 255, opacity: 0.14)
+            : Color(red: 24 / 255, green: 23 / 255, blue: 21 / 255, opacity: 0.13)
     }
 
-    // Disciplined Hardware Accent: Braun / Dieter Rams Signal Terracotta
+    // Signature Focal Accent: Leica / Braun Vermilion
     var terracotta: Color {
-        isDark ? Color(hex: 0xD2553B) : Color(hex: 0xC84B31)
+        isDark ? Color(hex: 0xD9573C) : Color(hex: 0xC94A30)
     }
 
-    // Muted Semantic Instrument Tones
     var sage: Color {
-        isDark ? Color(hex: 0x4A9870) : Color(hex: 0x2E6F4E)
+        isDark ? Color(hex: 0x52A379) : Color(hex: 0x2F7350)
     }
 
     var slate: Color {
-        isDark ? Color(hex: 0x5B8BB5) : Color(hex: 0x38638A)
+        isDark ? Color(hex: 0x6794BD) : Color(hex: 0x3C6890)
     }
 
     var ochre: Color {
-        isDark ? Color(hex: 0xD19029) : Color(hex: 0xB57614)
+        isDark ? Color(hex: 0xD49535) : Color(hex: 0xB37418)
     }
 
     var crimson: Color {
-        isDark ? Color(hex: 0xD45B4E) : Color(hex: 0xA9362A)
+        isDark ? Color(hex: 0xDC5E52) : Color(hex: 0xB5382C)
     }
 
     func pressureColor(_ level: MemoryPressureLevel) -> Color {
@@ -129,41 +267,38 @@ extension Color {
     }
 }
 
-// MARK: - Precision Geometric Hardware Mark (GPU + ANE Interlock)
+// MARK: - Brand Mark (Minimalist Optical Aperture × Dual Compute Core)
 
 struct BrandMarkView: View {
     let theme: InstrumentTheme
-    var size: CGFloat = 18
+    var size: CGFloat = 22
 
     var body: some View {
         Canvas { context, canvasSize in
             let s = min(canvasSize.width, canvasSize.height)
-            let unit = s / 18.0
+            let u = s / 22.0
 
-            // Precision outer frame
-            let outer = RoundedRectangle(cornerRadius: 4.0 * unit, style: .continuous)
-                .path(in: CGRect(x: 0.5 * unit, y: 0.5 * unit, width: 17 * unit, height: 17 * unit))
-            context.fill(outer, with: .color(theme.isDark ? Color(hex: 0x242421) : Color(hex: 0x1A1A18)))
+            let outer = RoundedRectangle(cornerRadius: 5.5 * u, style: .continuous)
+                .path(in: CGRect(x: 0.5 * u, y: 0.5 * u, width: 21 * u, height: 21 * u))
+            context.fill(outer, with: .color(theme.isDark ? Color(hex: 0x242420) : Color(hex: 0x191816)))
 
-            // Dual heterogeneous compute bars (GPU left, ANE right)
-            let leftBar = RoundedRectangle(cornerRadius: 1.0 * unit)
-                .path(in: CGRect(x: 4.0 * unit, y: 4.2 * unit, width: 3.4 * unit, height: 9.6 * unit))
-            context.fill(leftBar, with: .color(Color(hex: 0xF2F0EA).opacity(0.92)))
+            let leftPillar = RoundedRectangle(cornerRadius: 1.4 * u, style: .continuous)
+                .path(in: CGRect(x: 5.2 * u, y: 5.2 * u, width: 4.2 * u, height: 11.6 * u))
+            context.fill(leftPillar, with: .color(Color(hex: 0xF5F3EE).opacity(0.94)))
 
-            let topRightBar = RoundedRectangle(cornerRadius: 1.0 * unit)
-                .path(in: CGRect(x: 9.2 * unit, y: 4.2 * unit, width: 4.8 * unit, height: 3.8 * unit))
-            context.fill(topRightBar, with: .color(Color(hex: 0xF2F0EA).opacity(0.55)))
+            let topBlock = RoundedRectangle(cornerRadius: 1.4 * u, style: .continuous)
+                .path(in: CGRect(x: 11.2 * u, y: 5.2 * u, width: 5.6 * u, height: 4.8 * u))
+            context.fill(topBlock, with: .color(Color(hex: 0xF5F3EE).opacity(0.52)))
 
-            // Braun Signal Terracotta calibration index square
-            let accentDot = RoundedRectangle(cornerRadius: 1.0 * unit)
-                .path(in: CGRect(x: 9.2 * unit, y: 9.8 * unit, width: 4.8 * unit, height: 4.0 * unit))
-            context.fill(accentDot, with: .color(Color(hex: 0xC84B31)))
+            let accentBlock = RoundedRectangle(cornerRadius: 1.4 * u, style: .continuous)
+                .path(in: CGRect(x: 11.2 * u, y: 11.8 * u, width: 5.6 * u, height: 5.0 * u))
+            context.fill(accentBlock, with: .color(Color(hex: 0xD14E34)))
         }
         .frame(width: size, height: size)
     }
 }
 
-// MARK: - Snapshot-Safe Scroll Container (Pure SwiftUI in ImageRenderer, Native ScrollView Live)
+// MARK: - Snapshot-Safe Scroll Container
 
 struct SnapshotSafeScrollContainer<Content: View>: View {
     @Environment(\.isSnapshotRendering) private var isSnapshotRendering
@@ -185,25 +320,12 @@ struct SnapshotSafeScrollContainer<Content: View>: View {
     }
 }
 
-// MARK: - Reusable Precision UI Primitives
+// MARK: - Clean Hairline Panel (Without Thick Outer Bezel)
 
-struct SectionEyebrow: View {
-    let text: String
+struct AtelierPanel<Content: View>: View {
     let theme: InstrumentTheme
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 10, weight: .semibold))
-            .tracking(0.9)
-            .textCase(.uppercase)
-            .foregroundStyle(theme.inkSecondary)
-    }
-}
-
-struct HairlineCard<Content: View>: View {
-    let theme: InstrumentTheme
-    var padding: CGFloat = DS.Space.cardPad
-    var cornerRadius: CGFloat = DS.Radius.card
+    var padding: CGFloat = 22
+    var cornerRadius: CGFloat = 15
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -213,42 +335,19 @@ struct HairlineCard<Content: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(theme.hairline, lineWidth: 1)
+                    .strokeBorder(theme.hairline, lineWidth: 0.8)
+            )
+            .shadow(
+                color: .black.opacity(theme.isDark ? 0.22 : 0.025),
+                radius: 8,
+                y: 2
             )
     }
 }
 
-struct MicroBadge: View {
-    let label: String
-    let tint: Color
-    let theme: InstrumentTheme
-    var dot: Bool = false
+// MARK: - Spring-Animated Sliding Segmented Control (Full Hit Box + Hover + Pointer)
 
-    var body: some View {
-        HStack(spacing: 5) {
-            if dot {
-                Circle()
-                    .fill(tint)
-                    .frame(width: 5.5, height: 5.5)
-            }
-            Text(label)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(tint)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 7.5)
-        .padding(.vertical, 3)
-        .background(tint.opacity(theme.isDark ? 0.14 : 0.09))
-        .clipShape(Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(tint.opacity(0.22), lineWidth: 0.75)
-        )
-    }
-}
-
-struct PrecisionSegmentedControl<Option: Hashable>: View {
+struct SlidingSegmentedControl<Option: Hashable>: View {
     struct Item: Identifiable {
         let value: Option
         let title: String
@@ -259,129 +358,227 @@ struct PrecisionSegmentedControl<Option: Hashable>: View {
     @Binding var selection: Option
     let theme: InstrumentTheme
     var monospaced: Bool = false
+    var expandEqually: Bool = false
+    var itemPaddingH: CGFloat = 10.5
+
+    @Namespace private var thumbNamespace
+    @State private var hoveredID: Option?
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(items) { item in
-                let active = (selection == item.value)
+                let isSelected = (selection == item.value)
+                let isHovered = (hoveredID == item.value)
+
                 Button {
-                    selection = item.value
+                    withAnimation(DS.Motion.quickSpring) {
+                        selection = item.value
+                    }
                 } label: {
                     Text(item.title)
                         .font(
                             monospaced
-                                ? .system(size: 11.5, weight: active ? .semibold : .medium, design: .monospaced)
-                                : .system(size: 11.5, weight: active ? .semibold : .medium)
+                                ? .system(size: 11.5, weight: isSelected ? .semibold : .medium, design: .monospaced)
+                                : .system(size: 12, weight: isSelected ? .semibold : .medium)
                         )
                         .monospacedDigit()
-                        .foregroundStyle(active ? theme.inkPrimary : theme.inkSecondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(
-                            Group {
-                                if active {
-                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                        .fill(theme.surface)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                                .strokeBorder(theme.hairlineStrong, lineWidth: 0.5)
-                                        )
-                                        .shadow(color: .black.opacity(theme.isDark ? 0.18 : 0.04), radius: 2, y: 1)
-                                }
-                            }
+                        .foregroundStyle(
+                            isSelected
+                                ? theme.inkPrimary
+                                : (isHovered ? theme.inkPrimary.opacity(0.85) : theme.inkSecondary)
                         )
+                        .lineLimit(1)
+                        .frame(maxWidth: expandEqually ? .infinity : nil)
+                        .padding(.horizontal, itemPaddingH)
+                        .frame(height: 27)
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(theme.surfaceElevated)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .strokeBorder(theme.hairlineStrong, lineWidth: 0.65)
+                                    )
+                                    .shadow(
+                                        color: .black.opacity(theme.isDark ? 0.25 : 0.05),
+                                        radius: 2.5,
+                                        y: 1
+                                    )
+                                    .matchedGeometryEffect(id: "SegmentThumb", in: thumbNamespace)
+                            } else if isHovered {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(theme.hoverFill)
+                            }
+                        }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactilePressButtonStyle(pressedScale: 0.97))
+                .pointingHandCursor()
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        if hovering {
+                            hoveredID = item.value
+                        } else if hoveredID == item.value {
+                            hoveredID = nil
+                        }
+                    }
+                }
             }
         }
-        .padding(2.5)
+        .padding(3)
         .background(theme.well)
-        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 9.5, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+            RoundedRectangle(cornerRadius: 9.5, style: .continuous)
                 .strokeBorder(theme.hairline, lineWidth: 0.75)
         )
     }
 }
 
-struct ToolbarIconButton: View {
+// MARK: - Interactive Buttons (Full Hit Target, Hover State, Press Physics, Pointer Cursor)
+
+struct AtelierIconButton: View {
     let symbol: String
     let tooltip: String
     let theme: InstrumentTheme
     var isActive: Bool = false
+    var isDestructive: Bool = false
     var disabled: Bool = false
+    var size: CGFloat = 31
     let action: () -> Void
+
+    @State private var isHovered: Bool = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(
-                    disabled
-                        ? theme.inkTertiary
-                        : (isActive ? theme.terracotta : theme.inkSecondary)
-                )
-                .frame(width: 28, height: 26)
-                .background(isActive ? theme.terracotta.opacity(0.10) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
+                .foregroundStyle(foregroundColor)
+                .frame(width: size, height: size)
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(backgroundFill)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(isActive ? theme.terracotta.opacity(0.28) : Color.clear, lineWidth: 0.75)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: 0.75)
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactilePressButtonStyle(pressedScale: 0.94))
         .disabled(disabled)
+        .pointingHandCursor(!disabled)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
         .help(tooltip)
+    }
+
+    private var foregroundColor: Color {
+        if disabled { return theme.inkTertiary.opacity(0.55) }
+        if isDestructive { return isHovered ? theme.crimson : theme.inkSecondary }
+        if isActive { return theme.terracotta }
+        return isHovered ? theme.inkPrimary : theme.inkSecondary
+    }
+
+    private var backgroundFill: Color {
+        if disabled { return .clear }
+        if isDestructive && isHovered { return theme.crimson.opacity(0.12) }
+        if isActive { return theme.terracotta.opacity(theme.isDark ? 0.15 : 0.10) }
+        if isHovered { return theme.hoverFillStrong }
+        return .clear
+    }
+
+    private var borderColor: Color {
+        if disabled { return .clear }
+        if isDestructive && isHovered { return theme.crimson.opacity(0.28) }
+        if isActive { return theme.terracotta.opacity(0.30) }
+        return .clear
     }
 }
 
-struct SecondaryInstrumentButton: View {
+struct AtelierSecondaryButton: View {
     let title: String
     var symbol: String? = nil
     let theme: InstrumentTheme
+    var isDestructive: Bool = false
+    var isActive: Bool = false
     var disabled: Bool = false
     var fullWidth: Bool = false
+    var compact: Bool = false
     let action: () -> Void
+
+    @State private var isHovered: Bool = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let symbol {
                     Image(systemName: symbol)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: compact ? 11 : 11.5, weight: .medium))
                 }
                 Text(title)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(disabled ? theme.inkTertiary : theme.inkPrimary)
+            .foregroundStyle(foregroundColor)
             .frame(maxWidth: fullWidth ? .infinity : nil)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6.5)
-            .background(theme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .padding(.horizontal, compact ? 11 : 14)
+            .frame(height: compact ? 28 : 33)
+            .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+            .background(backgroundFill)
+            .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(theme.hairlineStrong, lineWidth: 0.85)
+                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: 0.85)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactilePressButtonStyle())
         .disabled(disabled)
+        .pointingHandCursor(!disabled)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
+    }
+
+    private var foregroundColor: Color {
+        if disabled { return theme.inkTertiary.opacity(0.6) }
+        if isDestructive { return theme.crimson }
+        if isActive { return theme.terracotta }
+        return theme.inkPrimary
+    }
+
+    private var backgroundFill: Color {
+        if disabled { return theme.well.opacity(0.5) }
+        if isDestructive { return isHovered ? theme.crimson.opacity(0.14) : theme.crimson.opacity(0.08) }
+        if isActive { return theme.terracotta.opacity(0.10) }
+        return isHovered ? theme.well : theme.surface
+    }
+
+    private var borderColor: Color {
+        if disabled { return theme.hairline }
+        if isDestructive { return theme.crimson.opacity(0.28) }
+        if isActive { return theme.terracotta.opacity(0.32) }
+        return isHovered ? theme.hairlineStrong : theme.hairlineStrong.opacity(0.85)
     }
 }
 
-struct PrimaryTerracottaButton: View {
+struct AtelierPrimaryButton: View {
     let title: String
     var symbol: String? = nil
-    var shortcutHint: String? = nil
     let theme: InstrumentTheme
     var isBusy: Bool = false
     var disabled: Bool = false
     var fullWidth: Bool = false
-    var verticalPadding: CGFloat = 7.5
+    var height: CGFloat = 35
     let action: () -> Void
 
+    @State private var isHovered: Bool = false
+
     var body: some View {
+        let inactive = disabled || isBusy
         Button(action: action) {
             HStack(spacing: 7) {
                 if isBusy {
@@ -390,103 +587,94 @@ struct PrimaryTerracottaButton: View {
                         .tint(.white)
                 } else if let symbol {
                     Image(systemName: symbol)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                 }
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                if let shortcutHint, !isBusy {
-                    Text(shortcutHint)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.76))
-                        .padding(.leading, 1)
-                }
             }
             .foregroundStyle(.white)
             .frame(maxWidth: fullWidth ? .infinity : nil)
-            .padding(.horizontal, 14)
-            .padding(.vertical, verticalPadding)
-            .background(disabled ? theme.terracotta.opacity(0.45) : theme.terracotta)
-            .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            .padding(.horizontal, 16)
+            .frame(height: height)
+            .contentShape(RoundedRectangle(cornerRadius: 9.5, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                    .fill(
+                        disabled
+                            ? theme.terracotta.opacity(0.42)
+                            : (isHovered ? theme.terracotta.opacity(0.90) : theme.terracotta)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                    .strokeBorder(.white.opacity(disabled ? 0.06 : 0.18), lineWidth: 0.75)
+            )
+            .shadow(
+                color: disabled ? .clear : theme.terracotta.opacity(theme.isDark ? 0.30 : 0.22),
+                radius: isHovered ? 10 : 6,
+                y: 2
+            )
         }
-        .buttonStyle(.plain)
-        .disabled(disabled || isBusy)
+        .buttonStyle(TactilePressButtonStyle())
+        .disabled(inactive)
+        .pointingHandCursor(!inactive)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
     }
 }
 
-// MARK: - Root Main Window (NavigationSplitView + Unified Toolbar)
+// MARK: - Root Main Window (Unified Custom Split + Strict Minimum Window Bounds)
 
 struct MainWindowView: View {
     @ObservedObject var store: EngineStore
     @Environment(\.colorScheme) private var colorScheme
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     private var theme: InstrumentTheme { InstrumentTheme(colorScheme: colorScheme) }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            AppSidebarView(store: store, theme: theme)
-                .navigationSplitViewColumnWidth(min: 208, ideal: 220, max: 240)
-        } detail: {
-            WorkspaceHostView(store: store, theme: theme)
-                .navigationTitle(store.selectedWorkspace.title(in: store.language))
-                .navigationSubtitle(toolbarContextLabel)
-        }
-        .navigationSplitViewStyle(.balanced)
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    store.toggleLanguage()
-                } label: {
-                    Label(
-                        store.language.isChinese ? "EN" : "中文",
-                        systemImage: "globe"
-                    )
-                    .labelStyle(.titleAndIcon)
-                    .font(.system(size: 11.5, weight: .medium))
-                }
-                .help(store.L("切换为 English", "Switch to 简体中文"))
+        ZStack(alignment: .bottomTrailing) {
+            HStack(spacing: 0) {
+                AppSidebarView(store: store, theme: theme, topInsetForTrafficLights: 38)
+                    .frame(width: DS.railWidth)
 
-                if store.selectedWorkspace == .studio {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            store.showInspector.toggle()
-                        }
-                    } label: {
-                        Image(systemName: "sidebar.right")
-                    }
-                    .help(store.L("切换右侧检查器 (⌘I)", "Toggle Inspector (⌘I)"))
-                }
+                Rectangle()
+                    .fill(theme.hairline)
+                    .frame(width: 1)
 
-                Button {
-                    store.refreshAllNow()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .help(store.L("刷新遥测 (⌘R)", "Refresh Telemetry (⌘R)"))
+                WorkspaceHostView(store: store, theme: theme)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.canvas)
+            .ignoresSafeArea(.container, edges: .top)
+
+            if let message = store.noticeMessage {
+                CornerToastView(
+                    message: message,
+                    isError: store.noticeIsError,
+                    theme: theme,
+                    onDismiss: { store.dismissNotice() }
+                )
+                .padding(.trailing, 20)
+                .padding(.bottom, 20)
+                .zIndex(50)
             }
         }
+        .frame(minWidth: DS.minWindowWidth, minHeight: DS.minWindowHeight)
+        .background(
+            WindowBoundsEnforcer(
+                minContentSize: CGSize(width: DS.minWindowWidth, height: DS.minWindowHeight)
+            )
+        )
         .preferredColorScheme(store.preferredColorScheme)
-    }
-
-    private var toolbarContextLabel: String {
-        switch store.selectedWorkspace {
-        case .studio:
-            if let active = store.activeModelRecord {
-                return active.shortName
-            }
-            return store.selectedModelID
-        case .gallery:
-            return store.L("\(store.galleryItems.count) 张作品", "\(store.galleryItems.count) captures")
-        case .silicon:
-            return store.effectiveChip.architecture
-        case .runtime:
-            return "127.0.0.1:8088"
-        }
     }
 }
 
-// MARK: - Snapshot Window Frame (Used Exclusively by --export-previews ImageRenderer)
+// MARK: - Snapshot Window Frame (--export-previews Retina Renderer)
 
 struct SnapshotWindowFrame: View {
     @ObservedObject var store: EngineStore
@@ -497,7 +685,6 @@ struct SnapshotWindowFrame: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // Left Sidebar with authentic macOS traffic-light top margin
             VStack(spacing: 0) {
                 HStack(spacing: 7.5) {
                     Circle().fill(Color(hex: 0xFF5F57)).frame(width: 11.5, height: 11.5)
@@ -508,329 +695,363 @@ struct SnapshotWindowFrame: View {
                         .overlay(Circle().strokeBorder(.black.opacity(0.12), lineWidth: 0.5))
                     Spacer()
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 18)
                 .padding(.top, 15)
-                .padding(.bottom, 10)
+                .padding(.bottom, 11)
 
-                AppSidebarView(store: store, theme: theme, includeTopSafeMargin: false)
+                AppSidebarView(store: store, theme: theme, topInsetForTrafficLights: 0)
             }
-            .frame(width: 212)
-            .background(theme.sidebar)
+            .frame(width: DS.railWidth)
+            .background(theme.rail)
 
             Rectangle()
                 .fill(theme.hairline)
                 .frame(width: 1)
 
-            // Right Unified Toolbar + Live Workspace View
-            VStack(spacing: 0) {
-                // Unified Toolbar Strip
-                HStack(spacing: 10) {
-                    HStack(spacing: 7) {
-                        Text(store.selectedWorkspace.title(in: store.language))
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .tracking(-0.2)
-                            .foregroundStyle(theme.inkPrimary)
-                        Text("/")
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.inkTertiary)
-                        Text(snapshotContextLabel)
-                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                            .monospacedDigit()
-                            .foregroundStyle(theme.inkSecondary)
-                    }
-
-                    Spacer()
-
-                    MicroBadge(
-                        label: store.effectiveChip.shortBadge,
-                        tint: theme.slate,
-                        theme: theme
-                    )
-                    MicroBadge(
-                        label: store.memory.isZeroSwap
-                            ? store.L("0.0 GB 交换", "0.0 GB Swap")
-                            : String(format: store.L("%.2f GB 交换", "%.2f GB Swap"), store.memory.swapUsedGB),
-                        tint: store.memory.isZeroSwap ? theme.sage : theme.ochre,
-                        theme: theme,
-                        dot: true
-                    )
-                    HStack(spacing: 3.5) {
-                        Image(systemName: "globe")
-                            .font(.system(size: 10.5, weight: .medium))
-                        Text(store.language.isChinese ? "EN" : "中文")
-                            .font(.system(size: 10.5, weight: .semibold))
-                    }
-                    .foregroundStyle(theme.inkSecondary)
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .background(theme.well)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(theme.hairline, lineWidth: 0.75)
-                    )
-                    if store.selectedWorkspace == .studio {
-                        ToolbarIconButton(
-                            symbol: "sidebar.right",
-                            tooltip: store.L("切换检查器", "Toggle Inspector"),
-                            theme: theme,
-                            isActive: store.showInspector
-                        ) {}
-                    }
-                    ToolbarIconButton(
-                        symbol: "arrow.clockwise",
-                        tooltip: store.L("刷新", "Refresh"),
-                        theme: theme
-                    ) {}
-                }
-                .padding(.horizontal, 18)
-                .frame(height: 44)
-                .background(theme.canvas)
-
-                Rectangle()
-                    .fill(theme.hairline)
-                    .frame(height: 1)
-
-                WorkspaceHostView(store: store, theme: theme)
-                    .frame(width: size.width - 213, height: size.height - 45, alignment: .topLeading)
-                    .clipped()
-            }
-            .frame(width: size.width - 213, height: size.height, alignment: .topLeading)
-            .background(theme.canvas)
+            WorkspaceHostView(store: store, theme: theme)
+                .frame(width: size.width - DS.railWidth - 1, height: size.height, alignment: .topLeading)
+                .clipped()
         }
         .frame(width: size.width, height: size.height)
         .background(theme.canvas)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(theme.hairlineStrong, lineWidth: 1)
         )
         .environment(\.colorScheme, colorScheme)
         .environment(\.isSnapshotRendering, true)
     }
+}
 
-    private var snapshotContextLabel: String {
-        switch store.selectedWorkspace {
-        case .studio: return store.activeModelRecord?.shortName ?? "Qwen-Image-2.1"
-        case .gallery: return store.L("\(store.galleryItems.count) 张作品", "\(store.galleryItems.count) captures")
-        case .silicon: return store.effectiveChip.architecture
-        case .runtime: return "127.0.0.1:8088"
+// MARK: - Non-Intrusive Bottom-Right Corner Toast
+
+struct CornerToastView: View {
+    let message: String
+    let isError: Bool
+    let theme: InstrumentTheme
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(isError ? theme.crimson : theme.sage)
+                .frame(width: 7, height: 7)
+
+            Text(message)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(theme.inkPrimary)
+                .lineLimit(2)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(theme.inkTertiary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointingHandCursor()
         }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 9)
+        .frame(maxWidth: 340)
+        .background(theme.surfaceElevated)
+        .clipShape(Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(isError ? theme.crimson.opacity(0.32) : theme.hairlineStrong, lineWidth: 0.9)
+        )
+        .shadow(
+            color: .black.opacity(theme.isDark ? 0.36 : 0.09),
+            radius: 16,
+            y: 6
+        )
+        .transition(
+            .asymmetric(
+                insertion: .move(edge: .trailing).combined(with: .opacity),
+                removal: .opacity.combined(with: .scale(scale: 0.95))
+            )
+        )
     }
 }
 
-// MARK: - Sidebar Navigation & Hardware Dock
+// MARK: - Left Navigation Rail (Large Click Targets, Sliding Active Pill, Single Settings Entry)
 
 struct AppSidebarView: View {
     @ObservedObject var store: EngineStore
     let theme: InstrumentTheme
-    var includeTopSafeMargin: Bool = true
+    var topInsetForTrafficLights: CGFloat = 38
+
+    @Namespace private var navNamespace
+    @State private var hoveredSection: WorkspaceSection?
+    @State private var isEngineDockHovered: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Brand Lockup
-            HStack(spacing: 9) {
-                BrandMarkView(theme: theme, size: 22)
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("MLX Het Turbo")
-                            .font(.system(size: 13, weight: .semibold))
-                            .tracking(-0.25)
-                            .foregroundStyle(theme.inkPrimary)
-                            .lineLimit(1)
-                        Text("v0.4")
-                            .font(.system(size: 9, weight: .medium, design: .monospaced))
-                            .foregroundStyle(theme.inkSecondary)
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 1.5)
-                            .background(theme.well)
-                            .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
-                    }
-                    Text("APPLE SILICON STUDIO")
-                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                        .tracking(0.7)
-                        .foregroundStyle(theme.inkTertiary)
-                        .lineLimit(1)
-                }
+            // Minimalist Brand Identity
+            HStack(spacing: 10) {
+                BrandMarkView(theme: theme, size: 23)
+                Text("MLX Het Turbo")
+                    .font(.system(size: 14, weight: .semibold))
+                    .tracking(-0.3)
+                    .foregroundStyle(theme.inkPrimary)
+                    .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, includeTopSafeMargin ? 12 : 6)
-            .padding(.bottom, 16)
+            .padding(.horizontal, 18)
+            .padding(.top, topInsetForTrafficLights + 6)
+            .padding(.bottom, 22)
 
-            SectionEyebrow(text: store.L("工作区", "Workspace"), theme: theme)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 6)
-
-            // Primary Navigation List
-            VStack(spacing: 2.5) {
+            // Generous Interactive Workspace Tabs
+            VStack(spacing: 5) {
                 ForEach(WorkspaceSection.allCases) { section in
-                    let isSelected = (store.selectedWorkspace == section)
-                    Button {
-                        store.selectedWorkspace = section
-                    } label: {
-                        HStack(spacing: 9) {
-                            RoundedRectangle(cornerRadius: 1.25)
-                                .fill(isSelected ? theme.terracotta : Color.clear)
-                                .frame(width: 2.5, height: 15)
-
-                            Image(systemName: section.symbolName)
-                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? theme.inkPrimary : theme.inkSecondary)
-                                .frame(width: 16, alignment: .center)
-
-                            Text(section.title(in: store.language))
-                                .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? theme.inkPrimary : theme.inkSecondary)
-
-                            Spacer()
-
-                            if section == .gallery && !store.galleryItems.isEmpty {
-                                Text("\(store.galleryItems.count)")
-                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.inkTertiary)
-                            } else {
-                                Text("⌘\(section.shortcutDigit)")
-                                    .font(.system(size: 10, weight: .regular, design: .monospaced))
-                                    .foregroundStyle(theme.inkTertiary.opacity(isSelected ? 0.85 : 0.55))
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 7)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isSelected ? theme.surface : Color.clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(isSelected ? theme.hairline : Color.clear, lineWidth: 0.75)
-                        )
-                    }
-                    .buttonStyle(.plain)
+                    workspaceTabButton(section)
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
 
             Spacer(minLength: 16)
 
-            Rectangle()
-                .fill(theme.hairline)
-                .frame(height: 1)
+            // Active Background Download Indicator
+            if let activeDL = store.modelDownloads.values.first, store.selectedWorkspace != .runtime {
+                Button {
+                    withAnimation(DS.Motion.panelSpring) {
+                        store.selectedWorkspace = .runtime
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(store.L("正在下载模型", "Downloading Model"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(theme.inkPrimary)
+                            Spacer()
+                            Text(String(format: "%.0f%%", activeDL.percent))
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(theme.terracotta)
+                        }
+                        ProgressTrackBar(fraction: activeDL.fraction, tint: theme.terracotta, theme: theme, height: 4)
+                    }
+                    .padding(11)
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(theme.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(theme.hairline, lineWidth: 0.75)
+                    )
+                }
+                .buttonStyle(TactilePressButtonStyle())
+                .pointingHandCursor()
                 .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
 
-            // Live Silicon & Engine Footer Dock
-            VStack(alignment: .leading, spacing: 11) {
-                // Engine Status Row
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(engineIndicatorColor)
-                        .frame(width: 6.5, height: 6.5)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(store.engineStateLabel)
-                            .font(.system(size: 11.5, weight: .semibold))
+            // Quiet Update Available Pill
+            if let newVersion = store.updateStatus.availableVersion {
+                Button {
+                    store.openUpdateURL()
+                } label: {
+                    HStack(spacing: 7) {
+                        Circle()
+                            .fill(theme.terracotta)
+                            .frame(width: 6, height: 6)
+                        Text(store.L("新版本 v\(newVersion) 可用", "Update v\(newVersion) ready"))
+                            .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(theme.inkPrimary)
                             .lineLimit(1)
-                        Text(store.activeModelRecord?.shortName ?? store.L("未加载常驻模型", "No resident model"))
-                            .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                            .foregroundStyle(theme.inkSecondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                }
-
-                // Compact Live Unified Memory Bar
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text(store.L("统一内存", "UNIFIED RAM"))
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .tracking(0.7)
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(theme.inkTertiary)
-                        Spacer()
-                        Text(String(format: "%.1f / %.0f GB", store.memory.usedGB, store.memory.totalGB))
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .monospacedDigit()
-                            .foregroundStyle(theme.inkPrimary)
                     }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .background(theme.terracotta.opacity(theme.isDark ? 0.14 : 0.09))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(TactilePressButtonStyle())
+                .pointingHandCursor()
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
 
-                    SegmentedMemoryTrack(memory: store.memory, theme: theme, height: 5)
+            // Calm Engine & Memory Footer Card + Single Settings Entry
+            VStack(spacing: 10) {
+                Button {
+                    withAnimation(DS.Motion.panelSpring) {
+                        store.selectedWorkspace = .runtime
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(engineIndicatorColor)
+                                .frame(width: 7, height: 7)
+                            Text(store.engineStateLabel)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(theme.inkPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            if let activeID = store.serverStatus.activeModel ?? (store.isServerOnline ? store.selectedModelID : nil) {
+                                Text(shortModelDisplay(activeID))
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(theme.inkSecondary)
+                                    .lineLimit(1)
+                            }
+                        }
 
-                    HStack(spacing: 6) {
-                        Text(
-                            store.memory.isZeroSwap
-                                ? store.L("零交换 (0 Swap)", "Zero Swap")
-                                : String(format: store.L("交换 %.2f GB", "Swap %.2f GB"), store.memory.swapUsedGB)
-                        )
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(store.memory.isZeroSwap ? theme.sage : theme.ochre)
-
-                        Spacer()
-
-                        Text(store.memory.pressure.title(in: store.language))
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(theme.pressureColor(store.memory.pressure))
+                        VStack(alignment: .leading, spacing: 5) {
+                            SegmentedMemoryTrack(memory: store.memory, theme: theme, height: 4.5)
+                            HStack {
+                                Text(store.effectiveChip.shortBadge)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(theme.inkSecondary)
+                                Spacer()
+                                Text(String(format: "%.1f / %.0f GB", store.memory.usedGB, store.memory.totalGB))
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.inkSecondary)
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .background(isEngineDockHovered ? theme.surfaceElevated : theme.surface.opacity(theme.isDark ? 0.72 : 0.78))
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(isEngineDockHovered ? theme.hairlineStrong : theme.hairline, lineWidth: 0.75)
+                    )
+                }
+                .buttonStyle(TactilePressButtonStyle())
+                .pointingHandCursor()
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        isEngineDockHovered = hovering
                     }
                 }
 
-                // Compact 1-Row Utility Bar: Appearance (Icons) + Language (中文/EN)
-                HStack(spacing: 6) {
-                    HStack(spacing: 2) {
-                        ForEach(AppearancePreference.allCases) { pref in
-                            let selected = (store.appearance == pref)
-                            Button {
-                                store.appearance = pref
-                            } label: {
-                                Image(systemName: pref.symbolName)
-                                    .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 5)
-                                    .foregroundStyle(selected ? theme.inkPrimary : theme.inkSecondary)
-                                    .background(selected ? theme.surface : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                            .strokeBorder(selected ? theme.hairline : Color.clear, lineWidth: 0.5)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .help(pref.title(in: store.language))
+                // Single Quiet Preferences Row
+                HStack {
+                    Button {
+                        store.showPreferences.toggle()
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 12, weight: .medium))
+                            Text(store.L("偏好设置", "Preferences"))
+                                .font(.system(size: 12, weight: .medium))
+                            Spacer()
+                            Text("v\(store.currentAppVersion)")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(theme.inkTertiary)
                         }
+                        .foregroundStyle(theme.inkSecondary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .padding(2)
-                    .background(theme.well)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                    HStack(spacing: 2) {
-                        ForEach(AppLanguage.allCases) { lang in
-                            let selected = (store.language == lang)
-                            Button {
-                                store.language = lang
-                            } label: {
-                                Text(lang.shortLabel)
-                                    .font(.system(size: 10, weight: selected ? .semibold : .regular))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 5)
-                                    .foregroundStyle(selected ? theme.inkPrimary : theme.inkSecondary)
-                                    .background(selected ? theme.surface : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                            .strokeBorder(selected ? theme.hairline : Color.clear, lineWidth: 0.5)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .help(lang.displayName)
-                        }
+                    .buttonStyle(TactilePressButtonStyle())
+                    .pointingHandCursor()
+                    .popover(isPresented: $store.showPreferences, arrowEdge: .trailing) {
+                        PreferencesPopoverView(store: store, theme: theme)
                     }
-                    .padding(2)
-                    .background(theme.well)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
             }
-            .padding(14)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 14)
         }
-        .background(theme.sidebar)
+        .background(theme.rail)
+    }
+
+    private func workspaceTabButton(_ section: WorkspaceSection) -> some View {
+        let isSelected = (store.selectedWorkspace == section)
+        let isHovered = (hoveredSection == section)
+
+        return Button {
+            withAnimation(DS.Motion.tabSpring) {
+                store.selectedWorkspace = section
+            }
+        } label: {
+            HStack(spacing: 11) {
+                Image(systemName: section.symbolName)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(
+                        isSelected
+                            ? theme.terracotta
+                            : (isHovered ? theme.inkPrimary : theme.inkSecondary)
+                    )
+                    .frame(width: 18, alignment: .center)
+
+                Text(section.title(in: store.language))
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(
+                        isSelected
+                            ? theme.inkPrimary
+                            : (isHovered ? theme.inkPrimary : theme.inkSecondary)
+                    )
+
+                Spacer()
+
+                if section == .gallery && !store.galleryItems.isEmpty {
+                    Text("\(store.galleryItems.count)")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? theme.inkSecondary : theme.inkTertiary)
+                } else if section == .runtime && !store.modelDownloads.isEmpty {
+                    Circle()
+                        .fill(theme.terracotta)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .frame(maxWidth: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(theme.surfaceElevated)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(theme.hairlineStrong, lineWidth: 0.75)
+                        )
+                        .shadow(
+                            color: .black.opacity(theme.isDark ? 0.24 : 0.045),
+                            radius: 4,
+                            y: 1.5
+                        )
+                        .matchedGeometryEffect(id: "ActiveWorkspacePill", in: navNamespace)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(theme.hoverFill)
+                }
+            }
+        }
+        .buttonStyle(TactilePressButtonStyle(pressedScale: 0.985))
+        .pointingHandCursor()
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                if hovering {
+                    hoveredSection = section
+                } else if hoveredSection == section {
+                    hoveredSection = nil
+                }
+            }
+        }
+    }
+
+    private func shortModelDisplay(_ modelID: String) -> String {
+        switch modelID {
+        case "z-image-turbo": return "Z-Image"
+        case "qwen-image-2.1-turbo": return "Qwen 2.1"
+        case "flux1-schnell-turbo": return "FLUX.1"
+        default: return modelID
+        }
     }
 
     private var engineIndicatorColor: Color {
@@ -844,200 +1065,673 @@ struct AppSidebarView: View {
     }
 }
 
-// MARK: - Workspace Router + Transient Notice Banner
+// MARK: - Unified Preferences Popover (Theme, Language, Models Folder & Auto-Update)
+
+struct PreferencesPopoverView: View {
+    @ObservedObject var store: EngineStore
+    let theme: InstrumentTheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(store.L("偏好设置", "Preferences"))
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.inkPrimary)
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text(store.L("外观主题", "Appearance"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.inkSecondary)
+
+                SlidingSegmentedControl(
+                    items: AppearancePreference.allCases.map {
+                        .init(value: $0, title: $0.title(in: store.language))
+                    },
+                    selection: $store.appearance,
+                    theme: theme,
+                    expandEqually: true
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text(store.L("界面语言", "Language"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.inkSecondary)
+
+                SlidingSegmentedControl(
+                    items: AppLanguage.allCases.map {
+                        .init(value: $0, title: $0.displayName)
+                    },
+                    selection: $store.language,
+                    theme: theme,
+                    expandEqually: true
+                )
+            }
+
+            Rectangle().fill(theme.hairline).frame(height: 1)
+
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text(store.L("模型存储路径", "Models Directory"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(theme.inkSecondary)
+                    Spacer()
+                    if store.customModelsDir != nil {
+                        Button(store.L("恢复默认", "Reset")) {
+                            store.clearCustomModelsFolder()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(theme.terracotta)
+                        .pointingHandCursor()
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Text(store.customModelsDir ?? store.L("默认（models/ 与 HF 缓存）", "Default (models/ & HF Cache)"))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(theme.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    AtelierSecondaryButton(
+                        title: store.L("更改…", "Choose..."),
+                        symbol: "folder",
+                        theme: theme,
+                        compact: true
+                    ) {
+                        store.chooseCustomModelsFolder()
+                    }
+                }
+            }
+
+            Rectangle().fill(theme.hairline).frame(height: 1)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle(isOn: $store.autoCheckUpdates) {
+                    Text(store.L("启动时自动检查版本更新", "Automatically check for updates"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.inkPrimary)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+                HStack(spacing: 8) {
+                    Text(updateStatusCaption)
+                        .font(.system(size: 11))
+                        .foregroundStyle(updateStatusColor)
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    if store.updateStatus.availableVersion != nil {
+                        AtelierPrimaryButton(
+                            title: store.L("前往更新", "Download Update"),
+                            symbol: "arrow.up.right",
+                            theme: theme,
+                            height: 28
+                        ) {
+                            store.openUpdateURL()
+                        }
+                    } else {
+                        AtelierSecondaryButton(
+                            title: store.updateStatus == .checking
+                                ? store.L("检查中…", "Checking...")
+                                : store.L("检查更新", "Check Now"),
+                            symbol: "arrow.clockwise",
+                            theme: theme,
+                            disabled: store.updateStatus == .checking,
+                            compact: true
+                        ) {
+                            store.checkForUpdates(silent: false)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .frame(width: 310)
+        .background(theme.surfaceElevated)
+    }
+
+    private var updateStatusCaption: String {
+        switch store.updateStatus {
+        case .idle:
+            return store.L("当前版本 v\(store.currentAppVersion)", "Version v\(store.currentAppVersion)")
+        case .checking:
+            return store.L("正在连接 GitHub 检查…", "Checking GitHub releases...")
+        case .upToDate(let ver):
+            return store.L("已是最新版本 (v\(ver))", "Up to date (v\(ver))")
+        case .available(let ver, _, _):
+            return store.L("发现新版本 v\(ver)", "New version v\(ver) available")
+        case .failed(let msg):
+            return msg
+        }
+    }
+
+    private var updateStatusColor: Color {
+        switch store.updateStatus {
+        case .upToDate: return theme.sage
+        case .available: return theme.terracotta
+        case .failed: return theme.crimson
+        default: return theme.inkSecondary
+        }
+    }
+}
+
+// MARK: - Smooth Animated Progress Bar Primitive
+
+struct ProgressTrackBar: View {
+    let fraction: Double
+    let tint: Color
+    let theme: InstrumentTheme
+    var height: CGFloat = 6
+
+    var body: some View {
+        GeometryReader { geo in
+            let clamped = min(max(fraction, 0.0), 1.0)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(theme.well)
+                Capsule()
+                    .fill(tint)
+                    .frame(width: max(height, geo.size.width * CGFloat(clamped)))
+                    .animation(.spring(response: 0.32, dampingFraction: 0.88), value: clamped)
+            }
+        }
+        .frame(height: height)
+    }
+}
+
+// MARK: - Workspace Router with Silky Choreography
 
 struct WorkspaceHostView: View {
     @ObservedObject var store: EngineStore
     let theme: InstrumentTheme
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Group {
-                switch store.selectedWorkspace {
-                case .studio:
-                    StudioView(store: store, theme: theme)
-                case .gallery:
-                    GalleryView(store: store, theme: theme)
-                case .silicon:
-                    SiliconView(store: store, theme: theme)
-                case .runtime:
-                    RuntimeView(store: store, theme: theme)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.canvas)
-
-            if let message = store.noticeMessage {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(store.noticeIsError ? theme.crimson : theme.sage)
-                        .frame(width: 6, height: 6)
-                    Text(message)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(theme.inkPrimary)
-                        .lineLimit(2)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(theme.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(theme.hairlineStrong, lineWidth: 0.85)
-                )
-                .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
-                .padding(.top, 12)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+        ZStack {
+            switch store.selectedWorkspace {
+            case .studio:
+                StudioView(store: store, theme: theme)
+                    .transition(workspaceTransition)
+            case .gallery:
+                GalleryView(store: store, theme: theme)
+                    .transition(workspaceTransition)
+            case .silicon:
+                SiliconView(store: store, theme: theme)
+                    .transition(workspaceTransition)
+            case .runtime:
+                RuntimeView(store: store, theme: theme)
+                    .transition(workspaceTransition)
             }
         }
+        .animation(DS.Motion.panelSpring, value: store.selectedWorkspace)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.canvas)
+    }
+
+    private var workspaceTransition: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.combined(with: .offset(y: 6)),
+            removal: .opacity
+        )
     }
 }
 
-// MARK: - 1. STUDIO WORKSPACE
+// MARK: - 1. STUDIO WORKSPACE (Darkroom Stage + Floating Composer)
 
 struct StudioView: View {
     @ObservedObject var store: EngineStore
     let theme: InstrumentTheme
     @Environment(\.isSnapshotRendering) private var isSnapshotRendering
+    @State private var isEmptyDropTargeted: Bool = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            // Left/Center: Artwork Stage + Telemetry Footer + Docked Composer
-            VStack(spacing: 0) {
-                artworkStage
+        GeometryReader { outerGeo in
+            let dockInspectorInline = outerGeo.size.width >= 900
+
+            ZStack(alignment: .trailing) {
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        studioHeaderBar
+                        artworkCanvasArea
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        floatingComposerDock
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                Rectangle()
-                    .fill(theme.hairline)
-                    .frame(height: 1)
+                    if store.showInspector && dockInspectorInline {
+                        Rectangle()
+                            .fill(theme.hairline)
+                            .frame(width: 1)
 
-                telemetryFooterBar
+                        StudioInspectorView(store: store, theme: theme)
+                            .frame(width: 268)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
 
-                Rectangle()
-                    .fill(theme.hairline)
-                    .frame(height: 1)
-
-                composerBar
+                if store.showInspector && !dockInspectorInline {
+                    HStack(spacing: 0) {
+                        Spacer()
+                        StudioInspectorView(store: store, theme: theme)
+                            .frame(width: 268)
+                            .background(theme.surfaceElevated)
+                            .overlay(
+                                Rectangle()
+                                    .fill(theme.hairlineStrong)
+                                    .frame(width: 1),
+                                alignment: .leading
+                            )
+                            .shadow(color: .black.opacity(theme.isDark ? 0.45 : 0.12), radius: 22, x: -6)
+                    }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if store.showInspector {
-                Rectangle()
-                    .fill(theme.hairline)
-                    .frame(width: 1)
-
-                StudioInspectorView(store: store, theme: theme)
-                    .frame(width: 274)
-            }
+            .animation(DS.Motion.panelSpring, value: store.showInspector)
+            .background(theme.canvas)
         }
-        .background(theme.canvas)
     }
 
-    // MARK: Artwork Canvas Stage
+    private var studioHeaderBar: some View {
+        HStack(spacing: 12) {
+            SlidingSegmentedControl(
+                items: StudioMode.allCases.map {
+                    .init(value: $0, title: $0.title(in: store.language))
+                },
+                selection: Binding(
+                    get: { store.studioMode },
+                    set: { store.switchStudioMode($0) }
+                ),
+                theme: theme,
+                itemPaddingH: 10
+            )
 
-    private var artworkStage: some View {
+            if store.studioMode == .create, let item = store.activeStudioItem {
+                Rectangle()
+                    .fill(theme.hairline)
+                    .frame(width: 1, height: 15)
+
+                HStack(spacing: 7) {
+                    Text(item.modelDisplayName)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.inkPrimary)
+
+                    Text("·")
+                        .foregroundStyle(theme.inkTertiary)
+
+                    Text("\(item.width) × \(item.height)")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.inkSecondary)
+
+                    if item.telemetry.totalSeconds > 0 {
+                        Text("·")
+                            .foregroundStyle(theme.inkTertiary)
+
+                        Text(String(format: "%.1fs", item.telemetry.totalSeconds))
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.inkSecondary)
+                    }
+                }
+                .lineLimit(1)
+            } else if store.studioMode == .edit, store.showEditResultPreview, let item = store.activeStudioItem {
+                Rectangle()
+                    .fill(theme.hairline)
+                    .frame(width: 1, height: 15)
+
+                HStack(spacing: 7) {
+                    Text(item.modelDisplayName)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.inkPrimary)
+
+                    Text("·")
+                        .foregroundStyle(theme.inkTertiary)
+
+                    Text("\(item.width) × \(item.height)")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.inkSecondary)
+
+                    if item.telemetry.totalSeconds > 0 {
+                        Text("·")
+                            .foregroundStyle(theme.inkTertiary)
+
+                        Text(String(format: "%.1fs", item.telemetry.totalSeconds))
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.inkSecondary)
+                    }
+                }
+                .lineLimit(1)
+            } else if store.studioMode == .edit, store.editSourceImage != nil {
+                let px = store.editSourcePixelSize
+                Rectangle()
+                    .fill(theme.hairline)
+                    .frame(width: 1, height: 15)
+
+                HStack(spacing: 7) {
+                    Text(
+                        store.editSourceItemID != nil
+                            ? store.L("图库原图", "Gallery Source")
+                            : store.editSourceLabel
+                    )
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(theme.inkPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                    Text("·")
+                        .foregroundStyle(theme.inkTertiary)
+
+                    Text("\(px.width) × \(px.height)")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.inkSecondary)
+                }
+                .lineLimit(1)
+            }
+
+            Spacer()
+
+            HStack(spacing: 4) {
+                if store.studioMode == .create, let item = store.activeStudioItem {
+                    AtelierIconButton(
+                        symbol: "paintbrush.pointed",
+                        tooltip: store.L("标注编辑此图 (⌘E)", "Annotate & Edit (⌘E)"),
+                        theme: theme
+                    ) {
+                        store.enterEditMode(with: item)
+                    }
+                }
+
+                if store.studioMode == .create {
+                    AtelierIconButton(
+                        symbol: store.canvasZoomActual
+                            ? "arrow.down.right.and.arrow.up.left"
+                            : "arrow.up.left.and.arrow.down.right",
+                        tooltip: store.canvasZoomActual
+                            ? store.L("适应画布", "Fit to Stage")
+                            : store.L("1:1 实际像素", "Actual Pixels (1:1)"),
+                        theme: theme,
+                        isActive: store.canvasZoomActual,
+                        disabled: store.activeStudioItem == nil
+                    ) {
+                        withAnimation(DS.Motion.quickSpring) {
+                            store.canvasZoomActual.toggle()
+                        }
+                    }
+                }
+
+                AtelierIconButton(
+                    symbol: "doc.on.doc",
+                    tooltip: store.L("复制图像", "Copy Image"),
+                    theme: theme,
+                    disabled: store.activeStudioItem == nil
+                ) {
+                    if let item = store.activeStudioItem {
+                        store.copyArtwork(item)
+                    }
+                }
+
+                AtelierIconButton(
+                    symbol: "square.and.arrow.down",
+                    tooltip: store.L("导出 PNG…", "Export PNG..."),
+                    theme: theme,
+                    disabled: store.activeStudioItem == nil
+                ) {
+                    if let item = store.activeStudioItem {
+                        store.saveArtwork(item)
+                    }
+                }
+
+                AtelierIconButton(
+                    symbol: "folder",
+                    tooltip: store.L("在访达中显示", "Reveal in Finder"),
+                    theme: theme,
+                    disabled: store.activeStudioItem == nil
+                ) {
+                    if let item = store.activeStudioItem {
+                        store.revealInFinder(item)
+                    }
+                }
+
+                Rectangle()
+                    .fill(theme.hairline)
+                    .frame(width: 1, height: 16)
+                    .padding(.horizontal, 4)
+
+                AtelierIconButton(
+                    symbol: "sidebar.right",
+                    tooltip: store.L("详情面板 (⌘I)", "Inspector (⌘I)"),
+                    theme: theme,
+                    isActive: store.showInspector
+                ) {
+                    withAnimation(DS.Motion.panelSpring) {
+                        store.showInspector.toggle()
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 24)
+        .frame(height: 50)
+    }
+
+    private var artworkCanvasArea: some View {
         GeometryReader { geo in
-            ZStack {
-                theme.canvas
+            if store.studioMode == .edit {
+                editStageCanvas(geo: geo)
+            } else {
+                ZStack {
+                    if let item = store.activeStudioItem, let nsImage = store.loadImage(for: item) {
+                        let maxW = max(180, geo.size.width - 64)
+                        let maxH = max(180, geo.size.height - 28)
+                        let aspect = CGFloat(max(item.width, 1)) / CGFloat(max(item.height, 1))
+                        let fitted = fittedSize(maxWidth: maxW, maxHeight: maxH, aspect: aspect)
 
-                if let item = store.activeStudioItem, let nsImage = store.loadImage(for: item) {
-                    let maxW = max(160, geo.size.width - 56)
-                    let maxH = max(160, geo.size.height - 44)
-                    let aspect = CGFloat(max(item.width, 1)) / CGFloat(max(item.height, 1))
-                    let fitted = fittedSize(maxWidth: maxW, maxHeight: maxH, aspect: aspect)
-
-                    if store.canvasZoomActual && !isSnapshotRendering {
-                        ScrollView([.horizontal, .vertical]) {
-                            artworkPlate(nsImage: nsImage, width: CGFloat(item.width), height: CGFloat(item.height))
-                                .padding(24)
+                        if store.canvasZoomActual && !isSnapshotRendering {
+                            ScrollView([.horizontal, .vertical]) {
+                                sculptedArtworkFrame(
+                                    nsImage: nsImage,
+                                    width: CGFloat(item.width),
+                                    height: CGFloat(item.height)
+                                )
+                                .padding(28)
+                            }
+                        } else {
+                            sculptedArtworkFrame(
+                                nsImage: nsImage,
+                                width: fitted.width,
+                                height: fitted.height
+                            )
+                            .id(item.id)
+                            .transition(.opacity.combined(with: .scale(scale: 0.985)))
                         }
                     } else {
-                        artworkPlate(nsImage: nsImage, width: fitted.width, height: fitted.height)
-                    }
-                } else {
-                    emptyStagePlaceholder
-                }
-
-                // Subtle live generation progress strip at top of canvas when active
-                if store.isBusyGenerating {
-                    VStack {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text(store.serverStatus.progress.stage.isEmpty ? store.L("正在 Metal GPU + ANE 并发生成", "Synthesizing on Metal GPU + ANE") : store.serverStatus.progress.stage)
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(theme.inkPrimary)
-                            Spacer()
-                            if let elapsed = store.serverStatus.elapsedSeconds {
-                                Text(String(format: "%.1fs", elapsed))
-                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.inkSecondary)
-                            }
-                            Text("\(store.serverStatus.progress.percent)%")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(theme.terracotta)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(theme.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(theme.hairlineStrong, lineWidth: 0.75)
-                        )
-                        .padding(.horizontal, 28)
-                        .padding(.top, 14)
-                        Spacer()
+                        emptyStudioCanvas
                     }
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
         }
     }
 
-    private func artworkPlate(nsImage: NSImage, width: CGFloat, height: CGFloat) -> some View {
+    @ViewBuilder
+    private func editStageCanvas(geo: GeometryProxy) -> some View {
+        VStack(spacing: 12) {
+            if store.showEditResultPreview, let resultItem = store.activeStudioItem {
+                EditResultReviewBar(store: store, item: resultItem, theme: theme)
+                    .padding(.top, 2)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            } else if store.editSourceImage != nil {
+                FloatingRetouchToolbar(store: store, theme: theme)
+                    .padding(.top, 2)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            ZStack {
+                if store.showEditResultPreview, let resultItem = store.activeStudioItem,
+                   let editedImg = store.loadImage(for: resultItem) {
+                    let showingOriginal = store.isComparingBefore && store.editBeforeCompareImage != nil
+                    let displayImg = showingOriginal ? (store.editBeforeCompareImage ?? editedImg) : editedImg
+                    let maxW = max(180, geo.size.width - 64)
+                    let maxH = max(160, geo.size.height - 84)
+                    let aspect = CGFloat(max(resultItem.width, 1)) / CGFloat(max(resultItem.height, 1))
+                    let fitted = fittedSize(maxWidth: maxW, maxHeight: maxH, aspect: aspect)
+
+                    ZStack(alignment: .topLeading) {
+                        sculptedArtworkFrame(
+                            nsImage: displayImg,
+                            width: fitted.width,
+                            height: fitted.height
+                        )
+                        if showingOriginal {
+                            Text(store.L("原图对比", "ORIGINAL"))
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Color(hex: 0x181715).opacity(0.78))
+                                .clipShape(Capsule())
+                                .padding(18)
+                                .transition(.opacity)
+                        }
+                    }
+                } else if let srcImg = store.editSourceImage {
+                    let maxW = max(180, geo.size.width - 64)
+                    let maxH = max(160, geo.size.height - 84)
+                    let imgW = max(srcImg.size.width, 1)
+                    let imgH = max(srcImg.size.height, 1)
+                    let fitted = fittedSize(maxWidth: maxW, maxHeight: maxH, aspect: imgW / imgH)
+
+                    AtelierAnnotationCanvasView(
+                        store: store,
+                        sourceImage: srcImg,
+                        displayWidth: fitted.width,
+                        displayHeight: fitted.height,
+                        theme: theme
+                    )
+                } else {
+                    emptyEditStage
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: geo.size.width, height: geo.size.height)
+        .animation(DS.Motion.quickSpring, value: store.showEditResultPreview)
+    }
+
+    private var emptyEditStage: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(theme.bezelTray)
+                    .frame(width: 58, height: 58)
+                Image(systemName: "photo.badge.plus")
+                    .font(.system(size: 23, weight: .light))
+                    .foregroundStyle(theme.terracotta)
+            }
+
+            Text(store.L("导入图片开始标注编辑", "Import an Image to Annotate & Edit"))
+                .font(.system(size: 15.5, weight: .semibold))
+                .tracking(-0.2)
+                .foregroundStyle(theme.inkPrimary)
+
+            Text(store.L("拖放任意 PNG / JPG 到此处，或从图库直接点「标注编辑」。支持画笔涂抹、框选、AI 智能选区及纯自然语言修图。", "Drop any PNG / JPG here, or open any Gallery capture in Edit mode. Supports brush/box masks, AI auto-mask, and natural-language edits."))
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.inkSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 370)
+
+            AtelierPrimaryButton(
+                title: store.L("选择本地图片…", "Choose Local Image..."),
+                symbol: "folder",
+                theme: theme,
+                height: 34
+            ) {
+                store.importEditSourceFromDisk()
+            }
+            .padding(.top, 4)
+        }
+        .padding(32)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(
+                    isEmptyDropTargeted ? theme.terracotta : theme.hairlineStrong,
+                    style: StrokeStyle(lineWidth: isEmptyDropTargeted ? 1.6 : 1, dash: [6, 5])
+                )
+                .background(
+                    (isEmptyDropTargeted ? theme.terracotta.opacity(0.06) : theme.surface.opacity(0.45))
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                )
+        )
+        .modifier(
+            SnapshotSafeFileDropModifier(isTargeted: $isEmptyDropTargeted) { providers in
+                guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
+                    return false
+                }
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    guard let data = item as? Data,
+                          let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
+                    Task { @MainActor in
+                        store.importEditSource(from: url)
+                    }
+                }
+                return true
+            }
+        )
+    }
+
+    private func sculptedArtworkFrame(nsImage: NSImage, width: CGFloat, height: CGFloat) -> some View {
         Image(nsImage: nsImage)
             .resizable()
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
             .frame(width: width, height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .padding(7)
-            .background(theme.surface)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(theme.hairlineStrong, lineWidth: 0.85)
+                    .strokeBorder(.black.opacity(0.06), lineWidth: 0.5)
+            )
+            .padding(6)
+            .background(theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(theme.hairline, lineWidth: 0.8)
             )
             .shadow(
-                color: .black.opacity(theme.isDark ? 0.28 : 0.055),
-                radius: 14,
-                y: 5
+                color: .black.opacity(theme.isDark ? 0.42 : 0.075),
+                radius: 24,
+                y: 9
             )
     }
 
-    private var emptyStagePlaceholder: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "photo")
-                .font(.system(size: 26, weight: .light))
-                .foregroundStyle(theme.inkTertiary)
-            Text(store.L("本地异构生图已就绪", "Ready for Local Synthesis"))
-                .font(.system(size: 14, weight: .semibold))
+    private var emptyStudioCanvas: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(theme.bezelTray)
+                    .frame(width: 56, height: 56)
+                Image(systemName: "camera.aperture")
+                    .font(.system(size: 24, weight: .light))
+                    .foregroundStyle(theme.inkSecondary)
+            }
+
+            Text(store.L("输入灵感，开始创作", "Ready to Create"))
+                .font(.system(size: 16, weight: .semibold))
+                .tracking(-0.2)
                 .foregroundStyle(theme.inkPrimary)
-            Text(store.L("在下方输入画面描述并按下「生成」(⌘↵)，即可使用 Metal GPU + 神经网络引擎并发推理。", "Compose a prompt below and press Generate (⌘↵) to run heterogeneous Metal GPU + ANE inference."))
-                .font(.system(size: 12))
+
+            Text(store.L("支持中英双语画面描述，使用本机 Apple Silicon 异构引擎实时渲染。", "Describe your scene in Chinese or English to synthesize locally on Apple Silicon."))
+                .font(.system(size: 12.5))
                 .foregroundStyle(theme.inkSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 340)
         }
-        .padding(28)
-        .background(theme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(theme.hairline, lineWidth: 1)
-        )
+        .padding(32)
     }
 
     private func fittedSize(maxWidth: CGFloat, maxHeight: CGFloat, aspect: CGFloat) -> CGSize {
@@ -1049,839 +1743,1465 @@ struct StudioView: View {
         }
     }
 
-    // MARK: Telemetry Footer Strip
-
-    private var telemetryFooterBar: some View {
-        HStack(spacing: 8) {
-            if let item = store.activeStudioItem {
-                HStack(spacing: 6.5) {
-                    telemetryCell(shortModelTag(item.modelID), weight: .semibold, color: theme.inkPrimary)
-                    separatorDot
-                    telemetryCell("\(String(item.width))×\(String(item.height))", color: theme.inkSecondary)
-                    separatorDot
-                    telemetryCell(String(format: "%.1fs", item.telemetry.totalSeconds), weight: .semibold, color: theme.inkPrimary)
-                    separatorDot
-                    telemetryCell(String(format: "DiT %.1fs", item.telemetry.ditSeconds), color: theme.inkSecondary)
-                    separatorDot
-                    telemetryCell(String(format: "VAE %.1fs", item.telemetry.vaeSeconds), color: theme.inkSecondary)
-                    separatorDot
-                    telemetryCell(String(format: "%.1f GB", item.telemetry.peakMemoryGB), color: theme.slate)
-                    separatorDot
-                    telemetryCell(compactBackendTag(item.telemetry.backendLabel), color: theme.ochre)
-                    separatorDot
-                    telemetryCell(
-                        store.memory.isZeroSwap ? "0 Swap" : String(format: "Swap %.1fG", store.memory.swapUsedGB),
-                        weight: .medium,
-                        color: store.memory.isZeroSwap ? theme.sage : theme.ochre
-                    )
-                }
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            } else {
-                Text(store.L("未选择作品", "No capture selected"))
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(theme.inkTertiary)
-            }
-
-            Spacer(minLength: 6)
-
-            HStack(spacing: 2) {
-                ToolbarIconButton(
-                    symbol: store.canvasZoomActual ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                    tooltip: store.canvasZoomActual ? store.L("适应画布", "Fit to Stage") : store.L("实际像素 (1:1)", "Actual Pixels (1:1)"),
-                    theme: theme,
-                    isActive: store.canvasZoomActual,
-                    disabled: store.activeStudioItem == nil
-                ) {
-                    store.canvasZoomActual.toggle()
-                }
-
-                ToolbarIconButton(
-                    symbol: "folder",
-                    tooltip: store.L("在访达中显示", "Reveal in Finder"),
-                    theme: theme,
-                    disabled: store.activeStudioItem == nil
-                ) {
-                    if let item = store.activeStudioItem {
-                        store.revealInFinder(item)
-                    }
-                }
-
-                ToolbarIconButton(
-                    symbol: "square.and.arrow.down",
-                    tooltip: store.L("另存为 PNG", "Save PNG"),
-                    theme: theme,
-                    disabled: store.activeStudioItem == nil
-                ) {
-                    if let item = store.activeStudioItem {
-                        store.saveArtwork(item)
-                    }
-                }
-
-                ToolbarIconButton(
-                    symbol: "doc.on.doc",
-                    tooltip: store.L("复制图像", "Copy Image"),
-                    theme: theme,
-                    disabled: store.activeStudioItem == nil
-                ) {
-                    if let item = store.activeStudioItem {
-                        store.copyArtwork(item)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .frame(height: 38)
-        .background(theme.surface)
-    }
-
-    private func shortModelTag(_ modelID: String) -> String {
-        switch modelID {
-        case "qwen-image-2.1-turbo": return "Qwen-2.1"
-        case "z-image-turbo": return "Z-Image"
-        case "flux1-schnell-turbo": return "FLUX.1"
-        default: return modelID
-        }
-    }
-
-    private func compactBackendTag(_ raw: String) -> String {
-        let l = raw.lowercased()
-        if l.contains("ane") && l.contains("32l") { return "GPU+ANE 32L" }
-        if l.contains("ane") && l.contains("30l") { return "GPU+ANE 30L" }
-        if l.contains("ane") { return "GPU+ANE" }
-        return "Metal GPU"
-    }
-
-    private func telemetryCell(_ text: String, weight: Font.Weight = .regular, color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 10.5, weight: weight, design: .monospaced))
-            .monospacedDigit()
-            .foregroundStyle(color)
-    }
-
-    private var separatorDot: some View {
-        Circle()
-            .fill(theme.inkTertiary.opacity(0.45))
-            .frame(width: 2.5, height: 2.5)
-    }
-
-    // MARK: Docked Bottom Composer Bar
-
-    private var composerBar: some View {
+    private var floatingComposerDock: some View {
         VStack(spacing: 10) {
-            // Controls Row
-            HStack(spacing: 8) {
-                PrecisionSegmentedControl(
-                    items: [
-                        .init(value: "z-image-turbo", title: "Z-Image"),
-                        .init(value: "qwen-image-2.1-turbo", title: "Qwen-2.1"),
-                        .init(value: "flux1-schnell-turbo", title: "FLUX.1")
-                    ],
-                    selection: $store.selectedModelID,
-                    theme: theme
-                )
-
-                PrecisionSegmentedControl(
-                    items: [
-                        .init(value: 512, title: "512"),
-                        .init(value: 768, title: "768"),
-                        .init(value: 1024, title: "1024")
-                    ],
-                    selection: $store.selectedSize,
-                    theme: theme,
-                    monospaced: true
-                )
-
-                PrecisionSegmentedControl(
-                    items: [
-                        .init(value: "fast", title: store.L("极速", "Fast")),
-                        .init(value: "balanced", title: store.L("均衡", "Balanced")),
-                        .init(value: "exact", title: store.L("无损", "Exact"))
-                    ],
-                    selection: $store.selectedPresetID,
-                    theme: theme
-                )
-
-                Spacer(minLength: 4)
-
-                // Deterministic Seed Control
-                HStack(spacing: 5) {
-                    Text(store.L("种子", "SEED"))
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .tracking(0.6)
-                        .foregroundStyle(theme.inkTertiary)
-
-                    Group {
-                        if isSnapshotRendering {
-                            Text(store.seedText.isEmpty ? store.L("随机", "Auto") : store.seedText)
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(theme.inkPrimary)
-                                .frame(width: 78, alignment: .leading)
-                        } else {
-                            TextField(store.L("随机", "Auto"), text: $store.seedText)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(theme.inkPrimary)
-                                .frame(width: 78)
-                        }
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4.5)
-                    .background(theme.well)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(theme.hairline, lineWidth: 0.75)
-                    )
-
-                    Button {
-                        store.randomizeSeed()
-                    } label: {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(theme.inkSecondary)
-                            .frame(width: 24, height: 24)
-                            .background(theme.well)
-                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .strokeBorder(theme.hairline, lineWidth: 0.75)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help(store.L("生成随机种子", "Randomize deterministic seed"))
-                }
+            if let dl = store.modelDownloads[store.selectedModelID] {
+                inlineDownloadBanner(dl)
+            } else if let record = store.selectedModelRecord, !record.downloaded {
+                missingModelPromptBanner(record)
+            } else if !store.isServerOnline && !isSnapshotRendering {
+                offlineEnginePromptBanner
             }
 
-            // Prompt Box + Solid Signal Terracotta Generate CTA
-            HStack(alignment: .bottom, spacing: 10) {
+            VStack(alignment: .leading, spacing: 11) {
+                if store.studioMode == .edit {
+                    editComposerContextStrip
+                }
+
                 Group {
                     if isSnapshotRendering {
-                        Text(store.promptText.isEmpty ? store.L("描述画面主体、光线、镜头、材质与文字排版（支持中英文）…", "Describe subject, lighting, lens, materials, and typography...") : store.promptText)
-                            .font(.system(size: 12.5))
-                            .lineSpacing(3)
-                            .foregroundStyle(store.promptText.isEmpty ? theme.inkTertiary : theme.inkPrimary)
+                        let textVal = store.studioMode == .edit ? store.editPromptText : store.promptText
+                        let placeholder = store.studioMode == .edit
+                            ? store.L("用自然语言描述修改内容（例如：把光影改成暖金黄昏，或把标注区域换成黑色皮夹克）…", "Describe your edit in natural language (e.g., golden hour sunset, or replace masked region with a leather jacket)...")
+                            : store.L("描述画面主体、光影氛围、镜头焦段或文字排版…", "Describe subject, lighting, lens, materials, or typography...")
+                        Text(textVal.isEmpty ? placeholder : textVal)
+                            .font(.system(size: 13.5))
+                            .lineSpacing(3.5)
+                            .foregroundStyle(textVal.isEmpty ? theme.inkTertiary : theme.inkPrimary)
                             .lineLimit(3)
-                            .frame(maxWidth: .infinity, minHeight: 46, alignment: .topLeading)
+                            .frame(maxWidth: .infinity, minHeight: 42, alignment: .topLeading)
+                    } else if store.studioMode == .edit {
+                        TextField(
+                            store.L("用自然语言描述修改内容（例如：把光影改成暖金黄昏，或把标注区域换成黑色皮夹克）…", "Describe your edit in natural language (e.g., golden hour sunset, or replace masked region with a leather jacket)..."),
+                            text: $store.editPromptText,
+                            axis: .vertical
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13.5))
+                        .lineSpacing(3.5)
+                        .lineLimit(2...5)
+                        .foregroundStyle(theme.inkPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 42, alignment: .topLeading)
                     } else {
                         TextField(
-                            store.L("描述画面主体、光线、镜头、材质与文字排版（支持中英文）…", "Describe subject, lighting, lens, materials, and typography..."),
+                            store.L("描述画面主体、光影氛围、镜头焦段或文字排版…", "Describe subject, lighting, lens, materials, or typography..."),
                             text: $store.promptText,
                             axis: .vertical
                         )
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
-                        .lineSpacing(3)
-                        .lineLimit(2...4)
+                        .font(.system(size: 13.5))
+                        .lineSpacing(3.5)
+                        .lineLimit(2...5)
                         .foregroundStyle(theme.inkPrimary)
-                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .topLeading)
+                        .frame(maxWidth: .infinity, minHeight: 42, alignment: .topLeading)
                     }
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8.5)
-                .background(theme.well)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(theme.hairlineStrong, lineWidth: 0.85)
-                )
+                .padding(.horizontal, 4)
 
-                PrimaryTerracottaButton(
-                    title: store.isBusyGenerating ? store.L("生成中", "Running") : store.L("生成", "Generate"),
-                    symbol: store.isBusyGenerating ? nil : "play.fill",
-                    shortcutHint: "⌘↵",
-                    theme: theme,
-                    isBusy: store.isBusyGenerating,
-                    disabled: store.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                    verticalPadding: 11
-                ) {
-                    store.generateImage()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        if store.studioMode == .edit {
+                            editModelBadgeControl
+                        } else {
+                            modelPickerControl
+                        }
+                        sizePickerControl
+                        presetPickerControl
+                        seedPillControl
+                        Spacer(minLength: 6)
+                        generateCTAButton
+                    }
+
+                    VStack(spacing: 8) {
+                        HStack(spacing: 8) {
+                            if store.studioMode == .edit {
+                                editModelBadgeControl
+                            } else {
+                                modelPickerControl
+                            }
+                            sizePickerControl
+                            Spacer()
+                        }
+                        HStack(spacing: 8) {
+                            presetPickerControl
+                            seedPillControl
+                            Spacer()
+                            generateCTAButton
+                        }
+                    }
                 }
             }
+            .padding(14)
+            .background(theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(theme.hairlineStrong, lineWidth: 0.8)
+            )
+            .overlay(alignment: .top) {
+                if store.isBusyGenerating {
+                    GeometryReader { geo in
+                        let pct = CGFloat(min(max(store.serverStatus.progress.percent, 6), 100)) / 100.0
+                        Capsule()
+                            .fill(theme.terracotta)
+                            .frame(width: geo.size.width * pct, height: 2.2)
+                            .animation(.spring(response: 0.35, dampingFraction: 0.88), value: pct)
+                    }
+                    .frame(height: 2.2)
+                    .padding(.horizontal, 12)
+                }
+            }
+            .shadow(
+                color: .black.opacity(theme.isDark ? 0.30 : 0.05),
+                radius: 16,
+                y: 5
+            )
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(theme.surface)
+        .frame(maxWidth: 820)
+        .padding(.horizontal, 22)
+        .padding(.top, 6)
+        .padding(.bottom, 18)
+    }
+
+    private var modelPickerControl: some View {
+        SlidingSegmentedControl(
+            items: [
+                .init(value: "z-image-turbo", title: "Z-Image"),
+                .init(value: "qwen-image-2.1-turbo", title: "Qwen 2.1"),
+                .init(value: "flux1-schnell-turbo", title: "FLUX.1")
+            ],
+            selection: $store.selectedModelID,
+            theme: theme,
+            itemPaddingH: 8.5
+        )
+    }
+
+    private var sizePickerControl: some View {
+        SlidingSegmentedControl(
+            items: [
+                .init(value: 512, title: "512"),
+                .init(value: 768, title: "768"),
+                .init(value: 1024, title: "1024")
+            ],
+            selection: $store.selectedSize,
+            theme: theme,
+            monospaced: true,
+            itemPaddingH: 8.5
+        )
+    }
+
+    private var presetPickerControl: some View {
+        SlidingSegmentedControl(
+            items: [
+                .init(value: "fast", title: store.L("极速", "Fast")),
+                .init(value: "balanced", title: store.L("均衡", "Balanced")),
+                .init(value: "exact", title: store.L("无损", "Exact"))
+            ],
+            selection: $store.selectedPresetID,
+            theme: theme,
+            itemPaddingH: 8.5
+        )
+    }
+
+    private var seedPillControl: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "number")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(theme.inkTertiary)
+
+            Group {
+                if isSnapshotRendering {
+                    Text(store.seedText.isEmpty ? store.L("随机", "Auto") : store.seedText)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(store.seedText.isEmpty ? theme.inkTertiary : theme.inkPrimary)
+                        .lineLimit(1)
+                        .frame(width: 68, alignment: .leading)
+                } else {
+                    TextField(store.L("随机", "Auto"), text: $store.seedText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.inkPrimary)
+                        .frame(width: 68)
+                }
+            }
+
+            Button {
+                store.randomizeSeed()
+            } label: {
+                Image(systemName: "dice")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.inkSecondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(TactilePressButtonStyle(pressedScale: 0.9))
+            .pointingHandCursor()
+            .help(store.L("随机种子 (⇧⌘R)", "Randomize Seed (⇧⌘R)"))
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .frame(height: 33)
+        .background(theme.well)
+        .clipShape(RoundedRectangle(cornerRadius: 9.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                .strokeBorder(theme.hairline, lineWidth: 0.75)
+        )
+    }
+
+    private var editComposerContextStrip: some View {
+        HStack(spacing: 8) {
+            if let src = store.editSourceImage {
+                Image(nsImage: src)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 22, height: 22)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(theme.hairlineStrong, lineWidth: 0.7)
+                    )
+            }
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(store.hasActiveMask ? theme.terracotta : theme.inkTertiary)
+                    .frame(width: 6, height: 6)
+                Text(
+                    store.hasActiveMask
+                        ? store.L("已标注局部遮罩 · 框外零漂移", "Masked Region · Outside Locked")
+                        : store.L("全图自然语言编辑", "Full-Image Natural Language Edit")
+                )
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(store.hasActiveMask ? theme.terracotta : theme.inkSecondary)
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 23)
+            .background(store.hasActiveMask ? theme.terracotta.opacity(theme.isDark ? 0.14 : 0.09) : theme.well)
+            .clipShape(Capsule())
+
+            // Reference image thumbnails + add button
+            ForEach(store.editReferenceAttachments) { att in
+                ZStack(alignment: .topTrailing) {
+                    if let thumb = store.referenceThumbnail(for: att) {
+                        Image(nsImage: thumb)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 22, height: 22)
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(theme.hairlineStrong, lineWidth: 0.7)
+                            )
+                    }
+                    Button {
+                        store.removeReferenceAttachment(att.id)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(theme.inkPrimary)
+                            .background(Circle().fill(theme.surfaceElevated))
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: 4, y: -4)
+                    .pointingHandCursor()
+                }
+            }
+
+            if store.editReferenceAttachments.count < 4 {
+                Button {
+                    store.addReferenceImageFromDisk()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(store.L("参考图", "Ref"))
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(theme.inkSecondary)
+                    .padding(.horizontal, 7)
+                    .frame(height: 23)
+                    .background(theme.well)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 0.7))
+                }
+                .buttonStyle(TactilePressButtonStyle(pressedScale: 0.95))
+                .pointingHandCursor()
+                .help(store.L("添加多图参考（风格 / 物品 / 人物）", "Attach reference images (up to 4)"))
+            }
+
+            Spacer(minLength: 4)
+
+            // AI Rewrite Instruction Button
+            Button {
+                store.runEnhanceEditPrompt()
+            } label: {
+                HStack(spacing: 4) {
+                    if store.isEnhancingPrompt {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "wand.and.stars")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    Text(store.L("AI 润色", "Refine"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(theme.inkSecondary)
+                .padding(.horizontal, 8)
+                .frame(height: 23)
+                .background(theme.well)
+                .clipShape(Capsule())
+                .overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 0.7))
+            }
+            .buttonStyle(TactilePressButtonStyle(pressedScale: 0.95))
+            .disabled(
+                store.editPromptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || store.editSourceImage == nil
+                    || store.isBusyGenerating
+            )
+            .pointingHandCursor()
+            .help(store.L("用 Qwen3-VL 润色简短指令", "Expand terse edit instruction with Qwen3-VL"))
+
+            // Strength & Feather Popover Button
+            let customFineTune = store.editStrength < 0.99 || store.editMaskFeather != 8
+            Button {
+                store.showEditFineTunePopover.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 10.5, weight: .medium))
+                    Text(store.L("精调", "Tune"))
+                        .font(.system(size: 11, weight: .medium))
+                    if customFineTune {
+                        Circle().fill(theme.terracotta).frame(width: 5, height: 5)
+                    }
+                }
+                .foregroundStyle(customFineTune ? theme.terracotta : theme.inkSecondary)
+                .padding(.horizontal, 8)
+                .frame(height: 23)
+                .background(customFineTune ? theme.terracotta.opacity(0.10) : theme.well)
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule().strokeBorder(
+                        customFineTune ? theme.terracotta.opacity(0.28) : theme.hairline,
+                        lineWidth: 0.7
+                    )
+                )
+            }
+            .buttonStyle(TactilePressButtonStyle(pressedScale: 0.95))
+            .pointingHandCursor()
+            .popover(isPresented: $store.showEditFineTunePopover, arrowEdge: .top) {
+                EditFineTunePopoverView(store: store, theme: theme)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var editModelBadgeControl: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(theme.sage)
+                .frame(width: 6, height: 6)
+            Text("Qwen 2.1")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(theme.inkPrimary)
+            Text(store.L("原生编辑", "Edit"))
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(theme.inkSecondary)
+        }
+        .padding(.horizontal, 11)
+        .frame(height: 33)
+        .background(theme.well)
+        .clipShape(RoundedRectangle(cornerRadius: 9.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                .strokeBorder(theme.hairline, lineWidth: 0.75)
+        )
+        .help(store.L("与文生图共用同一份 Qwen-Image-2.1-Turbo 权重与 32 层 ANE 缓存", "Shares the exact resident Qwen-Image-2.1-Turbo weights & 32-layer ANE pool"))
+    }
+
+    private var generateCTAButton: some View {
+        let runningTitle: String = {
+            if store.isRunningAutoMask {
+                return store.L("定位中…", "Locating...")
+            }
+            let pct = store.serverStatus.progress.percent
+            if pct > 0 && pct < 100 {
+                return "\(pct)%"
+            }
+            return store.studioMode == .edit ? store.L("编辑中…", "Editing...") : store.L("生成中…", "Running...")
+        }()
+
+        let idleTitle: String = {
+            if store.studioMode == .edit {
+                return store.hasActiveMask ? store.L("局部重绘", "Inpaint") : store.L("编辑生成", "Edit")
+            }
+            return store.L("生成", "Generate")
+        }()
+
+        let idleSymbol: String = {
+            if store.studioMode == .edit {
+                return store.hasActiveMask ? "paintbrush.pointed.fill" : "wand.and.stars"
+            }
+            return "sparkles"
+        }()
+
+        return AtelierPrimaryButton(
+            title: store.isBusyGenerating ? runningTitle : idleTitle,
+            symbol: store.isBusyGenerating ? nil : idleSymbol,
+            theme: theme,
+            isBusy: store.isBusyGenerating,
+            disabled: !store.canTriggerPrimaryStudioAction,
+            height: 34
+        ) {
+            store.performPrimaryStudioAction()
+        }
+    }
+
+    private func inlineDownloadBanner(_ dl: ModelDownloadProgress) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Text(store.L("正在下载 \(store.selectedModelRecord?.shortName ?? dl.modelID)", "Downloading \(store.selectedModelRecord?.shortName ?? dl.modelID)"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(theme.inkPrimary)
+
+                Spacer()
+
+                HStack(spacing: 8) {
+                    if !dl.formattedBytes.isEmpty {
+                        Text(dl.formattedBytes)
+                            .font(.system(size: 11, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.inkSecondary)
+                    }
+                    if !dl.formattedSpeed.isEmpty {
+                        Text(dl.formattedSpeed)
+                            .font(.system(size: 11, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.inkSecondary)
+                    }
+                    Text(String(format: "%.1f%%", dl.percent))
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.terracotta)
+
+                    AtelierSecondaryButton(
+                        title: store.L("暂停", "Pause"),
+                        theme: theme,
+                        compact: true
+                    ) {
+                        store.cancelModelDownload(dl.modelID)
+                    }
+                }
+            }
+
+            ProgressTrackBar(fraction: dl.fraction, tint: theme.terracotta, theme: theme, height: 5)
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 11)
+        .background(theme.surfaceElevated)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(theme.hairlineStrong, lineWidth: 0.8)
+        )
+    }
+
+    private func missingModelPromptBanner(_ record: ModelRecord) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(theme.terracotta)
+
+            Text(store.L("本机尚未下载 \(record.shortName) 模型权重", "\(record.shortName) weights are not downloaded yet"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(theme.inkPrimary)
+                .lineLimit(1)
+
+            Spacer()
+
+            AtelierSecondaryButton(
+                title: store.L("一键下载权重", "Download Model"),
+                symbol: "arrow.down.to.line",
+                theme: theme,
+                compact: true
+            ) {
+                store.downloadModel(record.id)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(theme.surfaceElevated)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(theme.hairlineStrong, lineWidth: 0.8)
+        )
+    }
+
+    private var offlineEnginePromptBanner: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(theme.ochre)
+                .frame(width: 6.5, height: 6.5)
+
+            Text(store.L("本地推理引擎未启动，启动后即可实时生成图像", "Start the local engine to generate new images"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(theme.inkSecondary)
+                .lineLimit(1)
+
+            Spacer()
+
+            AtelierSecondaryButton(
+                title: store.isStartingServer ? store.L("正在启动…", "Starting...") : store.L("启动引擎", "Start Engine"),
+                symbol: "bolt.fill",
+                theme: theme,
+                disabled: store.isStartingServer,
+                compact: true
+            ) {
+                store.startServer()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(theme.surfaceElevated)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(theme.hairline, lineWidth: 0.8)
+        )
     }
 }
 
-// MARK: - Studio Right Inspector (Pipeline Timeline, Step Timings & Hardware Pill)
+// MARK: - Studio Clean Editorial Inspector
 
 struct StudioInspectorView: View {
     @ObservedObject var store: EngineStore
     let theme: InstrumentTheme
 
-    private var telemetry: GenerationTelemetry? {
-        store.activeStudioItem?.telemetry
-    }
-
     var body: some View {
-        SnapshotSafeScrollContainer {
-            VStack(alignment: .leading, spacing: 14) {
-                // Live Progress Section (when running)
-                if store.isBusyGenerating {
-                    VStack(alignment: .leading, spacing: 8) {
-                        SectionEyebrow(text: store.L("实时执行", "Live Execution"), theme: theme)
-                        VStack(alignment: .leading, spacing: 7) {
-                            HStack {
-                                Text(store.serverStatus.progress.stage.isEmpty ? store.L("执行中", "Executing") : store.serverStatus.progress.stage)
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(theme.inkPrimary)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text("\(store.serverStatus.progress.percent)%")
-                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.terracotta)
-                            }
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    RoundedRectangle(cornerRadius: 2.5).fill(theme.well)
-                                    RoundedRectangle(cornerRadius: 2.5)
-                                        .fill(theme.terracotta)
-                                        .frame(width: geo.size.width * CGFloat(min(max(store.serverStatus.progress.percent, 0), 100)) / 100.0)
+        VStack(spacing: 0) {
+            HStack {
+                Text(store.L("作品详情", "Synthesis Detail"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.inkPrimary)
+                Spacer()
+                AtelierIconButton(
+                    symbol: "xmark",
+                    tooltip: store.L("收起面板 (⌘I)", "Close Inspector (⌘I)"),
+                    theme: theme,
+                    size: 26
+                ) {
+                    withAnimation(DS.Motion.panelSpring) {
+                        store.showInspector = false
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 50)
+
+            Rectangle().fill(theme.hairline).frame(height: 1)
+
+            SnapshotSafeScrollContainer {
+                if let item = store.activeStudioItem {
+                    VStack(alignment: .leading, spacing: 22) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            inspectorSectionHeader(store.L("参数规格", "Specifications"))
+
+                            VStack(spacing: 8) {
+                                inspectorKeyValue(store.L("模型", "Model"), item.modelDisplayName)
+                                inspectorKeyValue(store.L("尺寸", "Dimensions"), "\(item.width) × \(item.height)")
+                                inspectorKeyValue(store.L("档位", "Quality"), localizedPresetLabel(item.presetID))
+                                HStack {
+                                    Text(store.L("随机种子", "Seed"))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(theme.inkSecondary)
+                                    Spacer()
+                                    Button {
+                                        store.copyText(String(item.seed), label: store.L("种子", "seed"))
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text(String(item.seed))
+                                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                                .monospacedDigit()
+                                            Image(systemName: "doc.on.doc")
+                                                .font(.system(size: 10))
+                                        }
+                                        .foregroundStyle(theme.inkPrimary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .pointingHandCursor()
+                                }
+                                inspectorKeyValue(
+                                    store.L("峰值内存", "Peak Memory"),
+                                    String(format: "%.2f GB", item.telemetry.peakMemoryGB)
+                                )
+                                if item.isEditResult {
+                                    inspectorKeyValue(
+                                        store.L("编辑模式", "Edit Mode"),
+                                        (item.maskUsed == true)
+                                            ? store.L("局部遮罩重绘", "Masked Inpaint")
+                                            : store.L("全图指令编辑", "Instruction Edit")
+                                    )
+                                    if let st = item.strength, st < 0.99 {
+                                        inspectorKeyValue(
+                                            store.L("重绘强度", "Strength"),
+                                            String(format: "%.2f", st)
+                                        )
+                                    }
+                                    inspectorKeyValue(
+                                        "Prefix-KV",
+                                        item.telemetry.prefixCacheHit
+                                            ? store.L("缓存命中 (0.00s)", "Cache Hit (0.00s)")
+                                            : String(format: "%.2fs", item.telemetry.prefixCacheSeconds)
+                                    )
                                 }
                             }
-                            .frame(height: 5)
                         }
-                        .padding(11)
-                        .background(theme.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(theme.hairline, lineWidth: 0.85)
-                        )
-                    }
-                }
 
-                // Section 1: Active Pipeline Stages
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        SectionEyebrow(text: store.L("管线阶段耗时", "Pipeline Stages"), theme: theme)
-                        Spacer()
-                        if let t = telemetry {
-                            Text(String(format: store.L("共 %.2fs", "%.2fs total"), t.totalSeconds))
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(theme.inkSecondary)
+                        Rectangle().fill(theme.hairline).frame(height: 1)
+
+                        VStack(alignment: .leading, spacing: 11) {
+                            HStack {
+                                inspectorSectionHeader(store.L("耗时分布", "Stage Timing"))
+                                Spacer()
+                                Text(String(format: "%.2fs", item.telemetry.totalSeconds))
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.inkPrimary)
+                            }
+
+                            proportionalTimingBar(item.telemetry)
+
+                            HStack(spacing: 0) {
+                                stageLegendCell(store.L("编码", "Encode"), seconds: item.telemetry.textEncodeSeconds, color: theme.sage)
+                                stageLegendCell(store.L("去噪", "Denoise"), seconds: item.telemetry.ditSeconds, color: theme.slate)
+                                stageLegendCell(store.L("解码", "Decode"), seconds: item.telemetry.vaeSeconds, color: theme.ochre)
+                            }
                         }
-                    }
 
-                    let total = max(telemetry?.totalSeconds ?? 1.0, 0.001)
-                    VStack(spacing: 8) {
-                        pipelineStageRow(
-                            index: "01",
-                            title: store.L("NVMe 文本流式编码", "NVMe Text Stream"),
-                            subtitle: store.L("只读流式卸载 · 0 SSD 写入", "Read-only offload · 0 SSD writes"),
-                            seconds: telemetry?.textEncodeSeconds ?? 0,
-                            fraction: (telemetry?.textEncodeSeconds ?? 0) / total,
-                            tint: theme.sage
-                        )
-                        pipelineStageRow(
-                            index: "02",
-                            title: store.L("DiT GPU + ANE 去噪", "DiT GPU + ANE"),
-                            subtitle: telemetry?.backendLabel ?? store.L("零拷贝 IOSurface 并发", "Zero-copy IOSurface"),
-                            seconds: telemetry?.ditSeconds ?? 0,
-                            fraction: (telemetry?.ditSeconds ?? 0) / total,
-                            tint: theme.slate
-                        )
-                        pipelineStageRow(
-                            index: "03",
-                            title: store.L("FP16 NHWC VAE 解码", "FP16 NHWC VAE"),
-                            subtitle: store.L("融合 RMSNorm 高速解码", "Fused RMSNorm decode"),
-                            seconds: telemetry?.vaeSeconds ?? 0,
-                            fraction: (telemetry?.vaeSeconds ?? 0) / total,
-                            tint: theme.ochre
-                        )
-                    }
-                }
+                        if !item.telemetry.perStepSeconds.isEmpty {
+                            Rectangle().fill(theme.hairline).frame(height: 1)
 
-                Rectangle()
-                    .fill(theme.hairline)
-                    .frame(height: 1)
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    inspectorSectionHeader(store.L("去噪步序", "Step Cadence"))
+                                    Spacer()
+                                    Text(
+                                        store.L(
+                                            "\(item.telemetry.computedSteps)/\(item.telemetry.totalSteps) 步实算",
+                                            "\(item.telemetry.computedSteps)/\(item.telemetry.totalSteps) steps"
+                                        )
+                                    )
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.inkSecondary)
+                                }
 
-                // Section 2: Per-Step Timing List
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack {
-                        SectionEyebrow(text: store.L("逐帧步数耗时", "Per-Step Timing"), theme: theme)
-                        Spacer()
-                        if let t = telemetry, t.totalSteps > 0 {
-                            Text(store.L("实算 \(t.computedSteps)/\(t.totalSteps) 步", "\(t.computedSteps)/\(t.totalSteps) computed"))
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(theme.inkSecondary)
-                        }
-                    }
+                                let steps = item.telemetry.perStepSeconds
+                                let maxStep = max(steps.max() ?? 1.0, 0.1)
+                                VStack(spacing: 6) {
+                                    ForEach(Array(steps.enumerated()), id: \.offset) { idx, sec in
+                                        let isCached = sec < 0.05
+                                        HStack(spacing: 8) {
+                                            Text(String(format: "%02d", idx + 1))
+                                                .font(.system(size: 10.5, design: .monospaced))
+                                                .monospacedDigit()
+                                                .foregroundStyle(theme.inkTertiary)
+                                                .frame(width: 20, alignment: .leading)
 
-                    if let steps = telemetry?.perStepSeconds, !steps.isEmpty {
-                        let maxStep = max(steps.max() ?? 1.0, 0.1)
-                        VStack(spacing: 5.5) {
-                            ForEach(Array(steps.enumerated()), id: \.offset) { idx, sec in
-                                let isCached = sec < 0.05
-                                HStack(spacing: 7) {
-                                    Text(String(format: "S%02d", idx + 1))
-                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                        .monospacedDigit()
-                                        .foregroundStyle(theme.inkTertiary)
-                                        .frame(width: 24, alignment: .leading)
-
-                                    GeometryReader { geo in
-                                        ZStack(alignment: .leading) {
-                                            RoundedRectangle(cornerRadius: 2)
-                                                .fill(theme.well)
-                                            if isCached {
-                                                RoundedRectangle(cornerRadius: 2)
-                                                    .fill(theme.sage.opacity(0.45))
-                                                    .frame(width: 6)
-                                            } else {
-                                                RoundedRectangle(cornerRadius: 2)
-                                                    .fill(theme.slate.opacity(0.82))
-                                                    .frame(width: max(4, geo.size.width * CGFloat(sec / maxStep)))
+                                            GeometryReader { geo in
+                                                ZStack(alignment: .leading) {
+                                                    Capsule().fill(theme.well)
+                                                    Capsule()
+                                                        .fill(isCached ? theme.sage.opacity(0.45) : theme.slate)
+                                                        .frame(
+                                                            width: isCached
+                                                                ? 8
+                                                                : max(6, geo.size.width * CGFloat(sec / maxStep))
+                                                        )
+                                                }
                                             }
+                                            .frame(height: 5)
+
+                                            Text(isCached ? store.L("复用", "Skip") : String(format: "%.2fs", sec))
+                                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                                .monospacedDigit()
+                                                .foregroundStyle(isCached ? theme.sage : theme.inkSecondary)
+                                                .frame(width: 40, alignment: .trailing)
                                         }
                                     }
-                                    .frame(height: 6)
-
-                                    Text(isCached ? store.L("缓存", "CACHE") : String(format: "%.2fs", sec))
-                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                        .monospacedDigit()
-                                        .foregroundStyle(isCached ? theme.sage : theme.inkPrimary)
-                                        .frame(width: 44, alignment: .trailing)
                                 }
                             }
                         }
-                    } else {
-                        Text(store.L("生成完成后将自动显示每一步耗时。", "Step telemetry populates after synthesis."))
-                            .font(.system(size: 11))
-                            .foregroundStyle(theme.inkTertiary)
-                    }
-                }
 
-                Rectangle()
-                    .fill(theme.hairline)
-                    .frame(height: 1)
+                        Rectangle().fill(theme.hairline).frame(height: 1)
 
-                // Section 3: Quick Silicon & Nash Equilibrium Pill
-                VStack(alignment: .leading, spacing: 9) {
-                    SectionEyebrow(text: store.L("芯片算力快照", "Silicon Snapshot"), theme: theme)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Image(systemName: "cpu")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(theme.inkSecondary)
-                            Text(store.effectiveChip.deviceName)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(theme.inkPrimary)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(store.effectiveChip.architecture)
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(theme.inkTertiary)
-                        }
-
-                        if let profile = store.calibratedProfile {
-                            let qkvANE = Int(round(profile.bf16QKVANEFrac * 100))
-                            let ffnANE = Int(round(profile.bf16FFNANEFrac * 100))
-                            Rectangle()
-                                .fill(theme.hairline)
-                                .frame(height: 1)
-                            HStack(spacing: 0) {
-                                miniHardwareMetric("QKV ANE", "\(qkvANE)%", theme.ochre)
-                                Rectangle()
-                                    .fill(theme.hairline)
-                                    .frame(width: 1, height: 24)
-                                    .padding(.horizontal, 8)
-                                miniHardwareMetric("FFN ANE", "\(ffnANE)%", theme.ochre)
-                                Rectangle()
-                                    .fill(theme.hairline)
-                                    .frame(width: 1, height: 24)
-                                    .padding(.horizontal, 8)
-                                miniHardwareMetric("GPU BF16", String(format: "%.1f TF", profile.gpuBF16TFLOPS), theme.slate)
-                            }
-                            .padding(.vertical, 2)
-                            Rectangle()
-                                .fill(theme.hairline)
-                                .frame(height: 1)
-                        }
-
-                        Button {
-                            store.selectedWorkspace = .silicon
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(store.L("查看完整芯片面板", "Open Silicon Instrument"))
-                                    .font(.system(size: 11, weight: .medium))
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                inspectorSectionHeader(store.L("画面描述", "Prompt"))
                                 Spacer()
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 10, weight: .semibold))
+                                Button(store.L("复制", "Copy")) {
+                                    store.copyText(item.prompt, label: store.L("提示词", "prompt"))
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(theme.terracotta)
+                                .pointingHandCursor()
                             }
-                            .foregroundStyle(theme.inkSecondary)
-                            .padding(.top, 2)
+
+                            Text(item.prompt)
+                                .font(.system(size: 12))
+                                .lineSpacing(3.5)
+                                .foregroundStyle(theme.inkSecondary)
+                                .textSelection(.enabled)
                         }
-                        .buttonStyle(.plain)
                     }
-                    .padding(11)
-                    .background(theme.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(theme.hairline, lineWidth: 0.85)
-                    )
+                    .padding(18)
+                } else {
+                    Text(store.L("生成或选择作品后查看详情", "Select or generate an artwork to inspect"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.inkTertiary)
+                        .padding(24)
                 }
             }
-            .padding(16)
         }
-        .background(theme.sidebar.opacity(0.65))
+        .background(theme.rail.opacity(theme.isDark ? 0.88 : 0.55))
     }
 
-    private func pipelineStageRow(
-        index: String,
-        title: String,
-        subtitle: String,
-        seconds: Double,
-        fraction: Double,
-        tint: Color
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(index)
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(theme.inkTertiary)
-                Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(theme.inkPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(String(format: "%.2fs", seconds))
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(theme.inkPrimary)
-            }
+    private func inspectorSectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(theme.inkPrimary)
+    }
 
-            Text(subtitle)
-                .font(.system(size: 10.5))
+    private func inspectorKeyValue(_ key: String, _ value: String) -> some View {
+        HStack {
+            Text(key)
+                .font(.system(size: 12))
                 .foregroundStyle(theme.inkSecondary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(theme.inkPrimary)
                 .lineLimit(1)
-
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(theme.well)
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(tint)
-                        .frame(width: max(3, geo.size.width * CGFloat(min(max(fraction, 0), 1))))
-                }
-            }
-            .frame(height: 3.5)
         }
-        .padding(10)
-        .background(theme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(theme.hairline, lineWidth: 0.85)
-        )
     }
 
-    private func miniHardwareMetric(_ label: String, _ value: String, _ tint: Color) -> some View {
+    private func proportionalTimingBar(_ t: GenerationTelemetry) -> some View {
+        let total = max(t.textEncodeSeconds + t.ditSeconds + t.vaeSeconds, 0.01)
+        return GeometryReader { geo in
+            let usable = max(geo.size.width - 4, 12)
+            let w1 = usable * CGFloat(t.textEncodeSeconds / total)
+            let w2 = usable * CGFloat(t.ditSeconds / total)
+            let w3 = max(2, usable - w1 - w2)
+
+            HStack(spacing: 2) {
+                RoundedRectangle(cornerRadius: 2.5).fill(theme.sage).frame(width: max(2, w1))
+                RoundedRectangle(cornerRadius: 2.5).fill(theme.slate).frame(width: max(4, w2))
+                RoundedRectangle(cornerRadius: 2.5).fill(theme.ochre).frame(width: w3)
+            }
+        }
+        .frame(height: 7)
+    }
+
+    private func stageLegendCell(_ label: String, seconds: Double, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(theme.inkTertiary)
-            Text(value)
+            HStack(spacing: 5) {
+                Circle().fill(color).frame(width: 5.5, height: 5.5)
+                Text(label)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(theme.inkSecondary)
+            }
+            Text(String(format: "%.2fs", seconds))
                 .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(tint)
+                .foregroundStyle(theme.inkPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
-}
 
-// MARK: - 2. GALLERY WORKSPACE
-
-struct GalleryView: View {
-    @ObservedObject var store: EngineStore
-    let theme: InstrumentTheme
-    @Environment(\.isSnapshotRendering) private var isSnapshotRendering
-
-    private let columns = [
-        GridItem(.adaptive(minimum: 205, maximum: 280), spacing: 14)
-    ]
-
-    var body: some View {
-        HStack(spacing: 0) {
-            // Left: Filter Bar + 3-Column Adaptive Grid
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(theme.inkTertiary)
-                        if isSnapshotRendering {
-                            Text(store.gallerySearchQuery.isEmpty ? store.L("搜索提示词、种子或分辨率…", "Filter prompts, seeds, resolutions...") : store.gallerySearchQuery)
-                                .font(.system(size: 12))
-                                .foregroundStyle(store.gallerySearchQuery.isEmpty ? theme.inkTertiary : theme.inkPrimary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        } else {
-                            TextField(store.L("搜索提示词、种子或分辨率…", "Filter prompts, seeds, resolutions..."), text: $store.gallerySearchQuery)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 12))
-                                .foregroundStyle(theme.inkPrimary)
-                        }
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(theme.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(theme.hairline, lineWidth: 0.85)
-                    )
-                    .frame(maxWidth: 260)
-
-                    PrecisionSegmentedControl(
-                        items: [
-                            .init(value: "all", title: store.L("全部", "All")),
-                            .init(value: "qwen-image-2.1-turbo", title: "Qwen-2.1"),
-                            .init(value: "z-image-turbo", title: "Z-Image"),
-                            .init(value: "flux1-schnell-turbo", title: "FLUX.1")
-                        ],
-                        selection: $store.galleryModelFilter,
-                        theme: theme
-                    )
-
-                    Spacer()
-
-                    SecondaryInstrumentButton(title: store.L("输出目录", "Outputs Folder"), symbol: "folder", theme: theme) {
-                        store.openOutputsFolder()
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .background(theme.canvas)
-
-                Rectangle()
-                    .fill(theme.hairline)
-                    .frame(height: 1)
-
-                if store.filteredGalleryItems.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "square.grid.2x2")
-                            .font(.system(size: 24, weight: .light))
-                            .foregroundStyle(theme.inkTertiary)
-                        Text(store.L("暂无本地作品", "No Captures Found"))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(theme.inkPrimary)
-                        Text(store.L("outputs/ 目录下生成的 PNG 图像和 JSON 遥测记录会自动显示在这里。", "Generated PNGs and JSON telemetry manifests from outputs/ appear here automatically."))
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.inkSecondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    SnapshotSafeScrollContainer {
-                        LazyVGrid(columns: columns, spacing: 14) {
-                            ForEach(Array(store.filteredGalleryItems.prefix(isSnapshotRendering ? 9 : 200))) { item in
-                                galleryTile(item)
-                            }
-                        }
-                        .padding(18)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            // Right: Selected Artwork Detail Inspector
-            if let selected = store.selectedGalleryItem {
-                Rectangle()
-                    .fill(theme.hairline)
-                    .frame(width: 1)
-
-                galleryInspector(selected)
-                    .frame(width: 304)
-            }
-        }
-        .background(theme.canvas)
-    }
-
-    private func galleryTile(_ item: GalleryItem) -> some View {
-        let isSelected = (store.selectedGalleryItem?.id == item.id)
-        return Button {
-            store.selectedGalleryItemID = item.id
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                ZStack {
-                    theme.well
-                    if let img = store.loadImage(for: item) {
-                        Image(nsImage: img)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                    } else {
-                        Image(systemName: "photo")
-                            .font(.system(size: 20, weight: .light))
-                            .foregroundStyle(theme.inkTertiary)
-                    }
-                }
-                .frame(height: 180)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.prompt)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(theme.inkPrimary)
-                        .lineLimit(1)
-
-                    HStack(spacing: 6) {
-                        Text(galleryModelShortTag(item.modelID))
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(theme.inkSecondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text("\(String(item.width))×\(String(item.height)) · \(String(format: "%.1fs", item.telemetry.totalSeconds))")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .monospacedDigit()
-                            .foregroundStyle(theme.inkTertiary)
-                            .lineLimit(1)
-                    }
-                }
-                .padding(.horizontal, 2)
-            }
-            .padding(8)
-            .background(theme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? theme.terracotta : theme.hairline,
-                        lineWidth: isSelected ? 1.5 : 0.85
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func galleryInspector(_ item: GalleryItem) -> some View {
-        SnapshotSafeScrollContainer {
-            VStack(alignment: .leading, spacing: 14) {
-                SectionEyebrow(text: store.L("作品详情", "Capture Detail"), theme: theme)
-
-                if let img = store.loadImage(for: item) {
-                    Image(nsImage: img)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: .infinity, maxHeight: 240)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .padding(5)
-                        .background(theme.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(theme.hairline, lineWidth: 0.85)
-                        )
-                }
-
-                // Actions
-                VStack(spacing: 7) {
-                    PrimaryTerracottaButton(
-                        title: store.L("在工作台复用参数", "Reuse in Studio"),
-                        symbol: "arrow.uturn.left",
-                        theme: theme,
-                        fullWidth: true
-                    ) {
-                        store.reuseInStudio(item)
-                    }
-
-                    HStack(spacing: 7) {
-                        SecondaryInstrumentButton(title: store.L("访达", "Finder"), symbol: "folder", theme: theme, fullWidth: true) {
-                            store.revealInFinder(item)
-                        }
-
-                        SecondaryInstrumentButton(title: store.L("复制提示词", "Copy Prompt"), symbol: "doc.on.doc", theme: theme, fullWidth: true) {
-                            store.copyText(item.prompt, label: store.L("提示词", "prompt"))
-                        }
-                    }
-                }
-
-                Rectangle().fill(theme.hairline).frame(height: 1)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    SectionEyebrow(text: store.L("提示词", "Prompt"), theme: theme)
-                    Text(item.prompt)
-                        .font(.system(size: 11.5))
-                        .lineSpacing(3)
-                        .foregroundStyle(theme.inkPrimary)
-                        .textSelection(.enabled)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(theme.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(theme.hairline, lineWidth: 0.75)
-                        )
-                }
-
-                VStack(alignment: .leading, spacing: 7) {
-                    SectionEyebrow(text: store.L("遥测清单", "Telemetry Manifest"), theme: theme)
-                    VStack(spacing: 6) {
-                        specRow(store.L("模型", "Model"), item.modelDisplayName)
-                        specRow(store.L("档位", "Preset"), localizedPresetName(item.presetID))
-                        specRow(store.L("分辨率", "Resolution"), item.resolutionLabel)
-                        specRow(store.L("种子", "Seed"), String(item.seed))
-                        specRow(store.L("总耗时", "Total"), String(format: "%.2fs", item.telemetry.totalSeconds))
-                        specRow("DiT / VAE", String(format: "%.2fs / %.2fs", item.telemetry.ditSeconds, item.telemetry.vaeSeconds))
-                        specRow(store.L("峰值内存", "Peak RAM"), String(format: "%.2f GB", item.telemetry.peakMemoryGB))
-                        specRow(store.L("计算后端", "Backend"), item.telemetry.backendLabel)
-                    }
-                    .padding(11)
-                    .background(theme.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(theme.hairline, lineWidth: 0.75)
-                    )
-                }
-            }
-            .padding(16)
-        }
-        .background(theme.sidebar.opacity(0.65))
-    }
-
-    private func localizedPresetName(_ raw: String) -> String {
+    private func localizedPresetLabel(_ raw: String) -> String {
         switch raw.lowercased() {
         case "fast", "turbo": return store.L("极速", "Fast")
         case "exact": return store.L("无损", "Exact")
         default: return store.L("均衡", "Balanced")
         }
     }
+}
 
-    private func galleryModelShortTag(_ modelID: String) -> String {
-        switch modelID {
-        case "qwen-image-2.1-turbo": return "Qwen-2.1"
-        case "z-image-turbo": return "Z-Image"
-        case "flux1-schnell-turbo": return "FLUX.1"
-        default: return modelID
+// MARK: - 2. GALLERY WORKSPACE (Curated Contact Sheet + Single & Batch Trash Deletion)
+
+struct GalleryView: View {
+    @ObservedObject var store: EngineStore
+    let theme: InstrumentTheme
+    @Environment(\.isSnapshotRendering) private var isSnapshotRendering
+
+    @State private var itemPendingDelete: GalleryItem?
+    @State private var confirmBatchDelete: Bool = false
+
+    private let gridColumns = [
+        GridItem(.adaptive(minimum: 198, maximum: 280), spacing: 18)
+    ]
+
+    var body: some View {
+        GeometryReader { outerGeo in
+            let showInspector = store.showGalleryInspector && store.selectedGalleryItem != nil && !store.isGallerySelectionMode
+            let dockInline = outerGeo.size.width >= 860
+
+            ZStack(alignment: .trailing) {
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        galleryHeaderToolbar
+
+                        if store.isGallerySelectionMode {
+                            batchSelectionBar
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
+
+                        Rectangle()
+                            .fill(theme.hairline)
+                            .frame(height: 1)
+
+                        if store.filteredGalleryItems.isEmpty {
+                            emptyGalleryPlaceholder
+                        } else {
+                            SnapshotSafeScrollContainer {
+                                LazyVGrid(columns: gridColumns, spacing: 20) {
+                                    ForEach(Array(store.filteredGalleryItems.prefix(isSnapshotRendering ? 9 : 240))) { item in
+                                        GalleryArtworkCard(
+                                            item: item,
+                                            image: store.loadImage(for: item),
+                                            isSelected: store.isGallerySelectionMode
+                                                ? store.selectedGalleryIDs.contains(item.id)
+                                                : (store.showGalleryInspector && store.selectedGalleryItemID == item.id),
+                                            isSelectionMode: store.isGallerySelectionMode,
+                                            language: store.language,
+                                            theme: theme,
+                                            onTap: {
+                                                if store.isGallerySelectionMode {
+                                                    store.toggleGalleryItemSelection(item.id)
+                                                } else {
+                                                    withAnimation(DS.Motion.panelSpring) {
+                                                        if store.selectedGalleryItemID == item.id && store.showGalleryInspector {
+                                                            store.showGalleryInspector = false
+                                                        } else {
+                                                            store.selectedGalleryItemID = item.id
+                                                            store.showGalleryInspector = true
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onReuse: { store.reuseInStudio(item) },
+                                            onEdit: { store.enterEditMode(with: item) },
+                                            onCopyImage: { store.copyArtwork(item) },
+                                            onCopyPrompt: { store.copyText(item.prompt, label: store.L("提示词", "prompt")) },
+                                            onSave: { store.saveArtwork(item) },
+                                            onReveal: { store.revealInFinder(item) },
+                                            onDelete: { itemPendingDelete = item }
+                                        )
+                                    }
+                                }
+                                .padding(24)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if showInspector && dockInline, let selected = store.selectedGalleryItem {
+                        Rectangle()
+                            .fill(theme.hairline)
+                            .frame(width: 1)
+
+                        galleryDetailDrawer(selected)
+                            .frame(width: 296)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+
+                if showInspector && !dockInline, let selected = store.selectedGalleryItem {
+                    HStack(spacing: 0) {
+                        Spacer()
+                        galleryDetailDrawer(selected)
+                            .frame(width: 296)
+                            .background(theme.surfaceElevated)
+                            .overlay(
+                                Rectangle().fill(theme.hairlineStrong).frame(width: 1),
+                                alignment: .leading
+                            )
+                            .shadow(color: .black.opacity(theme.isDark ? 0.45 : 0.14), radius: 24, x: -6)
+                    }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .animation(DS.Motion.panelSpring, value: showInspector)
+            .animation(DS.Motion.quickSpring, value: store.isGallerySelectionMode)
+            .background(theme.canvas)
+            .confirmationDialog(
+                store.L("确定要将此作品移至废纸篓吗？", "Move this capture to Trash?"),
+                isPresented: Binding(
+                    get: { itemPendingDelete != nil },
+                    set: { if !$0 { itemPendingDelete = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(store.L("移至废纸篓", "Move to Trash"), role: .destructive) {
+                    if let target = itemPendingDelete {
+                        store.deleteGalleryItem(target)
+                    }
+                    itemPendingDelete = nil
+                }
+                Button(store.L("取消", "Cancel"), role: .cancel) {
+                    itemPendingDelete = nil
+                }
+            } message: {
+                Text(store.L("对应的 PNG 图像与元数据将移入系统废纸篓，随时可恢复。", "The PNG image and metadata file will be moved to your macOS Trash."))
+            }
+            .confirmationDialog(
+                store.L("确定要将所选的 \(store.selectedGalleryIDs.count) 张作品移至废纸篓吗？", "Move \(store.selectedGalleryIDs.count) selected captures to Trash?"),
+                isPresented: $confirmBatchDelete,
+                titleVisibility: .visible
+            ) {
+                Button(store.L("移至废纸篓 (\(store.selectedGalleryIDs.count))", "Move \(store.selectedGalleryIDs.count) to Trash"), role: .destructive) {
+                    store.deleteSelectedGalleryItems()
+                }
+                Button(store.L("取消", "Cancel"), role: .cancel) {}
+            }
         }
     }
 
-    private func specRow(_ key: String, _ val: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
+    private var galleryHeaderToolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                gallerySearchField
+                    .frame(minWidth: 148, idealWidth: 196, maxWidth: 220)
+                modelFilterControl
+                sortOrderControl
+                Spacer(minLength: 4)
+                galleryManagementButtons
+            }
+
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    gallerySearchField
+                        .frame(maxWidth: .infinity)
+                    galleryManagementButtons
+                }
+                HStack(spacing: 10) {
+                    modelFilterControl
+                    sortOrderControl
+                    Spacer()
+                }
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 14)
+    }
+
+    private var gallerySearchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(theme.inkTertiary)
+
+            if isSnapshotRendering {
+                Text(
+                    store.gallerySearchQuery.isEmpty
+                        ? store.L("搜索提示词或种子…", "Search prompts or seeds...")
+                        : store.gallerySearchQuery
+                )
+                .font(.system(size: 12.5))
+                .foregroundStyle(store.gallerySearchQuery.isEmpty ? theme.inkTertiary : theme.inkPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                TextField(
+                    store.L("搜索提示词或种子…", "Search prompts or seeds..."),
+                    text: $store.gallerySearchQuery
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.inkPrimary)
+
+                if !store.gallerySearchQuery.isEmpty {
+                    Button {
+                        store.gallerySearchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.inkTertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .pointingHandCursor()
+                }
+            }
+        }
+        .padding(.horizontal, 11)
+        .frame(height: 33)
+        .background(theme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 9.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                .strokeBorder(theme.hairlineStrong, lineWidth: 0.8)
+        )
+    }
+
+    private var modelFilterControl: some View {
+        SlidingSegmentedControl(
+            items: [
+                .init(value: "all", title: store.L("全部", "All")),
+                .init(value: "qwen-image-2.1-turbo", title: "Qwen 2.1"),
+                .init(value: "z-image-turbo", title: "Z-Image"),
+                .init(value: "flux1-schnell-turbo", title: "FLUX.1")
+            ],
+            selection: $store.galleryModelFilter,
+            theme: theme,
+            itemPaddingH: 8.5
+        )
+    }
+
+    private var sortOrderControl: some View {
+        SlidingSegmentedControl(
+            items: GallerySortOrder.allCases.map {
+                .init(value: $0, title: $0.title(in: store.language))
+            },
+            selection: $store.gallerySortOrder,
+            theme: theme,
+            itemPaddingH: 8.5
+        )
+    }
+
+    private var galleryManagementButtons: some View {
+        HStack(spacing: 8) {
+            if !store.galleryItems.isEmpty {
+                AtelierSecondaryButton(
+                    title: store.isGallerySelectionMode
+                        ? store.L("完成", "Done")
+                        : store.L("批量管理", "Select"),
+                    symbol: store.isGallerySelectionMode ? "checkmark" : "checkmark.circle",
+                    theme: theme,
+                    isActive: store.isGallerySelectionMode
+                ) {
+                    store.toggleGallerySelectionMode()
+                }
+            }
+
+            AtelierIconButton(
+                symbol: "folder",
+                tooltip: store.L("在访达中打开输出目录", "Open Outputs Folder in Finder"),
+                theme: theme,
+                size: 33
+            ) {
+                store.openOutputsFolder()
+            }
+        }
+    }
+
+    private var batchSelectionBar: some View {
+        let allFilteredSelected = !store.filteredGalleryItems.isEmpty
+            && store.selectedGalleryIDs == Set(store.filteredGalleryItems.map(\.id))
+
+        return HStack(spacing: 12) {
+            Text(
+                store.L(
+                    "已选择 \(store.selectedGalleryIDs.count) 张作品",
+                    "\(store.selectedGalleryIDs.count) selected"
+                )
+            )
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(theme.inkPrimary)
+
+            AtelierSecondaryButton(
+                title: allFilteredSelected
+                    ? store.L("取消全选", "Deselect All")
+                    : store.L("全选当前", "Select All"),
+                theme: theme,
+                compact: true
+            ) {
+                store.selectAllFilteredGalleryItems()
+            }
+
+            Spacer()
+
+            AtelierSecondaryButton(
+                title: store.L("移至废纸篓", "Move to Trash"),
+                symbol: "trash",
+                theme: theme,
+                isDestructive: true,
+                disabled: store.selectedGalleryIDs.isEmpty,
+                compact: true
+            ) {
+                confirmBatchDelete = true
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 12)
+    }
+
+    private var emptyGalleryPlaceholder: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "photo.on.rectangle.angled")
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(theme.inkTertiary)
+            Text(
+                store.gallerySearchQuery.isEmpty && store.galleryModelFilter == "all"
+                    ? store.L("图库暂无作品", "Gallery is Empty")
+                    : store.L("没有匹配的作品", "No Matching Captures")
+            )
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(theme.inkPrimary)
+            Text(store.L("在工作台生成的作品会自动归档于此，支持参数复用与批量清理。", "Generated images are archived here automatically for parameter reuse and curation."))
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.inkSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 340)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func galleryDetailDrawer(_ item: GalleryItem) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(store.L("作品检视", "Artwork Info"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.inkPrimary)
+                Spacer()
+                AtelierIconButton(
+                    symbol: "xmark",
+                    tooltip: store.L("关闭详情", "Close"),
+                    theme: theme,
+                    size: 26
+                ) {
+                    withAnimation(DS.Motion.panelSpring) {
+                        store.showGalleryInspector = false
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 50)
+
+            Rectangle().fill(theme.hairline).frame(height: 1)
+
+            SnapshotSafeScrollContainer {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let img = store.loadImage(for: item) {
+                        Image(nsImage: img)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: 248)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(theme.hairlineStrong, lineWidth: 0.8)
+                            )
+                    }
+
+                    HStack(spacing: 8) {
+                        AtelierPrimaryButton(
+                            title: store.L("标注编辑", "Edit"),
+                            symbol: "paintbrush.pointed",
+                            theme: theme,
+                            fullWidth: true,
+                            height: 34
+                        ) {
+                            store.enterEditMode(with: item)
+                        }
+
+                        AtelierSecondaryButton(
+                            title: store.L("复用参数", "Reuse"),
+                            symbol: "arrow.uturn.backward",
+                            theme: theme,
+                            fullWidth: true
+                        ) {
+                            store.reuseInStudio(item)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        AtelierSecondaryButton(
+                            title: store.L("复制", "Copy"),
+                            symbol: "doc.on.doc",
+                            theme: theme,
+                            fullWidth: true,
+                            compact: true
+                        ) {
+                            store.copyArtwork(item)
+                        }
+
+                        AtelierSecondaryButton(
+                            title: store.L("访达", "Finder"),
+                            symbol: "folder",
+                            theme: theme,
+                            fullWidth: true,
+                            compact: true
+                        ) {
+                            store.revealInFinder(item)
+                        }
+
+                        AtelierSecondaryButton(
+                            title: store.L("删除", "Delete"),
+                            symbol: "trash",
+                            theme: theme,
+                            isDestructive: true,
+                            fullWidth: true,
+                            compact: true
+                        ) {
+                            itemPendingDelete = item
+                        }
+                    }
+
+                    Rectangle().fill(theme.hairline).frame(height: 1)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(store.L("提示词", "Prompt"))
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(theme.inkPrimary)
+                            Spacer()
+                            Button(store.L("复制文本", "Copy Text")) {
+                                store.copyText(item.prompt, label: store.L("提示词", "prompt"))
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(theme.terracotta)
+                            .pointingHandCursor()
+                        }
+
+                        Text(item.prompt)
+                            .font(.system(size: 12))
+                            .lineSpacing(3.5)
+                            .foregroundStyle(theme.inkSecondary)
+                            .textSelection(.enabled)
+                    }
+
+                    Rectangle().fill(theme.hairline).frame(height: 1)
+
+                    VStack(spacing: 8) {
+                        detailSpecRow(store.L("模型", "Model"), item.modelDisplayName)
+                        detailSpecRow(store.L("分辨率", "Size"), "\(item.width) × \(item.height)")
+                        detailSpecRow(store.L("随机种子", "Seed"), String(item.seed))
+                        detailSpecRow(store.L("生成耗时", "Total Time"), String(format: "%.2fs", item.telemetry.totalSeconds))
+                        detailSpecRow(store.L("峰值内存", "Peak RAM"), String(format: "%.2f GB", item.telemetry.peakMemoryGB))
+                    }
+                }
+                .padding(18)
+            }
+        }
+        .background(theme.rail.opacity(theme.isDark ? 0.88 : 0.55))
+    }
+
+    private func detailSpecRow(_ key: String, _ val: String) -> some View {
+        HStack {
             Text(key)
-                .font(.system(size: 10.5))
+                .font(.system(size: 12))
                 .foregroundStyle(theme.inkSecondary)
             Spacer(minLength: 8)
             Text(val)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(theme.inkPrimary)
                 .lineLimit(1)
-                .truncationMode(.middle)
         }
     }
 }
 
-// MARK: - 3. SILICON WORKSPACE (Apple Silicon Hardware Instrument)
+// MARK: - Gallery Contact-Sheet Artwork Card
+
+struct GalleryArtworkCard: View {
+    let item: GalleryItem
+    let image: NSImage?
+    let isSelected: Bool
+    let isSelectionMode: Bool
+    let language: AppLanguage
+    let theme: InstrumentTheme
+    let onTap: () -> Void
+    let onReuse: () -> Void
+    let onEdit: () -> Void
+    let onCopyImage: () -> Void
+    let onCopyPrompt: () -> Void
+    let onSave: () -> Void
+    let onReveal: () -> Void
+    let onDelete: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Button(action: onTap) {
+                VStack(alignment: .leading, spacing: 10) {
+                    GeometryReader { geo in
+                        ZStack {
+                            theme.well
+                            if let image {
+                                Image(nsImage: image)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .scaleEffect(isHovered && !isSelectionMode ? 1.025 : 1.0)
+                                    .animation(.spring(response: 0.32, dampingFraction: 0.82), value: isHovered)
+                            } else {
+                                Image(systemName: "photo")
+                                    .font(.system(size: 22, weight: .light))
+                                    .foregroundStyle(theme.inkTertiary)
+                            }
+                        }
+                    }
+                    .aspectRatio(1.0, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(.black.opacity(0.05), lineWidth: 0.5)
+                    )
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.prompt)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(theme.inkPrimary)
+                            .lineLimit(1)
+
+                        HStack(spacing: 6) {
+                            Text(shortModelName(item.modelID))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(theme.inkSecondary)
+                            if item.isEditResult {
+                                Text(language.tr("编辑", "Edit"))
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(theme.terracotta)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(theme.terracotta.opacity(0.11))
+                                    .clipShape(Capsule())
+                            }
+                            Spacer(minLength: 4)
+                            Text(String(format: "%.1fs", item.telemetry.totalSeconds))
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(theme.inkTertiary)
+                        }
+                    }
+                    .padding(.horizontal, 3)
+                }
+                .padding(9)
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(theme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(
+                            isSelected
+                                ? theme.terracotta
+                                : (isHovered ? theme.hairlineStrong : theme.hairline),
+                            lineWidth: isSelected ? 1.75 : 0.8
+                        )
+                )
+                .shadow(
+                    color: .black.opacity(isHovered ? (theme.isDark ? 0.30 : 0.07) : (theme.isDark ? 0.14 : 0.025)),
+                    radius: isHovered ? 14 : 5,
+                    y: isHovered ? 5 : 2
+                )
+            }
+            .buttonStyle(TactilePressButtonStyle(pressedScale: 0.988))
+            .pointingHandCursor()
+
+            if isSelectionMode {
+                ZStack {
+                    Circle()
+                        .fill(isSelected ? theme.terracotta : theme.surface.opacity(0.88))
+                        .frame(width: 24, height: 24)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(isSelected ? .white.opacity(0.25) : theme.hairlineStrong, lineWidth: 1)
+                        )
+                    if isSelected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .padding(16)
+                .allowsHitTesting(false)
+            } else if isHovered {
+                HStack(spacing: 4) {
+                    quickOverlayButton(
+                        symbol: "paintbrush.pointed",
+                        tooltip: language.tr("标注编辑", "Annotate & Edit"),
+                        destructive: false,
+                        action: onEdit
+                    )
+                    quickOverlayButton(
+                        symbol: "arrow.uturn.backward",
+                        tooltip: language.tr("复用参数", "Reuse in Studio"),
+                        destructive: false,
+                        action: onReuse
+                    )
+                    quickOverlayButton(
+                        symbol: "trash",
+                        tooltip: language.tr("移至废纸篓", "Move to Trash"),
+                        destructive: true,
+                        action: onDelete
+                    )
+                }
+                .padding(4)
+                .background(theme.surfaceElevated.opacity(0.94))
+                .clipShape(Capsule())
+                .overlay(Capsule().strokeBorder(theme.hairlineStrong, lineWidth: 0.75))
+                .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+                .padding(15)
+                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+        }
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.14)) {
+                isHovered = hovering
+            }
+        }
+        .contextMenu {
+            Button(language.tr("在工作台标注编辑", "Annotate & Edit in Studio"), action: onEdit)
+            Button(language.tr("在工作台复用参数", "Reuse in Studio"), action: onReuse)
+            Divider()
+            Button(language.tr("复制图像", "Copy Image"), action: onCopyImage)
+            Button(language.tr("复制提示词", "Copy Prompt"), action: onCopyPrompt)
+            Button(language.tr("导出 PNG…", "Export PNG..."), action: onSave)
+            Button(language.tr("在访达中显示", "Reveal in Finder"), action: onReveal)
+            Divider()
+            Button(language.tr("移至废纸篓", "Move to Trash"), role: .destructive, action: onDelete)
+        }
+    }
+
+    private func quickOverlayButton(
+        symbol: String,
+        tooltip: String,
+        destructive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(destructive ? theme.crimson : theme.inkPrimary)
+                .frame(width: 26, height: 26)
+                .contentShape(Circle())
+        }
+        .buttonStyle(TactilePressButtonStyle(pressedScale: 0.9))
+        .pointingHandCursor()
+        .help(tooltip)
+    }
+
+    private func shortModelName(_ id: String) -> String {
+        switch id {
+        case "qwen-image-2.1-turbo": return "Qwen 2.1"
+        case "z-image-turbo": return "Z-Image"
+        case "flux1-schnell-turbo": return "FLUX.1"
+        default: return id
+        }
+    }
+}
+
+// MARK: - 3. SILICON WORKSPACE
 
 struct SiliconView: View {
     @ObservedObject var store: EngineStore
@@ -1890,149 +3210,82 @@ struct SiliconView: View {
     private var chip: DetectedChipInfo { store.effectiveChip }
     private var profile: CalibratedChipProfile? { store.calibratedProfile }
 
+    private let metricGridColumns = [
+        GridItem(.adaptive(minimum: 148, maximum: 230), spacing: 16)
+    ]
+
     var body: some View {
         SnapshotSafeScrollContainer {
-            VStack(alignment: .leading, spacing: DS.Space.xl) {
-                heroSiliconHeader
-                unifiedMemoryCard
-                nashEquilibriumCard
+            VStack(alignment: .leading, spacing: 24) {
+                siliconHeroHeader
+                unifiedMemoryPanel
+                computePartitionPanel
             }
-            .frame(maxWidth: DS.Space.maxContentWidth, alignment: .leading)
-            .padding(.horizontal, DS.Space.pageX)
-            .padding(.vertical, DS.Space.pageY)
+            .frame(maxWidth: DS.Space.maxDocumentWidth, alignment: .leading)
+            .padding(.horizontal, DS.Space.xxl)
+            .padding(.vertical, 28)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(theme.canvas)
     }
 
-    // MARK: Hero Chip Specification Header
+    private var siliconHeroHeader: some View {
+        HStack(alignment: .bottom, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(chip.deviceName)
+                    .font(.system(size: 28, weight: .semibold))
+                    .tracking(-0.6)
+                    .foregroundStyle(theme.inkPrimary)
 
-    private var heroSiliconHeader: some View {
-        HairlineCard(theme: theme) {
-            VStack(alignment: .leading, spacing: DS.Space.lg) {
-                HStack(alignment: .center, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        SectionEyebrow(text: store.L("Apple Silicon 硬件架构", "Apple Silicon Architecture"), theme: theme)
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(chip.deviceName)
-                                .font(.system(size: 24, weight: .semibold))
-                                .tracking(-0.4)
-                                .foregroundStyle(theme.inkPrimary)
+                Text(
+                    "\(chip.architecture)  ·  \(String(format: "%.0f GB", max(chip.memoryGB, store.memory.totalGB))) \(store.L("统一内存", "Unified Memory"))  ·  \(profile?.aneFormatDisplay ?? (chip.prefersMIL ? "CoreML 9 MIL" : "NNv7 ANE"))"
+                )
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.inkSecondary)
+            }
 
-                            Text("\(chip.architecture) · \(String(format: "%.0f GB", max(chip.memoryGB, store.memory.totalGB)))")
-                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(theme.inkSecondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(theme.well)
-                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        }
+            Spacer()
 
-                        HStack(spacing: 14) {
-                            chipSpecPill(store.L("ANE 格式", "ANE Pipeline"), profile?.aneFormatDisplay ?? (chip.prefersMIL ? "CoreML 9 MIL" : "NNv7 SRAM-Chunked"))
-                            if let cal = profile {
-                                chipSpecPill(store.L("上次标定", "Calibrated"), String(format: "%.2fs", cal.calibrationSeconds))
-                            }
-                        }
-                    }
-
-                    Spacer()
-
-                    PrimaryTerracottaButton(
-                        title: store.isCalibrating ? store.L("标定中…", "Calibrating...") : store.L("芯片标定 (4s)", "Calibrate (4s)"),
-                        symbol: "dial.low",
-                        theme: theme,
-                        isBusy: store.isCalibrating
-                    ) {
-                        store.calibrateSilicon()
-                    }
+            HStack(spacing: 8) {
+                AtelierSecondaryButton(
+                    title: store.L("刷新", "Refresh"),
+                    symbol: "arrow.clockwise",
+                    theme: theme
+                ) {
+                    store.refreshAllNow()
                 }
 
-                Rectangle().fill(theme.hairline).frame(height: 1)
-
-                // 4 Borderless Capability Columns Separated by Hairlines (Zero Box-in-Box Clutter)
-                HStack(spacing: 0) {
-                    capabilityTile(
-                        title: "Metal 4 NAX",
-                        detail: chip.hasGPUNAX ? store.L("已启用张量核", "Active Tensor Ops") : store.L("SIMD GPU (M5+)", "SIMD GPU (M5+)"),
-                        active: chip.hasGPUNAX
-                    )
-                    verticalHairline
-                    capabilityTile(
-                        title: "CoreML 9 MIL",
-                        detail: chip.prefersMIL ? store.L("MIL 优先路径", "MIL Preferred") : store.L("NNv7 分块最优", "NNv7 Optimal"),
-                        active: chip.prefersMIL
-                    )
-                    verticalHairline
-                    capabilityTile(
-                        title: store.L("零拷贝 IOSurface", "Zero-Copy IOSurface"),
-                        detail: store.L("0.07 ms 跨引擎共享", "0.07 ms Handoff"),
-                        active: true
-                    )
-                    verticalHairline
-                    capabilityTile(
-                        title: store.L("双路 ANE", "Dual-ANE"),
-                        detail: chip.hasDualANE ? store.L("双集群并发", "Dual Cluster") : store.L("单 16 核 (M6+)", "16-Core (M6+)"),
-                        active: chip.hasDualANE
-                    )
+                AtelierPrimaryButton(
+                    title: store.isCalibrating
+                        ? store.L("正在标定…", "Calibrating...")
+                        : store.L("实测算力标定", "Calibrate Silicon"),
+                    symbol: "dial.medium",
+                    theme: theme,
+                    isBusy: store.isCalibrating
+                ) {
+                    store.calibrateSilicon()
                 }
             }
         }
+        .padding(.bottom, 4)
     }
 
-    private var verticalHairline: some View {
-        Rectangle()
-            .fill(theme.hairline)
-            .frame(width: 1, height: 32)
-            .padding(.horizontal, 12)
-    }
-
-    private func chipSpecPill(_ label: String, _ value: String) -> some View {
-        HStack(spacing: 5) {
-            Text(label)
-                .font(.system(size: 11))
-                .foregroundStyle(theme.inkTertiary)
-            Text(value)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(theme.inkPrimary)
-        }
-    }
-
-    private func capabilityTile(title: String, detail: String, active: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(active ? theme.sage : theme.inkTertiary.opacity(0.45))
-                    .frame(width: 6, height: 6)
-                Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(active ? theme.inkPrimary : theme.inkSecondary)
-                    .lineLimit(1)
-            }
-            Text(detail)
-                .font(.system(size: 11))
-                .foregroundStyle(theme.inkTertiary)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: Live Unified Memory Breakdown Card
-
-    private var unifiedMemoryCard: some View {
-        HairlineCard(theme: theme) {
-            VStack(alignment: .leading, spacing: DS.Space.lg) {
+    private var unifiedMemoryPanel: some View {
+        AtelierPanel(theme: theme) {
+            VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 4) {
-                        SectionEyebrow(text: store.L("统一内存 · Mach VM", "Unified Memory · Mach VM"), theme: theme)
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(store.L("统一内存实时水位", "Unified Memory"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(theme.inkPrimary)
+
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
                             Text(String(format: "%.2f GB", store.memory.usedGB))
-                                .font(.system(size: 22, weight: .semibold, design: .monospaced))
+                                .font(.system(size: 26, weight: .semibold, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(theme.inkPrimary)
-                            Text(String(format: store.L("/ %.0f GB 物理内存", "/ %.0f GB physical"), store.memory.totalGB))
-                                .font(.system(size: 12, design: .monospaced))
+                            Text(String(format: "/ %.0f GB", store.memory.totalGB))
+                                .font(.system(size: 13.5, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(theme.inkSecondary)
                         }
@@ -2040,100 +3293,90 @@ struct SiliconView: View {
 
                     Spacer()
 
-                    HStack(spacing: 8) {
-                        MicroBadge(
-                            label: store.memory.isZeroSwap
-                                ? store.L("0 Swap", "0 Swap")
-                                : String(format: store.L("交换 %.2f / %.1f GB", "Swap %.2f / %.1f GB"), store.memory.swapUsedGB, store.memory.swapTotalGB),
-                            tint: store.memory.isZeroSwap ? theme.sage : theme.ochre,
-                            theme: theme,
-                            dot: true
+                    HStack(spacing: 16) {
+                        calmStatusMetric(
+                            label: store.L("交换区", "Swap"),
+                            value: store.memory.isZeroSwap
+                                ? store.L("零交换", "0.0 GB")
+                                : String(format: "%.2f GB", store.memory.swapUsedGB),
+                            color: store.memory.isZeroSwap ? theme.sage : theme.ochre
                         )
-                        MicroBadge(
-                            label: store.L("压力：\(store.memory.pressure.title(in: store.language))", "Pressure: \(store.memory.pressure.rawValue)"),
-                            tint: theme.pressureColor(store.memory.pressure),
-                            theme: theme,
-                            dot: true
+                        calmStatusMetric(
+                            label: store.L("内存压力", "Pressure"),
+                            value: store.memory.pressure.title(in: store.language),
+                            color: theme.pressureColor(store.memory.pressure)
                         )
                     }
                 }
 
                 SegmentedMemoryTrack(memory: store.memory, theme: theme, height: 10)
 
-                // 4 Borderless Stat Columns Separated by Subtle Hairlines
-                HStack(spacing: 0) {
-                    memoryStatColumn(
-                        label: store.L("活跃内存", "Active"),
-                        gb: store.memory.activeGB,
-                        total: store.memory.totalGB,
-                        swatch: theme.slate
-                    )
-                    verticalHairline
-                    memoryStatColumn(
-                        label: store.L("联动内存", "Wired"),
-                        gb: store.memory.wiredGB,
-                        total: store.memory.totalGB,
-                        swatch: theme.ochre
-                    )
-                    verticalHairline
-                    memoryStatColumn(
-                        label: store.L("压缩内存", "Compressed"),
-                        gb: store.memory.compressedGB,
-                        total: store.memory.totalGB,
-                        swatch: theme.terracotta
-                    )
-                    verticalHairline
-                    memoryStatColumn(
-                        label: store.L("可用内存", "Available"),
-                        gb: store.memory.availableGB,
-                        total: store.memory.totalGB,
-                        swatch: theme.sage
-                    )
+                LazyVGrid(columns: metricGridColumns, alignment: .leading, spacing: 14) {
+                    memoryLegendItem(store.L("活跃内存", "Active"), gb: store.memory.activeGB, total: store.memory.totalGB, color: theme.slate)
+                    memoryLegendItem(store.L("系统联动", "Wired"), gb: store.memory.wiredGB, total: store.memory.totalGB, color: theme.ochre)
+                    memoryLegendItem(store.L("压缩页", "Compressed"), gb: store.memory.compressedGB, total: store.memory.totalGB, color: theme.terracotta)
+                    memoryLegendItem(store.L("空闲可用", "Available"), gb: store.memory.availableGB, total: store.memory.totalGB, color: theme.sage)
                 }
             }
         }
     }
 
-    private func memoryStatColumn(label: String, gb: Double, total: Double, swatch: Color) -> some View {
+    private func calmStatusMetric(label: String, value: String, color: Color) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(theme.inkTertiary)
+            HStack(spacing: 5) {
+                Circle().fill(color).frame(width: 6, height: 6)
+                Text(value)
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.inkPrimary)
+            }
+        }
+    }
+
+    private func memoryLegendItem(_ label: String, gb: Double, total: Double, color: Color) -> some View {
         let pct = total > 0 ? (gb / total) * 100.0 : 0.0
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(swatch)
-                    .frame(width: 7, height: 7)
+                Circle().fill(color).frame(width: 7, height: 7)
                 Text(label)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(theme.inkSecondary)
-                    .lineLimit(1)
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(String(format: "%.2f GB", gb))
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 15.5, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(theme.inkPrimary)
                 Text(String(format: "%.0f%%", pct))
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(theme.inkTertiary)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: GPU ↔ ANE Nash Equilibrium Visualization Card
-
-    private var nashEquilibriumCard: some View {
-        HairlineCard(theme: theme) {
-            VStack(alignment: .leading, spacing: DS.Space.lg) {
+    private var computePartitionPanel: some View {
+        AtelierPanel(theme: theme) {
+            VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .center) {
-                    SectionEyebrow(text: store.L("GPU ↔ ANE 纳什均衡切分", "GPU ↔ ANE Nash Equilibrium"), theme: theme)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(store.L("GPU 与神经网络引擎并发配比", "GPU + Neural Engine Partition"))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(theme.inkPrimary)
+                        Text(store.L("按本机实测吞吐自动平衡两个计算单元的完成时间。", "Balances matrix slices across Metal GPU and CoreML ANE so both finish together."))
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.inkSecondary)
+                    }
 
                     Spacer()
 
-                    PrecisionSegmentedControl(
+                    SlidingSegmentedControl(
                         items: [
                             .init(value: PrecisionMode.bf16, title: "BF16"),
-                            .init(value: PrecisionMode.q8, title: "INT8 / Q8")
+                            .init(value: PrecisionMode.q8, title: "INT8")
                         ],
                         selection: $store.precisionMode,
                         theme: theme,
@@ -2145,143 +3388,111 @@ struct SiliconView: View {
                 let ffnANE = profile?.ffnANEFraction(for: store.precisionMode) ?? 0.536
 
                 VStack(spacing: 14) {
-                    nashSplitMeter(
-                        title: store.L("QKV 投影切分", "QKV Projection"),
+                    partitionTrack(
+                        title: store.L("注意力 QKV 投影", "Attention QKV Projection"),
                         aneFraction: qkvANE
                     )
-                    nashSplitMeter(
-                        title: store.L("SwiGLU FFN 切分", "SwiGLU FFN"),
+                    partitionTrack(
+                        title: store.L("前馈网络 SwiGLU FFN", "Feed-Forward SwiGLU FFN"),
                         aneFraction: ffnANE
                     )
                 }
 
                 Rectangle().fill(theme.hairline).frame(height: 1)
 
-                // 5 Borderless TFLOPS Columns Separated by Subtle Hairlines
-                HStack(spacing: 0) {
-                    tflopsTile(
-                        label: "GPU BF16",
-                        value: profile.map { String(format: "%.2f", $0.gpuBF16TFLOPS) } ?? "--",
+                LazyVGrid(columns: metricGridColumns, alignment: .leading, spacing: 16) {
+                    throughputStatTile(
+                        label: "Metal GPU · BF16",
+                        value: profile.map { String(format: "%.2f", $0.gpuBF16TFLOPS) } ?? "—",
                         unit: "TFLOPS",
-                        accent: theme.slate
+                        tint: theme.slate
                     )
-                    verticalHairline
-                    tflopsTile(
-                        label: "GPU Q8",
-                        value: profile.map { String(format: "%.2f", $0.gpuQ8TFLOPS) } ?? "--",
+                    throughputStatTile(
+                        label: "Metal GPU · INT8",
+                        value: profile.map { String(format: "%.2f", $0.gpuQ8TFLOPS) } ?? "—",
                         unit: "TFLOPS",
-                        accent: theme.slate
+                        tint: theme.slate
                     )
-                    verticalHairline
-                    tflopsTile(
-                        label: "ANE QKV",
-                        value: profile.map { String(format: "%.2f", $0.aneQKVTFLOPS) } ?? "--",
+                    throughputStatTile(
+                        label: "Neural Engine · QKV",
+                        value: profile.map { String(format: "%.2f", $0.aneQKVTFLOPS) } ?? "—",
                         unit: "TFLOPS",
-                        accent: theme.ochre
+                        tint: theme.terracotta
                     )
-                    verticalHairline
-                    tflopsTile(
-                        label: "ANE FFN",
-                        value: profile.map { String(format: "%.2f", $0.aneFFNTFLOPS) } ?? "--",
+                    throughputStatTile(
+                        label: "Neural Engine · FFN",
+                        value: profile.map { String(format: "%.2f", $0.aneFFNTFLOPS) } ?? "—",
                         unit: "TFLOPS",
-                        accent: theme.ochre
-                    )
-                    verticalHairline
-                    tflopsTile(
-                        label: store.L("双路倍率", "Dual-ANE"),
-                        value: profile.map { String(format: "%.2f×", $0.dualANESpeedup) } ?? "1.00×",
-                        unit: (profile?.enable512 ?? true) ? store.L("512px ANE", "512px ANE") : store.L("512px GPU", "512px GPU"),
-                        accent: (profile?.dualANERecommended ?? false) ? theme.sage : theme.inkSecondary
+                        tint: theme.terracotta
                     )
                 }
             }
         }
     }
 
-    private func nashSplitMeter(title: String, aneFraction: Double) -> some View {
+    private func partitionTrack(title: String, aneFraction: Double) -> some View {
         let gpuFrac = max(0.05, min(0.95, 1.0 - aneFraction))
         let aneFrac = 1.0 - gpuFrac
         let gpuPct = String(format: "%.1f%%", gpuFrac * 100.0)
         let anePct = String(format: "%.1f%%", aneFrac * 100.0)
 
         return VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(theme.inkPrimary)
                 Spacer()
-                HStack(spacing: 12) {
+                HStack(spacing: 14) {
                     Text("GPU \(gpuPct)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(theme.slate)
                     Text("ANE \(anePct)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(theme.ochre)
+                        .foregroundStyle(theme.terracotta)
                 }
             }
 
             GeometryReader { geo in
-                let gap: CGFloat = 3
+                let gap: CGFloat = 4
                 let usable = max(geo.size.width - gap, 10)
                 let gpuW = usable * CGFloat(gpuFrac)
                 let aneW = usable * CGFloat(aneFrac)
 
                 HStack(spacing: gap) {
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(theme.slate)
-                        if gpuW > 96 {
-                            Text("GPU · \(gpuPct)")
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(.white.opacity(0.95))
-                                .padding(.leading, 9)
-                        }
-                    }
-                    .frame(width: gpuW)
-
-                    ZStack(alignment: .trailing) {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(theme.ochre)
-                        if aneW > 96 {
-                            Text("ANE · \(anePct)")
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(.white.opacity(0.95))
-                                .padding(.trailing, 9)
-                        }
-                    }
-                    .frame(width: aneW)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(theme.slate.opacity(theme.isDark ? 0.85 : 0.88))
+                        .frame(width: gpuW)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(theme.terracotta.opacity(theme.isDark ? 0.85 : 0.88))
+                        .frame(width: aneW)
                 }
+                .animation(DS.Motion.panelSpring, value: gpuFrac)
             }
-            .frame(height: 22)
+            .frame(height: 12)
         }
     }
 
-    private func tflopsTile(label: String, value: String, unit: String, accent: Color) -> some View {
+    private func throughputStatTile(label: String, value: String, unit: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(accent)
-                    .frame(width: 10, height: 2.5)
+            HStack(spacing: 6) {
+                Circle().fill(tint).frame(width: 6, height: 6)
                 Text(label)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(theme.inkSecondary)
                     .lineLimit(1)
             }
-
-            Text(value)
-                .font(.system(size: 20, weight: .semibold, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(theme.inkPrimary)
-
-            Text(unit)
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundStyle(theme.inkTertiary)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(value)
+                    .font(.system(size: 22, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.inkPrimary)
+                Text(unit)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(theme.inkTertiary)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -2290,7 +3501,7 @@ struct SiliconView: View {
 struct SegmentedMemoryTrack: View {
     let memory: MachMemorySnapshot
     let theme: InstrumentTheme
-    var height: CGFloat = 12
+    var height: CGFloat = 10
 
     var body: some View {
         GeometryReader { geo in
@@ -2300,371 +3511,453 @@ struct SegmentedMemoryTrack: View {
             let compW = w * CGFloat(memory.compressedFraction)
 
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: height / 3.2, style: .continuous)
+                Capsule()
                     .fill(theme.well)
 
                 HStack(spacing: 1.5) {
                     if activeW > 1 {
-                        Rectangle()
-                            .fill(theme.slate)
-                            .frame(width: activeW)
+                        Rectangle().fill(theme.slate).frame(width: activeW)
                     }
                     if wiredW > 1 {
-                        Rectangle()
-                            .fill(theme.ochre)
-                            .frame(width: wiredW)
+                        Rectangle().fill(theme.ochre).frame(width: wiredW)
                     }
                     if compW > 1 {
-                        Rectangle()
-                            .fill(theme.terracotta)
-                            .frame(width: compW)
+                        Rectangle().fill(theme.terracotta).frame(width: compW)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: height / 3.2, style: .continuous))
+                .clipShape(Capsule())
+                .animation(.spring(response: 0.4, dampingFraction: 0.88), value: memory.usedGB)
             }
         }
         .frame(height: height)
     }
 }
 
-// MARK: - 4. RUNTIME WORKSPACE
+// MARK: - 4. ENGINE / RUNTIME WORKSPACE
 
 struct RuntimeView: View {
     @ObservedObject var store: EngineStore
     let theme: InstrumentTheme
 
+    @State private var showOpenAISnippet: Bool = false
+    @State private var showMCPSnippet: Bool = false
+
     var body: some View {
         SnapshotSafeScrollContainer {
-            VStack(alignment: .leading, spacing: DS.Space.xl) {
-                engineServerCard
-                registeredModelsCard
-                integrationCardsRow
+            VStack(alignment: .leading, spacing: 24) {
+                engineHeroHeader
+                residentServicePanel
+                modelsAndDownloadsPanel
+                developerIntegrationPanel
             }
-            .frame(maxWidth: DS.Space.maxContentWidth, alignment: .leading)
-            .padding(.horizontal, DS.Space.pageX)
-            .padding(.vertical, DS.Space.pageY)
+            .frame(maxWidth: DS.Space.maxDocumentWidth, alignment: .leading)
+            .padding(.horizontal, DS.Space.xxl)
+            .padding(.vertical, 28)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(theme.canvas)
     }
 
-    // MARK: Engine Server Card
+    private var engineHeroHeader: some View {
+        HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(store.L("推理引擎与模型库", "Engine & Models"))
+                    .font(.system(size: 26, weight: .semibold))
+                    .tracking(-0.5)
+                    .foregroundStyle(theme.inkPrimary)
+                Text(store.L("管理本机常驻推理服务、下载或切换模型权重，并接入外部客户端。", "Manage the local resident engine, download model weights, and connect external tools."))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.inkSecondary)
+            }
+            Spacer()
+        }
+    }
 
-    private var engineServerCard: some View {
-        HairlineCard(theme: theme) {
-            VStack(alignment: .leading, spacing: DS.Space.md) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        SectionEyebrow(text: store.L("本地推理服务", "Local Inference Engine"), theme: theme)
-                        HStack(spacing: 10) {
-                            Text("127.0.0.1:8088")
-                                .font(.system(size: 20, weight: .semibold, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(theme.inkPrimary)
-
-                            MicroBadge(
-                                label: store.engineStateLabel,
-                                tint: store.isServerOnline ? theme.sage : theme.inkSecondary,
-                                theme: theme,
-                                dot: true
-                            )
-                        }
-                        Text(store.localizedServerDetail)
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.inkSecondary)
-                    }
-
+    private var residentServicePanel: some View {
+        AtelierPanel(theme: theme) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 16) {
+                    serviceStatusSummary
                     Spacer()
-
-                    HStack(spacing: 8) {
-                        if store.isServerOnline {
-                            SecondaryInstrumentButton(
-                                title: store.L("打开网页端", "Open Web Studio"),
-                                symbol: "arrow.up.right",
-                                theme: theme
-                            ) {
-                                store.openWebStudio()
-                            }
-
-                            SecondaryInstrumentButton(
-                                title: store.isStoppingServer ? store.L("停止中…", "Stopping...") : store.L("停止服务", "Stop Server"),
-                                symbol: "stop.fill",
-                                theme: theme,
-                                disabled: store.isStoppingServer
-                            ) {
-                                store.stopServer()
-                            }
-                        } else {
-                            PrimaryTerracottaButton(
-                                title: store.isStartingServer ? store.L("启动中…", "Starting...") : store.L("启动服务", "Start Server"),
-                                symbol: "play.fill",
-                                theme: theme,
-                                isBusy: store.isStartingServer
-                            ) {
-                                store.startServer()
-                            }
-                        }
-                    }
+                    serviceActionButtons
                 }
 
-                Rectangle().fill(theme.hairline).frame(height: 1)
-
-                HStack(spacing: 18) {
-                    runtimeMeta(store.L("项目目录", "Workspace Root"), store.repoRoot?.path ?? store.L("未识别", "Not Resolved"))
-                    Spacer()
-                    runtimeMeta(store.L("执行路径", "Executable"), store.mcpCommandPath)
+                VStack(alignment: .leading, spacing: 14) {
+                    serviceStatusSummary
+                    serviceActionButtons
                 }
             }
         }
     }
 
-    private func runtimeMeta(_ label: String, _ value: String) -> some View {
-        HStack(spacing: 6) {
-            Text(label)
-                .font(.system(size: 10.5))
-                .foregroundStyle(theme.inkTertiary)
-            Text(value)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(theme.inkSecondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+    private var serviceStatusSummary: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill((store.isServerOnline ? theme.sage : theme.inkTertiary).opacity(0.14))
+                    .frame(width: 40, height: 40)
+                Circle()
+                    .fill(store.isServerOnline ? theme.sage : theme.inkTertiary)
+                    .frame(width: 10, height: 10)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(store.engineStateLabel)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(theme.inkPrimary)
+                    Text("127.0.0.1:8088")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(theme.inkTertiary)
+                }
+                Text(store.localizedServerDetail)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.inkSecondary)
+                    .lineLimit(1)
+            }
         }
     }
 
-    // MARK: Registered Models Table Card
+    private var serviceActionButtons: some View {
+        HStack(spacing: 8) {
+            if store.isServerOnline {
+                if store.serverStatus.activeModel != nil {
+                    AtelierSecondaryButton(
+                        title: store.L("释放常驻权重", "Free Memory"),
+                        symbol: "memorychip",
+                        theme: theme,
+                        disabled: store.isMutatingModel
+                    ) {
+                        store.unloadModel()
+                    }
+                }
 
-    private var registeredModelsCard: some View {
-        HairlineCard(theme: theme) {
-            VStack(alignment: .leading, spacing: DS.Space.md) {
+                AtelierSecondaryButton(
+                    title: store.L("网页端", "Web UI"),
+                    symbol: "arrow.up.right",
+                    theme: theme
+                ) {
+                    store.openWebStudio()
+                }
+
+                AtelierSecondaryButton(
+                    title: store.isStoppingServer ? store.L("停止中…", "Stopping...") : store.L("停止引擎", "Stop"),
+                    symbol: "stop.fill",
+                    theme: theme,
+                    isDestructive: true,
+                    disabled: store.isStoppingServer
+                ) {
+                    store.stopServer()
+                }
+            } else {
+                AtelierPrimaryButton(
+                    title: store.isStartingServer ? store.L("正在启动…", "Starting...") : store.L("启动本地引擎", "Start Engine"),
+                    symbol: "play.fill",
+                    theme: theme,
+                    isBusy: store.isStartingServer
+                ) {
+                    store.startServer()
+                }
+            }
+        }
+    }
+
+    private var modelsAndDownloadsPanel: some View {
+        AtelierPanel(theme: theme, padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        SectionEyebrow(text: store.L("已注册模型", "Registered Models"), theme: theme)
-                        Text(store.L("自动扫描本地 models/、自定义目录与 ~/.cache/huggingface/hub，复用已有权重免重复下载。", "Auto-discovers local models/, custom folders, and ~/.cache/huggingface/hub without duplicate downloads."))
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.inkSecondary)
+                        Text(store.L("模型库", "Model Library"))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(theme.inkPrimary)
+                        Text(
+                            store.customModelsDir != nil
+                                ? store.L("自定义目录：\(store.customModelsDir!)", "Custom folder: \(store.customModelsDir!)")
+                                : store.L("自动复用本地 models/ 与 Hugging Face 缓存，支持断点续传下载。", "Reuses local models/ and Hugging Face cache with resumable downloads.")
+                        )
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                     }
+
                     Spacer()
-                    SecondaryInstrumentButton(
-                        title: store.L("模型目录…", "Models Folder..."),
+
+                    AtelierSecondaryButton(
+                        title: store.L("权重目录…", "Folder..."),
                         symbol: "folder",
-                        theme: theme
+                        theme: theme,
+                        compact: true
                     ) {
                         store.chooseCustomModelsFolder()
                     }
-                    if store.serverStatus.activeModel != nil && store.isServerOnline {
-                        SecondaryInstrumentButton(
-                            title: store.L("卸载并释放内存", "Unload & Free RAM"),
-                            symbol: "memorychip",
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+
+                ForEach(store.models) { model in
+                    Rectangle().fill(theme.hairline).frame(height: 1)
+                    modelRow(model)
+                }
+            }
+        }
+    }
+
+    private func modelRow(_ model: ModelRecord) -> some View {
+        let dl = store.modelDownloads[model.id]
+        let isResident = model.active && store.isServerOnline
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 14) {
+                Circle()
+                    .fill(isResident ? theme.sage : (model.downloaded ? theme.inkSecondary.opacity(0.6) : Color.clear))
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                isResident ? theme.sage : theme.inkTertiary,
+                                lineWidth: model.downloaded ? 0 : 1.25
+                            )
+                    )
+                    .frame(width: 8, height: 8)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(model.name)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(theme.inkPrimary)
+
+                        Text(model.parameters)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(theme.inkTertiary)
+                            .lineLimit(1)
+                    }
+
+                    Text(model.localizedTagline(in: store.language))
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.inkSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 12)
+
+                HStack(spacing: 12) {
+                    Text(calmModelStatusText(model, isResident: isResident, isDownloading: dl != nil))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isResident ? theme.sage : theme.inkSecondary)
+                        .lineLimit(1)
+
+                    if dl != nil {
+                        AtelierSecondaryButton(
+                            title: store.L("暂停", "Pause"),
+                            symbol: "pause.fill",
                             theme: theme,
-                            disabled: store.isMutatingModel
+                            compact: true
+                        ) {
+                            store.cancelModelDownload(model.id)
+                        }
+                    } else if !model.downloaded {
+                        AtelierSecondaryButton(
+                            title: store.L("下载权重", "Download"),
+                            symbol: "arrow.down.to.line",
+                            theme: theme,
+                            compact: true
+                        ) {
+                            store.downloadModel(model.id)
+                        }
+                    } else if isResident {
+                        AtelierSecondaryButton(
+                            title: store.L("卸载", "Unload"),
+                            theme: theme,
+                            disabled: store.isMutatingModel,
+                            compact: true
                         ) {
                             store.unloadModel()
                         }
+                    } else {
+                        AtelierSecondaryButton(
+                            title: store.L("加载", "Load"),
+                            theme: theme,
+                            disabled: !store.isServerOnline || store.isMutatingModel,
+                            compact: true
+                        ) {
+                            store.loadModel(model.id)
+                        }
                     }
                 }
+            }
 
-                if let customDir = store.customModelsDir {
-                    HStack(spacing: 8) {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(theme.inkSecondary)
-                        Text(store.L("自定义模型目录：\(customDir)", "Custom models folder: \(customDir)"))
+            if let dl {
+                VStack(alignment: .leading, spacing: 7) {
+                    ProgressTrackBar(fraction: dl.fraction, tint: theme.terracotta, theme: theme, height: 5.5)
+
+                    HStack(spacing: 10) {
+                        Text(dl.currentFile.isEmpty ? store.L("正在拉取权重分片…", "Fetching weights...") : dl.currentFile)
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(theme.inkSecondary)
+                            .foregroundStyle(theme.inkTertiary)
                             .lineLimit(1)
                             .truncationMode(.middle)
+
                         Spacer()
-                        Button(store.L("恢复默认", "Reset")) {
-                            store.clearCustomModelsFolder()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(theme.terracotta)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(theme.well)
-                    )
-                }
 
-                VStack(spacing: 0) {
-                    // Header Row
-                    HStack(spacing: 12) {
-                        Text(store.L("模型", "MODEL"))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(store.L("参数规模", "PARAMETERS"))
-                            .frame(width: 176, alignment: .leading)
-                        Text(store.L("本地状态", "DISK"))
-                            .frame(width: 100, alignment: .leading)
-                        Text(store.L("ANE 缓存", "ANE CACHE"))
-                            .frame(width: 104, alignment: .leading)
-                        Text(store.L("驻留控制", "RESIDENCY"))
-                            .frame(width: 100, alignment: .trailing)
-                    }
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .tracking(0.6)
-                    .foregroundStyle(theme.inkTertiary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(theme.well)
-
-                    ForEach(store.models) { model in
-                        Rectangle().fill(theme.hairline).frame(height: 1)
-
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(model.name)
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(theme.inkPrimary)
-                                Text(model.localizedTagline(in: store.language))
-                                    .font(.system(size: 11))
+                        HStack(spacing: 10) {
+                            if !dl.formattedBytes.isEmpty {
+                                Text(dl.formattedBytes)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .monospacedDigit()
                                     .foregroundStyle(theme.inkSecondary)
-                                    .lineLimit(1)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            Text(model.parameters)
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(theme.inkSecondary)
-                                .lineLimit(1)
-                                .frame(width: 176, alignment: .leading)
-
-                            MicroBadge(
-                                label: model.diskStatusLabel(in: store.language),
-                                tint: model.downloaded ? theme.sage : theme.inkTertiary,
-                                theme: theme,
-                                dot: model.downloaded
-                            )
-                            .help(model.modelPath ?? store.L("自动查找 models/、MLX_HET_TURBO_MODELS_DIR 与 ~/.cache/huggingface/hub", "Checks models/, MLX_HET_TURBO_MODELS_DIR, and ~/.cache/huggingface/hub"))
-                            .frame(width: 100, alignment: .leading)
-
-                            MicroBadge(
-                                label: model.aneCacheStatus.title(in: store.language),
-                                tint: aneBadgeColor(model.aneCacheStatus),
-                                theme: theme
-                            )
-                            .frame(width: 104, alignment: .leading)
-
-                            HStack {
-                                Spacer()
-                                if model.active && store.isServerOnline {
-                                    SecondaryInstrumentButton(
-                                        title: store.L("卸载", "Unload"),
-                                        theme: theme,
-                                        disabled: store.isMutatingModel
-                                    ) {
-                                        store.unloadModel()
-                                    }
-                                } else {
-                                    SecondaryInstrumentButton(
-                                        title: store.L("加载", "Load"),
-                                        theme: theme,
-                                        disabled: !model.downloaded || !store.isServerOnline || store.isMutatingModel
-                                    ) {
-                                        store.loadModel(model.id)
-                                    }
-                                }
+                            if !dl.formattedSpeed.isEmpty {
+                                Text(dl.formattedSpeed)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.inkSecondary)
                             }
-                            .frame(width: 100, alignment: .trailing)
+                            Text(String(format: "%.1f%%", dl.percent))
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(theme.terracotta)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 11)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(theme.hairline, lineWidth: 0.85)
-                )
+                .padding(.leading, 22)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 15)
+        .animation(DS.Motion.quickSpring, value: dl != nil)
     }
 
-    private func aneBadgeColor(_ status: ANECacheStatus) -> Color {
-        switch status {
-        case .mil: return theme.sage
-        case .nnv7: return theme.ochre
-        case .gpuOnly: return theme.slate
-        case .notCompiled: return theme.inkTertiary
+    private func calmModelStatusText(_ model: ModelRecord, isResident: Bool, isDownloading: Bool) -> String {
+        if isDownloading {
+            return store.L("下载中", "Downloading")
         }
+        if isResident {
+            return store.L("已常驻内存", "Resident")
+        }
+        if !model.downloaded {
+            return store.L("未下载", "Not Downloaded")
+        }
+        if model.aneCacheStatus.isReady {
+            return store.L("已就绪 · ANE 加速", "Ready · ANE")
+        }
+        return store.L("已就绪", "Ready")
     }
 
-    // MARK: Developer Integration Cards (OpenAI API + Native stdio MCP)
-
-    private var integrationCardsRow: some View {
-        HStack(alignment: .top, spacing: DS.Space.lg) {
-            HairlineCard(theme: theme) {
+    private var developerIntegrationPanel: some View {
+        AtelierPanel(theme: theme, padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
+                    HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            SectionEyebrow(text: store.L("OpenAI 兼容接口", "OpenAI Compatible API"), theme: theme)
+                            Text(store.L("OpenAI 兼容生图接口", "OpenAI Compatible Endpoint"))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(theme.inkPrimary)
                             Text(store.openAIBaseURLString)
-                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(theme.inkPrimary)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(theme.inkSecondary)
                         }
+
                         Spacer()
-                        SecondaryInstrumentButton(title: store.L("复制地址", "Copy URL"), symbol: "doc.on.doc", theme: theme) {
-                            store.copyText(store.openAIBaseURLString, label: store.L("接口地址", "OpenAI base URL"))
+
+                        AtelierSecondaryButton(
+                            title: showOpenAISnippet ? store.L("收起示例", "Hide curl") : store.L("查看示例", "Show curl"),
+                            theme: theme,
+                            compact: true
+                        ) {
+                            withAnimation(DS.Motion.quickSpring) {
+                                showOpenAISnippet.toggle()
+                            }
+                        }
+
+                        AtelierSecondaryButton(
+                            title: store.L("复制地址", "Copy URL"),
+                            symbol: "doc.on.doc",
+                            theme: theme,
+                            compact: true
+                        ) {
+                            store.copyText(store.openAIBaseURLString, label: store.L("接口地址", "API URL"))
                         }
                     }
 
-                    Text(store.openAICurlSnippet)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(theme.inkSecondary)
-                        .textSelection(.enabled)
-                        .padding(11)
-                        .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
-                        .background(theme.well)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                    HStack {
-                        Text(store.L("兼容 Open WebUI、Cherry Studio 与 LobeChat。", "Compatible with Open WebUI, Cherry Studio, and LobeChat."))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(theme.inkTertiary)
-                        Spacer()
-                        Button(store.L("复制 curl", "Copy curl")) {
-                            store.copyText(store.openAICurlSnippet, label: store.L("curl 命令", "curl snippet"))
+                    if showOpenAISnippet {
+                        codePreviewBlock(store.openAICurlSnippet) {
+                            store.copyText(store.openAICurlSnippet, label: "curl")
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(theme.terracotta)
                     }
                 }
-            }
-            .frame(maxWidth: .infinity)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
 
-            HairlineCard(theme: theme) {
+                Rectangle().fill(theme.hairline).frame(height: 1)
+
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
+                    HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            SectionEyebrow(text: store.L("原生 stdio MCP 服务", "Native stdio MCP Server"), theme: theme)
-                            Text("Claude Desktop / Cursor / Windsurf")
-                                .font(.system(size: 12.5, weight: .semibold))
+                            Text(store.L("MCP 客户端接入", "MCP Server Integration"))
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(theme.inkPrimary)
+                            Text(store.L("适用于 Claude Desktop、Cursor 与 Antigravity", "For Claude Desktop, Cursor, and Antigravity"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(theme.inkSecondary)
                         }
+
                         Spacer()
-                        SecondaryInstrumentButton(title: store.L("复制 JSON", "Copy JSON"), symbol: "doc.on.doc", theme: theme) {
-                            store.copyText(store.mcpConfigJSON, label: store.L("MCP 配置 JSON", "MCP config JSON"))
+
+                        AtelierSecondaryButton(
+                            title: showMCPSnippet ? store.L("收起配置", "Hide JSON") : store.L("查看配置", "Show JSON"),
+                            theme: theme,
+                            compact: true
+                        ) {
+                            withAnimation(DS.Motion.quickSpring) {
+                                showMCPSnippet.toggle()
+                            }
+                        }
+
+                        AtelierSecondaryButton(
+                            title: store.L("复制配置", "Copy JSON"),
+                            symbol: "doc.on.doc",
+                            theme: theme,
+                            compact: true
+                        ) {
+                            store.copyText(store.mcpConfigJSON, label: store.L("MCP 配置", "MCP JSON"))
                         }
                     }
 
-                    Text(store.mcpConfigJSON)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(theme.inkSecondary)
-                        .textSelection(.enabled)
-                        .padding(11)
-                        .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
-                        .background(theme.well)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                    Text(store.L("已自动解析本机虚拟环境可执行路径。", "Auto-resolved to your local virtual environment binary."))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(theme.inkTertiary)
+                    if showMCPSnippet {
+                        codePreviewBlock(store.mcpConfigJSON) {
+                            store.copyText(store.mcpConfigJSON, label: "JSON")
+                        }
+                    }
                 }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
             }
-            .frame(maxWidth: .infinity)
         }
+    }
+
+    private func codePreviewBlock(_ code: String, onCopy: @escaping () -> Void) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Text(code)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(theme.inkSecondary)
+                .textSelection(.enabled)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(theme.well)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(theme.hairline, lineWidth: 0.75)
+                )
+
+            Button(store.L("复制", "Copy"), action: onCopy)
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.terracotta)
+                .padding(10)
+                .pointingHandCursor()
+        }
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 }

@@ -52,60 +52,81 @@ struct MLXHetTurboDesktopApp: App {
     var body: some Scene {
         WindowGroup("MLX Het Turbo") {
             MainWindowView(store: store)
-                .frame(minWidth: 980, minHeight: 660)
+                .frame(minWidth: DS.minWindowWidth, minHeight: DS.minWindowHeight)
         }
-        .defaultSize(width: 1240, height: 800)
-        .windowToolbarStyle(.unified)
+        .defaultSize(width: 1220, height: 780)
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentMinSize)
         .commands {
-            CommandMenu(store.L("工作区", "Workspace")) {
-                ForEach(WorkspaceSection.allCases) { section in
-                    Button(section.title(in: store.language)) {
-                        store.selectedWorkspace = section
-                    }
-                    .keyboardShortcut(KeyEquivalent(Character(section.shortcutDigit)), modifiers: .command)
+            CommandGroup(replacing: .appSettings) {
+                Button(store.L("偏好设置…", "Preferences...")) {
+                    store.showPreferences = true
                 }
+                .keyboardShortcut(",", modifiers: .command)
 
-                Divider()
-
-                Menu(store.L("外观", "Appearance")) {
-                    ForEach(AppearancePreference.allCases) { pref in
-                        Button {
-                            store.appearance = pref
-                        } label: {
-                            if store.appearance == pref {
-                                Label(pref.title(in: store.language), systemImage: "checkmark")
-                            } else {
-                                Text(pref.title(in: store.language))
-                            }
-                        }
-                    }
-                }
-
-                Menu(store.L("语言 / Language", "Language / 语言")) {
-                    ForEach(AppLanguage.allCases) { lang in
-                        Button {
-                            store.language = lang
-                        } label: {
-                            if store.language == lang {
-                                Label(lang.displayName, systemImage: "checkmark")
-                            } else {
-                                Text(lang.displayName)
-                            }
-                        }
-                    }
+                Button(store.L("检查更新…", "Check for Updates...")) {
+                    store.checkForUpdates(silent: false)
                 }
             }
 
-            CommandMenu(store.L("工作台", "Studio")) {
-                Button(store.L("生成图像", "Generate Image")) {
-                    store.selectedWorkspace = .studio
-                    store.generateImage()
+            CommandMenu(store.L("工作区", "Workspace")) {
+                ForEach(WorkspaceSection.allCases) { section in
+                    Button(section.title(in: store.language)) {
+                        withAnimation(DS.Motion.tabSpring) {
+                            store.selectedWorkspace = section
+                        }
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character(section.shortcutDigit)), modifiers: .command)
+                }
+            }
+
+            CommandMenu(store.L("创作", "Create")) {
+                Button(store.studioMode == .edit ? store.L("执行编辑生成", "Run Image Edit") : store.L("生成图像", "Generate Image")) {
+                    withAnimation(DS.Motion.tabSpring) {
+                        store.selectedWorkspace = .studio
+                    }
+                    store.performPrimaryStudioAction()
                 }
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(store.isBusyGenerating || store.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!store.canTriggerPrimaryStudioAction)
 
-                Button(store.showInspector ? store.L("隐藏检查器", "Hide Inspector") : store.L("显示检查器", "Show Inspector")) {
-                    withAnimation(.easeInOut(duration: 0.16)) {
+                Button(store.studioMode == .edit ? store.L("切回文生图模式", "Switch to Create Mode") : store.L("进入标注编辑模式", "Enter Annotate & Edit Mode")) {
+                    withAnimation(DS.Motion.tabSpring) {
+                        store.selectedWorkspace = .studio
+                    }
+                    store.switchStudioMode(store.studioMode == .edit ? .create : .edit)
+                }
+                .keyboardShortcut("e", modifiers: .command)
+
+                Button(store.L("导入本地图片编辑…", "Import Image for Editing...")) {
+                    store.importEditSourceFromDisk()
+                }
+                .keyboardShortcut("o", modifiers: .command)
+
+                Divider()
+
+                Button(store.L("撤销遮罩标注", "Undo Mask Stroke")) {
+                    store.undoMask()
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(store.studioMode != .edit || !store.canUndoMask)
+
+                Button(store.L("缩小笔刷", "Decrease Brush Size")) {
+                    store.adjustBrushDiameter(delta: -8)
+                }
+                .keyboardShortcut("[", modifiers: [])
+                .disabled(store.studioMode != .edit)
+
+                Button(store.L("放大笔刷", "Increase Brush Size")) {
+                    store.adjustBrushDiameter(delta: 8)
+                }
+                .keyboardShortcut("]", modifiers: [])
+                .disabled(store.studioMode != .edit)
+
+                Divider()
+
+                Button(store.showInspector ? store.L("隐藏详情面板", "Hide Inspector") : store.L("显示详情面板", "Show Inspector")) {
+                    withAnimation(DS.Motion.panelSpring) {
                         store.showInspector.toggle()
                     }
                 }
@@ -118,7 +139,27 @@ struct MLXHetTurboDesktopApp: App {
 
                 Divider()
 
-                Button(store.L("刷新硬件遥测", "Refresh Telemetry")) {
+                Button(store.L("移至废纸篓", "Move to Trash")) {
+                    if store.selectedWorkspace == .gallery {
+                        if store.isGallerySelectionMode && !store.selectedGalleryIDs.isEmpty {
+                            store.deleteSelectedGalleryItems()
+                        } else if let selected = store.selectedGalleryItem {
+                            store.deleteGalleryItem(selected)
+                        }
+                    } else if store.selectedWorkspace == .studio, let active = store.activeStudioItem {
+                        store.deleteGalleryItem(active)
+                    }
+                }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(
+                    (store.selectedWorkspace == .gallery && store.selectedGalleryItem == nil && store.selectedGalleryIDs.isEmpty)
+                    || (store.selectedWorkspace == .studio && store.activeStudioItem == nil)
+                    || (store.selectedWorkspace != .gallery && store.selectedWorkspace != .studio)
+                )
+
+                Divider()
+
+                Button(store.L("刷新状态", "Refresh Telemetry")) {
                     store.refreshAllNow()
                 }
                 .keyboardShortcut("r", modifiers: .command)
@@ -278,6 +319,93 @@ enum SelfTestRunner {
             return false
         }
 
+        // 5. Edit API Schema & Top-Left Mask Compositor Verification
+        do {
+            let editReq = EditImageRequestBody(
+                prompt: "change the sky to golden sunset",
+                sourceImageBase64: nil,
+                sourceImageID: "test_1",
+                referenceImagesBase64: [],
+                maskImageBase64: "data:image/png;base64,iVBORw0KGgo=",
+                maskFeather: 8,
+                strength: 1.0,
+                modelID: "qwen-image-2.1-turbo",
+                presetID: "balanced",
+                width: 768,
+                height: 768,
+                seed: 42
+            )
+            let encodedReq = try JSONEncoder().encode(editReq)
+            let reqObj = try JSONSerialization.jsonObject(with: encodedReq) as? [String: Any]
+            guard (reqObj?["source_image_id"] as? String) == "test_1",
+                  (reqObj?["mask_feather"] as? Int) == 8 else {
+                fputs("[FAIL] EditImageRequestBody snake_case keys mismatch.\n", stderr)
+                return false
+            }
+
+            let autoMaskJSON = """
+            {"ok": true, "query": "jacket", "bbox": [0.1, 0.2, 0.5, 0.6], "mask_b64": "data:image/png;base64,AA==", "width": 768, "height": 768, "elapsed_s": 1.2}
+            """
+            let autoMaskResp = try decoder.decode(AutoMaskAPIResponse.self, from: Data(autoMaskJSON.utf8))
+            guard autoMaskResp.ok, autoMaskResp.bbox.count == 4, autoMaskResp.width == 768 else {
+                fputs("[FAIL] AutoMaskAPIResponse decode failed.\n", stderr)
+                return false
+            }
+
+            let enhanceJSON = """
+            {"ok": true, "original_prompt": "sunset", "rewritten_prompt": "golden hour sunset lighting", "elapsed_s": 2.1}
+            """
+            let enhanceResp = try decoder.decode(EnhancePromptAPIResponse.self, from: Data(enhanceJSON.utf8))
+            guard enhanceResp.ok, !enhanceResp.rewrittenPrompt.isEmpty else {
+                fputs("[FAIL] EnhancePromptAPIResponse decode failed.\n", stderr)
+                return false
+            }
+
+            let maskStore = EngineStore(autoStartPolling: false)
+            maskStore.appendMaskOp(
+                MaskAnnotationOp(kind: .box(rect: NormalizedRect(x: 0.1, y: 0.1, width: 0.3, height: 0.2), isEraser: false))
+            )
+            guard let cgMask = maskStore.renderCompositeMaskCGImage(width: 100, height: 100) else {
+                fputs("[FAIL] renderCompositeMaskCGImage returned nil.\n", stderr)
+                return false
+            }
+            var pixels = [UInt8](repeating: 0, count: 100 * 100)
+            guard let gCtx = CGContext(
+                data: &pixels,
+                width: 100,
+                height: 100,
+                bitsPerComponent: 8,
+                bytesPerRow: 100,
+                space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ) else {
+                fputs("[FAIL] Failed to create verification CGContext.\n", stderr)
+                return false
+            }
+            gCtx.draw(cgMask, in: CGRect(x: 0, y: 0, width: 100, height: 100))
+            // Top-left box (x: 10..40, y: 10..30) must be bright at (20, 20) and dark at bottom-right (80, 80)
+            let insideVal = pixels[20 * 100 + 20]
+            let outsideVal = pixels[80 * 100 + 80]
+            guard insideVal > 240, outsideVal < 10 else {
+                fputs("[FAIL] Mask orientation check failed: inside=\(insideVal), outside=\(outsideVal)\n", stderr)
+                return false
+            }
+            maskStore.invertMask()
+            guard let invMask = maskStore.renderCompositeMaskCGImage(width: 100, height: 100) else {
+                fputs("[FAIL] Inverted mask returned nil.\n", stderr)
+                return false
+            }
+            gCtx.draw(invMask, in: CGRect(x: 0, y: 0, width: 100, height: 100))
+            guard pixels[20 * 100 + 20] < 10, pixels[80 * 100 + 80] > 240 else {
+                fputs("[FAIL] Inverted mask pixel check failed.\n", stderr)
+                return false
+            }
+            print("[PASS] Edit API & Mask Compositor: snake_case payload, upright orientation, invert verified")
+        } catch {
+            fputs("[FAIL] Edit self-test error: \(error)\n", stderr)
+            return false
+        }
+
         print("[MLXHetTurboApp] All self-tests passed.")
         return true
     }
@@ -306,6 +434,7 @@ enum PreviewExporter {
             let workspace: WorkspaceSection
             let scheme: ColorScheme
             let preferredItemID: String?
+            let editPreview: Bool
         }
 
         let specs: [PreviewSpec] = [
@@ -313,37 +442,57 @@ enum PreviewExporter {
                 filename: "studio_light.png",
                 workspace: .studio,
                 scheme: .light,
-                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479"
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
+                editPreview: false
+            ),
+            PreviewSpec(
+                filename: "studio_edit_light.png",
+                workspace: .studio,
+                scheme: .light,
+                preferredItemID: "1796535760917_qwen-image-2.1-turbo_2026",
+                editPreview: true
+            ),
+            PreviewSpec(
+                filename: "studio_edit_dark.png",
+                workspace: .studio,
+                scheme: .dark,
+                preferredItemID: "1796535760917_qwen-image-2.1-turbo_2026",
+                editPreview: true
             ),
             PreviewSpec(
                 filename: "silicon_light.png",
                 workspace: .silicon,
                 scheme: .light,
-                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479"
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
+                editPreview: false
             ),
             PreviewSpec(
                 filename: "studio_dark.png",
                 workspace: .studio,
                 scheme: .dark,
-                preferredItemID: "1796535760917_qwen-image-2.1-turbo_2026"
+                preferredItemID: "1796535760917_qwen-image-2.1-turbo_2026",
+                editPreview: false
             ),
             PreviewSpec(
                 filename: "silicon_dark.png",
                 workspace: .silicon,
                 scheme: .dark,
-                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479"
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
+                editPreview: false
             ),
             PreviewSpec(
                 filename: "gallery_light.png",
                 workspace: .gallery,
                 scheme: .light,
-                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479"
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
+                editPreview: false
             ),
             PreviewSpec(
                 filename: "runtime_light.png",
                 workspace: .runtime,
                 scheme: .light,
-                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479"
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
+                editPreview: false
             )
         ]
 
@@ -352,7 +501,16 @@ enum PreviewExporter {
             store.configureForSnapshotPreview(preferredItemID: spec.preferredItemID)
             store.selectedWorkspace = spec.workspace
             store.appearance = (spec.scheme == .dark) ? .dark : .light
-            store.showInspector = true
+            store.showInspector = false
+            if spec.editPreview, let item = store.activeStudioItem {
+                store.enterEditMode(with: item)
+                store.editPromptText = "将光缝与水面反光调整为温暖的黄金日落色调，混凝土墙面细节与构图保持完全一致"
+                store.appendMaskOp(
+                    MaskAnnotationOp(
+                        kind: .box(rect: NormalizedRect(x: 0.44, y: 0.14, width: 0.16, height: 0.68), isEraser: false)
+                    )
+                )
+            }
 
             let view = SnapshotWindowFrame(
                 store: store,

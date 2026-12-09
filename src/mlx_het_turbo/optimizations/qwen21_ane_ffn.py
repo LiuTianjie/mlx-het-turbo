@@ -1332,6 +1332,20 @@ class Qwen21HeterogeneousRunner:
         text_kvs = cache["text_kvs"]
         img_cos = rope_cos[text_len:]
         img_sin = rope_sin[text_len:]
+        return self._run_target_step(hidden_states, timestep, text_kvs, img_cos, img_sin)
+
+    def _run_target_step(
+        self,
+        hidden_states: mx.array,
+        timestep: mx.array,
+        prefix_kvs: list[tuple[mx.array, mx.array]],
+        img_cos: mx.array,
+        img_sin: mx.array,
+    ) -> mx.array:
+        """Execute one target denoising step against cached `(K, V)` prefix (text-only or multimodal ref images)."""
+        tr = self.transformer
+        seq_len = int(hidden_states.shape[1])
+        s_ane_qkv, s_ane_ffn = self._select_slices(seq_len)
         n_layers = len(tr.transformer_blocks)
         scale = 128**-0.5
 
@@ -1342,7 +1356,7 @@ class Qwen21HeterogeneousRunner:
             h, ain, s1p, tg1, s2p, tg2, out_scale = self._head_base_fn(hidden_states, timestep)
             for i in range(n_layers):
                 qh, kh, vh = self._run_gpu_qkv(i, ain, img_cos, img_sin)
-                kt, vt = text_kvs[i]
+                kt, vt = prefix_kvs[i]
                 k_all = mx.concatenate([kt, kh], axis=2)
                 v_all = mx.concatenate([vt, vh], axis=2)
                 h, minp = sdpa_fns[i](h, qh, k_all, v_all, tg1, s2p)
@@ -1423,7 +1437,7 @@ class Qwen21HeterogeneousRunner:
                         eps=1e-6,
                         out_dtype=qh_gpu.dtype,
                     )
-                    kt, vt = text_kvs[i]
+                    kt, vt = prefix_kvs[i]
                     qh = mx.concatenate([qh_gpu, qha], axis=2)
                     k_all = mx.concatenate([kt, kh_gpu, kha], axis=2)
                     v_all = mx.concatenate([vt, vh_gpu, vha], axis=2)
@@ -1553,7 +1567,7 @@ class Qwen21HeterogeneousRunner:
             # Remaining tail layers (if active_layers < n_layers): zero-sync GPU
             for i in range(ane_layers_run, n_layers):
                 qh, kh, vh = self._run_gpu_qkv(i, ain, img_cos, img_sin)
-                kt, vt = text_kvs[i]
+                kt, vt = prefix_kvs[i]
                 h, minp = sdpa_fns[i](h, qh, mx.concatenate([kt, kh], axis=2), mx.concatenate([vt, vh], axis=2), tg1, s2p)
                 yf = ffn_fns[i](minp)
                 if i < n_layers - 1:
@@ -1569,7 +1583,7 @@ class Qwen21HeterogeneousRunner:
         self._ensure_legacy_compiled(seq_len)
         lib = self._lib
         h, xf_gpu, xf_ane_t, s1p, tg1, s2p, tg2, out_scale = self._legacy_head_fn(
-            hidden_states, timestep, text_kvs[0][0], text_kvs[0][1], img_cos, img_sin
+            hidden_states, timestep, prefix_kvs[0][0], prefix_kvs[0][1], img_cos, img_sin
         )
         mx.eval(h, xf_gpu, xf_ane_t, s1p, tg1, s2p, tg2, out_scale)
         for i in range(n_layers):
@@ -1582,13 +1596,240 @@ class Qwen21HeterogeneousRunner:
             mx.eval(yf_gpu)
             if i < n_layers - 1:
                 h, xf_gpu, xf_ane_t = self._legacy_post_fns[i](
-                    h, yf_gpu, yf_ane_mx, text_kvs[i + 1][0], text_kvs[i + 1][1], img_cos, img_sin, s1p, tg1, s2p, tg2
+                    h, yf_gpu, yf_ane_mx, prefix_kvs[i + 1][0], prefix_kvs[i + 1][1], img_cos, img_sin, s1p, tg1, s2p, tg2
                 )
                 mx.eval(h, xf_gpu, xf_ane_t)
             else:
                 out = self._legacy_tail_fn(h, yf_gpu, yf_ane_mx, tg2, out_scale)
                 mx.eval(out)
                 return out
+
+    def build_reference_prefix_cache(
+        self,
+        condition_latents: mx.array | None,
+        prompt_embeds: mx.array,
+        layout,
+    ) -> list[tuple[mx.array, mx.array]]:
+        """Build 32-layer multimodal Prefix KV-Cache `[text + ref_images]` at t=0 with GPU+ANE co-scheduling
+        and Layer-31 dead-prefix compute pruning (0 bit error)."""
+        tr = self.transformer
+        n_layers = len(tr.transformer_blocks)
+        P = int(layout.prefix_length)
+        scale = 128**-0.5
+
+        # Construct prefix hidden states ONLY over [0, P) — zero target token allocation!
+        text_h = tr.txt_in(prompt_embeds)
+        prefix_repeat = layout.repeat_indices[:P]
+        h = text_h[:, prefix_repeat]
+        if condition_latents is not None and int(condition_latents.shape[1]) > 0:
+            n_cond = int(condition_latents.shape[1])
+            cond_h = tr.img_in(condition_latents)
+            prefix_img_idx = layout.image_indices[:n_cond]
+            h[:, prefix_img_idx] = cond_h
+
+        # Uniform t=0 modulation for ALL prefix tokens (text + reference images)
+        temb0 = tr.time_text_embed(mx.zeros((1,), dtype=mx.float32), h.dtype)
+        mod1, mod2 = mx.split(tr.modulation(temb0), 2, axis=-1)
+        s1, g1 = mx.split(mod1[0][None, None, :], 2, axis=-1)
+        s2, g2 = mx.split(mod2[0][None, None, :], 2, axis=-1)
+        s1p, tg1 = 1.0 + s1, nn.tanh(g1)
+        s2p, tg2 = 1.0 + s2, nn.tanh(g2)
+
+        pref_cos = layout.rope[0][:P]
+        pref_sin = layout.rope[1][:P]
+        segments = layout.segments
+
+        def _segmented_sdpa(qh: mx.array, kh: mx.array, vh: mx.array) -> mx.array:
+            outs = []
+            for start, end, is_text in segments:
+                q_seg = qh[:, :, start:end, :]
+                k_seg = kh[:, :, :end, :]
+                v_seg = vh[:, :, :end, :]
+                outs.append(
+                    mx.fast.scaled_dot_product_attention(
+                        q_seg, k_seg, v_seg, scale=scale, mask="causal" if is_text else None
+                    )
+                )
+            return mx.concatenate(outs, axis=2)
+
+        s_ane_qkv, s_ane_ffn = self._select_slices(P)
+        use_het = (
+            s_ane_ffn > 0
+            and s_ane_qkv > 0
+            and self.ane_qkv_enabled
+            and not self.ane_out_enabled
+            and self._fast_gpu_ready
+            and self._qkv_pool is not None
+            and self._ffn_pool is not None
+        )
+
+        prefix_kvs: list[tuple[mx.array, mx.array]] = []
+        out_norm_fns = self._gpu_out_norm_fns
+        ffn_fns = self._gpu_ffn_fns
+        ain = _q21_ln_mul(h, s1p)
+
+        if not use_het:
+            mx.eval(h, ain, s1p, tg1, s2p, tg2)
+            for i in range(n_layers):
+                qh, kh, vh = self._run_gpu_qkv(i, ain, pref_cos, pref_sin)
+                k_save, v_save = mx.contiguous(kh), mx.contiguous(vh)
+                prefix_kvs.append((k_save, v_save))
+                if i == n_layers - 1:
+                    # Layer-31 dead prefix pruning: prefix post-attn & FFN are unused by target tokens!
+                    mx.eval(k_save, v_save)
+                    break
+                ao = _segmented_sdpa(qh, kh, vh)
+                h, minp = out_norm_fns[i](h, ao, tg1, s2p)
+                yf = ffn_fns[i](minp)
+                h, ain = self._post_base_fn(h, yf, tg2, s1p)
+                if (i + 1) % 2 == 0 or i == n_layers - 2:
+                    eval_list = [h, ain]
+                    for j in range(max(0, i - 1), i + 1):
+                        eval_list.extend(prefix_kvs[j])
+                    mx.eval(*eval_list)
+            return prefix_kvs
+
+        # Full GPU + ANE IOSurface concurrent Prefix Prefill (for P >= 1536, e.g., 768^2 / 1024^2 / multi-ref!)
+        s_gpu_qkv = P - s_ane_qkv
+        s_gpu_ffn = P - s_ane_ffn
+        cos_gpu, sin_gpu = pref_cos[:s_gpu_qkv], pref_sin[:s_gpu_qkv]
+        cos_ane, sin_ane = pref_cos[s_gpu_qkv:], pref_sin[s_gpu_qkv:]
+        micro_chunks = (
+            plan_micro_chunks(s_ane_ffn, self._ffn_shapes)
+            if (self._use_query_split and hasattr(self._lib, "ane_pool_submit_iosurface_ex"))
+            else (s_ane_ffn,)
+        )
+        if not micro_chunks:
+            micro_chunks = (s_ane_ffn,)
+
+        lib = self._lib
+        qkv_pool = self._qkv_pool
+        ffn_pool = self._ffn_pool
+        ane_layers_run = self.active_layers
+        lib.ane_pool_set_active_limit(qkv_pool, ane_layers_run)
+        # Layer 31 skips FFN via dead-prefix pruning, so FFN pool runs active_layers - 1 layers!
+        ffn_limit = min(ane_layers_run, n_layers - 1)
+        lib.ane_pool_set_active_limit(ffn_pool, ffn_limit)
+
+        xq_gpu = ain[:, :s_gpu_qkv, :]
+        xq_ane_t = mx.contiguous(ain[0, s_gpu_qkv:, :].T.astype(mx.float16))
+        mx.eval(h, xq_gpu, xq_ane_t, s1p, tg1, s2p, tg2)
+
+        try:
+            for i in range(ane_layers_run):
+                # 1. GPU + ANE concurrent QKV on prefix tokens
+                qh_gpu, kh_gpu, vh_gpu = self._run_gpu_qkv(i, xq_gpu, cos_gpu, sin_gpu)
+                mx.async_eval(qh_gpu, kh_gpu, vh_gpu)
+
+                xq_np = np.array(xq_ane_t, copy=False)
+                if self._submit_ane(qkv_pool, i, xq_np.ctypes.data, s_ane_qkv, True) != 0:
+                    raise RuntimeError(f"ANE prefix QKV submit failed on layer {i}")
+                qkv_ane_mx = wait_iosurface_mx(lib, qkv_pool, C_QKV, s_ane_qkv, zero_copy=True)
+                mx.eval(qh_gpu, kh_gpu, vh_gpu)
+
+                qha, kha, vha = fused_ane_qkv_rope_v(
+                    qkv_ane_mx,
+                    self._norm_q_weights[i],
+                    self._norm_k_weights[i],
+                    cos_ane,
+                    sin_ane,
+                    n_heads=32,
+                    head_dim=128,
+                    eps=1e-6,
+                    out_dtype=qh_gpu.dtype,
+                )
+                qh = mx.concatenate([qh_gpu, qha], axis=2)
+                kh = mx.contiguous(mx.concatenate([kh_gpu, kha], axis=2))
+                vh = mx.contiguous(mx.concatenate([vh_gpu, vha], axis=2))
+                prefix_kvs.append((kh, vh))
+
+                if i == n_layers - 1:
+                    # Layer-31 dead prefix compute pruning (0 bit error!)
+                    mx.eval(kh, vh)
+                    release_iosurface_pool(lib, qkv_pool)
+                    break
+
+                # 2. Segmented block-causal SDPA + out_norm -> split FFN across GPU + ANE
+                ao = _segmented_sdpa(qh, kh, vh)
+                h, minp = out_norm_fns[i](h, ao, tg1, s2p)
+                xf_gpu = minp[:, :s_gpu_ffn, :]
+                if len(micro_chunks) == 2:
+                    s_a1, s_a2 = micro_chunks
+                    xf_a1_t = mx.contiguous(minp[0, s_gpu_ffn : s_gpu_ffn + s_a1, :].T.astype(mx.float16))
+                    xf_a2_t = mx.contiguous(minp[0, s_gpu_ffn + s_a1 :, :].T.astype(mx.float16))
+                    mx.eval(h, kh, vh, xf_gpu, xf_a1_t, xf_a2_t)
+                    release_iosurface_pool(lib, qkv_pool)
+
+                    yf_gpu = ffn_fns[i](xf_gpu)
+                    mx.async_eval(yf_gpu)
+
+                    xf1_np = np.array(xf_a1_t, copy=False)
+                    if self._submit_ane(ffn_pool, i, xf1_np.ctypes.data, s_a1, False) != 0:
+                        raise RuntimeError(f"ANE prefix FFN chunk 1 failed on layer {i}")
+                    yf_a1_mx = wait_iosurface_mx(lib, ffn_pool, C_IN, s_a1, zero_copy=True)
+
+                    xf2_np = np.array(xf_a2_t, copy=False)
+                    if self._submit_ane(ffn_pool, i, xf2_np.ctypes.data, s_a2, True) != 0:
+                        raise RuntimeError(f"ANE prefix FFN chunk 2 failed on layer {i}")
+                    yf_a2_mx = wait_iosurface_mx(lib, ffn_pool, C_IN, s_a2, zero_copy=True)
+                    mx.eval(yf_gpu)
+                    yf_ane_all = mx.concatenate([yf_a1_mx, yf_a2_mx], axis=1)
+                    yf_full = mx.concatenate([yf_gpu, yf_ane_all.T[None, :, :].astype(yf_gpu.dtype)], axis=1)
+                else:
+                    xf_ane_t = mx.contiguous(minp[0, s_gpu_ffn:, :].T.astype(mx.float16))
+                    mx.eval(h, kh, vh, xf_gpu, xf_ane_t)
+                    release_iosurface_pool(lib, qkv_pool)
+
+                    yf_gpu = ffn_fns[i](xf_gpu)
+                    mx.async_eval(yf_gpu)
+
+                    xf_np = np.array(xf_ane_t, copy=False)
+                    if self._submit_ane(ffn_pool, i, xf_np.ctypes.data, s_ane_ffn, True) != 0:
+                        raise RuntimeError(f"ANE prefix FFN failed on layer {i}")
+                    yf_ane_mx = wait_iosurface_mx(lib, ffn_pool, C_IN, s_ane_ffn, zero_copy=True)
+                    mx.eval(yf_gpu)
+                    yf_full = mx.concatenate([yf_gpu, yf_ane_mx.T[None, :, :].astype(yf_gpu.dtype)], axis=1)
+
+                h, ain = self._post_base_fn(h, yf_full, tg2, s1p)
+                if i < ane_layers_run - 1:
+                    xq_gpu = ain[:, :s_gpu_qkv, :]
+                    xq_ane_t = mx.contiguous(ain[0, s_gpu_qkv:, :].T.astype(mx.float16))
+                    mx.eval(h, xq_gpu, xq_ane_t)
+                else:
+                    mx.eval(h, ain)
+                release_iosurface_pool(lib, ffn_pool)
+        finally:
+            release_iosurface_pool(lib, qkv_pool)
+            release_iosurface_pool(lib, ffn_pool)
+
+        # Any remaining tail layers on GPU
+        for i in range(ane_layers_run, n_layers):
+            qh, kh, vh = self._run_gpu_qkv(i, ain, pref_cos, pref_sin)
+            k_save, v_save = mx.contiguous(kh), mx.contiguous(vh)
+            prefix_kvs.append((k_save, v_save))
+            if i == n_layers - 1:
+                mx.eval(k_save, v_save)
+                break
+            ao = _segmented_sdpa(qh, kh, vh)
+            h, minp = out_norm_fns[i](h, ao, tg1, s2p)
+            yf = ffn_fns[i](minp)
+            h, ain = self._post_base_fn(h, yf, tg2, s1p)
+            mx.eval(h, ain, k_save, v_save)
+
+        return prefix_kvs
+
+    def forward_target(
+        self,
+        timestep: mx.array,
+        target_latents: mx.array,
+        layout,
+        prefix_kvs: list[tuple[mx.array, mx.array]],
+    ) -> mx.array:
+        """Run one target denoising step for `QwenImage21Edit` using cached multimodal `prefix_kvs`."""
+        P = int(layout.prefix_length)
+        target_cos = layout.rope[0][P:]
+        target_sin = layout.rope[1][P:]
+        return self._run_target_step(target_latents, timestep, prefix_kvs, target_cos, target_sin)
 
     def unload(self) -> None:
         self._gpu_qkv_proj_fns.clear()

@@ -71,6 +71,7 @@ SOURCES=(
   "${SCRIPT_DIR}/SystemTelemetry.swift"
   "${SCRIPT_DIR}/Models.swift"
   "${SCRIPT_DIR}/EngineStore.swift"
+  "${SCRIPT_DIR}/EditAnnotationView.swift"
   "${SCRIPT_DIR}/Views.swift"
   "${SCRIPT_DIR}/AppMain.swift"
 )

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+from email.parser import BytesParser
+from email.policy import default as email_default_policy
 import io
 import os
 import signal
@@ -12,16 +14,54 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import Image
 from pydantic import BaseModel, Field
 
 from mlx_het_turbo.engine import ResidentEngine
 
 
+def _decode_b64_image(raw: str) -> Image.Image:
+    payload = raw.strip()
+    if "," in payload and payload[:64].lower().startswith("data:"):
+        payload = payload.split(",", 1)[1]
+    data = base64.b64decode(payload)
+    with Image.open(io.BytesIO(data)) as im:
+        return im.copy()
+
+
+def _parse_multipart_stdlib(content_type: str, body: bytes) -> tuple[dict[str, str], dict[str, list[bytes]]]:
+    """Parse multipart/form-data with Python stdlib (no python-multipart dependency required)."""
+    header = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8")
+    msg = BytesParser(policy=email_default_policy).parsebytes(header + body)
+    fields: dict[str, str] = {}
+    files: dict[str, list[bytes]] = {}
+    if not msg.is_multipart():
+        return fields, files
+    for part in msg.iter_parts():
+        disp = part.get_content_disposition()
+        if disp != "form-data":
+            continue
+        name = part.get_param("name", header="content-disposition")
+        if not name:
+            continue
+        filename = part.get_filename()
+        payload = part.get_payload(decode=True) or b""
+        if filename is not None:
+            files.setdefault(name, []).append(payload)
+        else:
+            fields[name] = payload.decode("utf-8", errors="replace")
+    return fields, files
+
+
 class LoadModelRequest(BaseModel):
     model_id: str
+
+
+class BatchDeleteGalleryRequest(BaseModel):
+    ids: list[str] = Field(default_factory=list, max_length=500)
 
 
 class GenerateRequest(BaseModel):
@@ -40,6 +80,41 @@ class OpenAIImageRequest(BaseModel):
     size: str = "768x768"
     quality: str = "balanced"
     response_format: Literal["b64_json", "url"] = "b64_json"
+
+
+class EditRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=4000)
+    source_image_b64: str | None = None
+    source_image_id: str | None = None
+    reference_images_b64: list[str] = Field(default_factory=list, max_length=9)
+    mask_image_b64: str | None = None
+    auto_mask: str | None = Field(default=None, max_length=256)
+    mask_feather: int = Field(default=8, ge=0, le=64)
+    strength: float = Field(default=1.0, gt=0.0, le=1.0)
+    enhance_prompt: bool = False
+    model_id: str | None = None
+    preset_id: str | None = None
+    width: int | None = Field(default=None, ge=256, le=1536)
+    height: int | None = Field(default=None, ge=256, le=1536)
+    seed: int | None = Field(default=None, ge=-1)
+
+
+class AutoMaskRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=256)
+    source_image_b64: str | None = None
+    source_image_id: str | None = None
+    model_id: str | None = None
+    width: int | None = Field(default=None, ge=256, le=1536)
+    height: int | None = Field(default=None, ge=256, le=1536)
+
+
+class EnhancePromptRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=4000)
+    source_image_b64: str | None = None
+    source_image_id: str | None = None
+    reference_images_b64: list[str] = Field(default_factory=list, max_length=9)
+    mask_image_b64: str | None = None
+    model_id: str | None = None
 
 
 def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-turbo") -> FastAPI:
@@ -145,9 +220,102 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
                 detail={"message": f"{type(exc).__name__}: {exc}", "traceback": engine._last_traceback},
             ) from exc
 
+    def _resolve_source_image(source_b64: str | None, source_id: str | None) -> Image.Image:
+        if source_b64:
+            return _decode_b64_image(source_b64)
+        if source_id:
+            return engine.load_gallery_image(source_id)
+        raise ValueError("Provide either `source_image_b64` or `source_image_id`.")
+
+    @app.post("/api/edit")
+    def edit_image(req: EditRequest):
+        try:
+            source = _resolve_source_image(req.source_image_b64, req.source_image_id)
+            images = [source] + [_decode_b64_image(b) for b in req.reference_images_b64]
+            mask = _decode_b64_image(req.mask_image_b64) if req.mask_image_b64 else None
+            return engine.edit(
+                prompt=req.prompt,
+                images=images,
+                model_id=req.model_id,
+                mask_image=mask,
+                auto_mask=req.auto_mask,
+                mask_feather=req.mask_feather,
+                strength=req.strength,
+                width=req.width,
+                height=req.height,
+                preset_id=req.preset_id,
+                seed=req.seed,
+                enhance_prompt=req.enhance_prompt,
+                source_image_id=req.source_image_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail={"message": f"{type(exc).__name__}: {exc}", "traceback": engine._last_traceback},
+            ) from exc
+
+    @app.post("/api/auto-mask")
+    def auto_mask(req: AutoMaskRequest):
+        try:
+            source = _resolve_source_image(req.source_image_b64, req.source_image_id)
+            return engine.auto_mask(
+                image=source,
+                query=req.query,
+                model_id=req.model_id,
+                width=req.width,
+                height=req.height,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail={"message": f"{type(exc).__name__}: {exc}", "traceback": engine._last_traceback},
+            ) from exc
+
+    @app.post("/api/enhance-prompt")
+    def enhance_prompt(req: EnhancePromptRequest):
+        try:
+            source = _resolve_source_image(req.source_image_b64, req.source_image_id)
+            images = [source] + [_decode_b64_image(b) for b in req.reference_images_b64]
+            mask = _decode_b64_image(req.mask_image_b64) if req.mask_image_b64 else None
+            return engine.enhance_prompt(prompt=req.prompt, images=images, model_id=req.model_id, mask_image=mask)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail={"message": f"{type(exc).__name__}: {exc}", "traceback": engine._last_traceback},
+            ) from exc
+
     @app.get("/api/gallery")
-    async def gallery(limit: int = 30):
+    async def gallery(limit: int = 120):
         return {"items": engine.list_gallery(limit=limit)}
+
+    @app.delete("/api/gallery/{item_id}")
+    def delete_gallery_item(item_id: str):
+        try:
+            deleted = engine.delete_gallery_item(item_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Gallery item not found: {item_id}")
+        return {"ok": True, "id": item_id}
+
+    @app.post("/api/gallery/delete")
+    def batch_delete_gallery(req: BatchDeleteGalleryRequest):
+        try:
+            return engine.delete_gallery_items(req.ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/v1/models")
     async def openai_list_models():
@@ -193,6 +361,91 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
             else:
                 raw = (engine.outputs_root / rec["filename"]).read_bytes()
                 data.append({"b64_json": base64.b64encode(raw).decode("ascii"), "revised_prompt": req.prompt})
+
+        return {"created": int(time.time()), "data": data}
+
+    @app.post("/v1/images/edits")
+    async def openai_images_edits(request: Request):
+        """OpenAI-compatible image edit endpoint supporting both multipart/form-data and JSON."""
+        ct = request.headers.get("content-type", "")
+        images: list[Image.Image] = []
+        mask: Image.Image | None = None
+        if ct.lower().startswith("multipart/form-data"):
+            body = await request.body()
+            fields, files = _parse_multipart_stdlib(ct, body)
+            prompt = fields.get("prompt", "").strip()
+            model_id = fields.get("model", "qwen-image-2.1-turbo").strip() or "qwen-image-2.1-turbo"
+            size = fields.get("size", "")
+            quality = fields.get("quality", "exact")
+            response_format = fields.get("response_format", "b64_json")
+            n = max(1, min(4, int(fields.get("n", "1") or "1")))
+            strength = float(fields.get("strength", "1.0") or "1.0")
+            auto_mask_q = fields.get("auto_mask") or None
+            img_blobs = files.get("image") or files.get("image[]") or []
+            for blob in img_blobs:
+                with Image.open(io.BytesIO(blob)) as im:
+                    images.append(im.copy())
+            if files.get("mask"):
+                with Image.open(io.BytesIO(files["mask"][0])) as m_im:
+                    # OpenAI mask convention: transparent alpha (0) means repaint; grayscale white (255) also supported.
+                    if m_im.mode in ("RGBA", "LA") and m_im.getextrema()[-1][0] < 255:
+                        alpha = m_im.getchannel("A")
+                        mask = Image.eval(alpha, lambda a: 255 - a)
+                    else:
+                        mask = m_im.convert("L").copy()
+        else:
+            payload = await request.json()
+            prompt = str(payload.get("prompt", "")).strip()
+            model_id = str(payload.get("model", "qwen-image-2.1-turbo")).strip() or "qwen-image-2.1-turbo"
+            size = str(payload.get("size", ""))
+            quality = str(payload.get("quality", "exact"))
+            response_format = str(payload.get("response_format", "b64_json"))
+            n = max(1, min(4, int(payload.get("n", 1))))
+            strength = float(payload.get("strength", 1.0))
+            auto_mask_q = payload.get("auto_mask") or None
+            raw_imgs = payload.get("images") or ([payload["image"]] if payload.get("image") else [])
+            images = [_decode_b64_image(s) for s in raw_imgs]
+            if payload.get("mask"):
+                mask = _decode_b64_image(payload["mask"])
+
+        if not prompt:
+            raise HTTPException(status_code=400, detail="Missing required `prompt` field.")
+        if not images:
+            raise HTTPException(status_code=400, detail="Missing required `image` field.")
+
+        width: int | None = None
+        height: int | None = None
+        if size and "x" in size.lower():
+            try:
+                w_str, h_str = size.lower().split("x", 1)
+                width, height = int(w_str), int(h_str)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid size format: {size}") from exc
+
+        preset_map = {"low": "fast", "standard": "balanced", "hd": "exact", "fast": "fast", "balanced": "balanced", "exact": "exact"}
+        preset_id = preset_map.get(quality.lower(), "exact")
+
+        data = []
+        for _ in range(n):
+            rec = engine.edit(
+                prompt=prompt,
+                images=images,
+                model_id=model_id,
+                mask_image=mask,
+                auto_mask=auto_mask_q,
+                strength=strength,
+                width=width,
+                height=height,
+                preset_id=preset_id,
+            )
+            if response_format == "url":
+                data.append({"url": rec["url"], "revised_prompt": rec.get("rewritten_prompt") or prompt})
+            else:
+                raw = (engine.outputs_root / rec["filename"]).read_bytes()
+                data.append({
+                    "b64_json": base64.b64encode(raw).decode("ascii"),
+                    "revised_prompt": rec.get("rewritten_prompt") or prompt,
+                })
 
         return {"created": int(time.time()), "data": data}
 

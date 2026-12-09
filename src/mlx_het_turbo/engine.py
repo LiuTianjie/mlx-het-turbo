@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import atexit
+import base64
 import concurrent.futures
 import gc
+import io
 import json
 import secrets
 import shutil
@@ -15,6 +17,8 @@ import traceback
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, TypeVar
+
+from PIL import Image
 
 from mlx_het_turbo.adapters import ADAPTER_REGISTRY, MODEL_SPECS, BaseImageAdapter, GenerationResult
 from mlx_het_turbo.adapters.base import resolve_model_dir
@@ -98,6 +102,7 @@ class ResidentEngine:
                 "default_preset": spec.default_preset,
                 "presets": [asdict(p) for p in spec.presets],
                 "optimizations": list(spec.optimizations),
+                "capabilities": list(spec.capabilities),
             })
         return items
 
@@ -292,7 +297,273 @@ class ResidentEngine:
                 traceback.print_exc()
                 raise
 
-    def _persist_result(self, result: GenerationResult) -> dict[str, Any]:
+    def _resolve_edit_model_id(self, requested: str | None) -> str:
+        if requested:
+            if requested not in ADAPTER_REGISTRY:
+                raise ValueError(f"Unknown model_id: {requested}")
+            if "edit" not in ADAPTER_REGISTRY[requested].spec.capabilities:
+                raise ValueError(f"Model `{requested}` does not support native image editing.")
+            return requested
+        if (
+            self._active_model_id is not None
+            and self._active_model_id in ADAPTER_REGISTRY
+            and "edit" in ADAPTER_REGISTRY[self._active_model_id].spec.capabilities
+        ):
+            return self._active_model_id
+        for spec in MODEL_SPECS:
+            if "edit" in spec.capabilities and self.is_model_downloaded(spec.id):
+                return spec.id
+        raise RuntimeError("No downloaded edit-capable models found under models/.")
+
+    def load_gallery_image(self, item_id: str) -> Image.Image:
+        if not self._is_safe_gallery_id(item_id):
+            raise ValueError(f"Invalid gallery item id: {item_id!r}")
+        outputs_resolved = self.outputs_root.resolve()
+        meta_path = (self.outputs_root / f"{item_id}.json").resolve()
+        png_path = (self.outputs_root / f"{item_id}.png").resolve()
+        if meta_path.parent != outputs_resolved or png_path.parent != outputs_resolved:
+            raise ValueError(f"Invalid gallery item path: {item_id!r}")
+        target = png_path
+        if meta_path.is_file():
+            try:
+                rec = json.loads(meta_path.read_text(encoding="utf-8"))
+                fname = str(rec.get("filename") or "").strip()
+                if fname and "/" not in fname and "\\" not in fname and ".." not in fname:
+                    cand = (self.outputs_root / fname).resolve()
+                    if cand.parent == outputs_resolved and cand.is_file():
+                        target = cand
+            except Exception:
+                pass
+        if not target.is_file():
+            raise FileNotFoundError(f"Gallery image not found: {item_id}")
+        with Image.open(target) as im:
+            return im.copy()
+
+    def edit(
+        self,
+        prompt: str,
+        images: list[Image.Image],
+        model_id: str | None = None,
+        mask_image: Image.Image | None = None,
+        auto_mask: str | None = None,
+        mask_feather: int = 8,
+        strength: float = 1.0,
+        width: int | None = None,
+        height: int | None = None,
+        preset_id: str | None = None,
+        seed: int | None = None,
+        enhance_prompt: bool = False,
+        source_image_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._run_on_worker(
+            self._edit_impl,
+            prompt=prompt,
+            images=images,
+            model_id=model_id,
+            mask_image=mask_image,
+            auto_mask=auto_mask,
+            mask_feather=mask_feather,
+            strength=strength,
+            width=width,
+            height=height,
+            preset_id=preset_id,
+            seed=seed,
+            enhance_prompt=enhance_prompt,
+            source_image_id=source_image_id,
+        )
+
+    def _edit_impl(
+        self,
+        prompt: str,
+        images: list[Image.Image],
+        model_id: str | None = None,
+        mask_image: Image.Image | None = None,
+        auto_mask: str | None = None,
+        mask_feather: int = 8,
+        strength: float = 1.0,
+        width: int | None = None,
+        height: int | None = None,
+        preset_id: str | None = None,
+        seed: int | None = None,
+        enhance_prompt: bool = False,
+        source_image_id: str | None = None,
+    ) -> dict[str, Any]:
+        target_model = self._resolve_edit_model_id(model_id)
+        if target_model != self._active_model_id or self._adapter is None:
+            self.load_model(target_model)
+
+        with self._lock:
+            assert self._adapter is not None
+            spec = self._adapter.spec
+            actual_seed = seed if seed is not None and seed >= 0 else secrets.randbelow(2**31 - 1)
+
+            self._last_error = None
+            self._last_traceback = None
+            self._op_started_at = time.perf_counter()
+            self._state = "generating"
+            self._status_detail = f"Editing image with {spec.name}..."
+            self._progress = {"step": 0, "total": 0, "stage": "Encoding prompt & reference images", "percent": 5}
+
+            def _on_step(step: int, total: int, stage: str) -> None:
+                if "Rewriting" in stage or "Locating" in stage:
+                    pct = 6
+                elif "Encoding prompt" in stage:
+                    pct = 12
+                elif "reference latents" in stage:
+                    pct = 18
+                elif "Prefix KV" in stage:
+                    pct = 26
+                elif "Decoding VAE" in stage:
+                    pct = 93
+                elif total > 0:
+                    pct = min(91, 28 + int(((step + 0.5) / total) * 63))
+                else:
+                    pct = 15
+                self._progress = {"step": step, "total": total, "stage": stage, "percent": pct}
+                self._status_detail = stage
+
+            try:
+                result: GenerationResult = self._adapter.edit(
+                    prompt=prompt,
+                    images=images,
+                    seed=actual_seed,
+                    width=width,
+                    height=height,
+                    preset_id=preset_id,
+                    mask_image=mask_image,
+                    auto_mask=auto_mask,
+                    mask_feather=mask_feather,
+                    strength=strength,
+                    enhance_prompt=enhance_prompt,
+                    progress_cb=_on_step,
+                )
+                record = self._persist_result(result, source_image_id=source_image_id)
+                self._state = "ready"
+                self._op_started_at = None
+                self._status_detail = f"Edit completed in {result.telemetry.total_s:.2f}s"
+                self._progress = {
+                    "step": result.telemetry.total_steps,
+                    "total": result.telemetry.total_steps,
+                    "stage": "Done",
+                    "percent": 100,
+                }
+                return record
+            except Exception as exc:
+                self._state = "error"
+                self._op_started_at = None
+                self._last_error = f"{type(exc).__name__}: {exc}"
+                self._last_traceback = traceback.format_exc()
+                self._status_detail = f"Edit failed: {self._last_error}"
+                traceback.print_exc()
+                raise
+
+    def auto_mask(
+        self,
+        image: Image.Image,
+        query: str,
+        model_id: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+    ) -> dict[str, Any]:
+        return self._run_on_worker(
+            self._auto_mask_impl,
+            image=image,
+            query=query,
+            model_id=model_id,
+            width=width,
+            height=height,
+        )
+
+    def _auto_mask_impl(
+        self,
+        image: Image.Image,
+        query: str,
+        model_id: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+    ) -> dict[str, Any]:
+        target_model = self._resolve_edit_model_id(model_id)
+        if target_model != self._active_model_id or self._adapter is None:
+            self.load_model(target_model)
+
+        with self._lock:
+            assert self._adapter is not None
+            self._last_error = None
+            self._last_traceback = None
+            self._op_started_at = time.perf_counter()
+            self._state = "generating"
+            self._status_detail = f"Locating '{query}' with Qwen3-VL..."
+            self._progress = {"step": 0, "total": 1, "stage": f"Locating '{query}' with Qwen3-VL", "percent": 35}
+            try:
+                mask_img, bbox = self._adapter.auto_mask(image=image, query=query, width=width, height=height)
+                buf = io.BytesIO()
+                mask_img.save(buf, format="PNG")
+                b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+                elapsed = round(time.perf_counter() - (self._op_started_at or time.perf_counter()), 3)
+                self._state = "ready"
+                self._op_started_at = None
+                self._status_detail = f"Located '{query}' in {elapsed:.2f}s"
+                self._progress = {"step": 1, "total": 1, "stage": "Done", "percent": 100}
+                return {
+                    "ok": True,
+                    "query": query,
+                    "bbox": [round(float(v), 4) for v in bbox],
+                    "mask_b64": f"data:image/png;base64,{b64}",
+                    "width": mask_img.width,
+                    "height": mask_img.height,
+                    "elapsed_s": elapsed,
+                }
+            except Exception as exc:
+                self._state = "error"
+                self._op_started_at = None
+                self._last_error = f"{type(exc).__name__}: {exc}"
+                self._last_traceback = traceback.format_exc()
+                self._status_detail = f"Auto-mask failed: {self._last_error}"
+                traceback.print_exc()
+                raise
+
+    def enhance_prompt(
+        self,
+        prompt: str,
+        images: list[Image.Image],
+        model_id: str | None = None,
+        mask_image: Image.Image | None = None,
+    ) -> dict[str, Any]:
+        return self._run_on_worker(
+            self._enhance_prompt_impl,
+            prompt=prompt,
+            images=images,
+            model_id=model_id,
+            mask_image=mask_image,
+        )
+
+    def _enhance_prompt_impl(
+        self,
+        prompt: str,
+        images: list[Image.Image],
+        model_id: str | None = None,
+        mask_image: Image.Image | None = None,
+    ) -> dict[str, Any]:
+        target_model = self._resolve_edit_model_id(model_id)
+        if target_model != self._active_model_id or self._adapter is None:
+            self.load_model(target_model)
+
+        with self._lock:
+            assert self._adapter is not None
+            t0 = time.perf_counter()
+            rewritten = self._adapter.enhance_prompt(prompt=prompt, images=images, mask_image=mask_image)
+            return {
+                "ok": True,
+                "original_prompt": prompt,
+                "rewritten_prompt": rewritten,
+                "elapsed_s": round(time.perf_counter() - t0, 3),
+            }
+
+    def _persist_result(
+        self,
+        result: GenerationResult,
+        source_image_id: str | None = None,
+    ) -> dict[str, Any]:
         ts = int(time.time() * 1000)
         image_id = f"{ts}_{result.model_id}_{result.seed}"
         filename = f"{image_id}.png"
@@ -300,7 +571,7 @@ class ResidentEngine:
         meta_path = self.outputs_root / f"{image_id}.json"
 
         result.image.save(image_path)
-        record = {
+        record: dict[str, Any] = {
             "id": image_id,
             "filename": filename,
             "url": f"/outputs/{filename}",
@@ -311,8 +582,19 @@ class ResidentEngine:
             "width": result.width,
             "height": result.height,
             "seed": result.seed,
+            "mode": result.mode,
             "telemetry": asdict(result.telemetry),
         }
+        if source_image_id:
+            record["source_image_id"] = source_image_id
+        if result.mask_used:
+            record["mask_used"] = True
+        if result.strength < 1.0:
+            record["strength"] = round(float(result.strength), 3)
+        if result.rewritten_prompt:
+            record["rewritten_prompt"] = result.rewritten_prompt
+        if result.auto_mask_bbox is not None:
+            record["auto_mask_bbox"] = [round(float(v), 4) for v in result.auto_mask_bbox]
         meta_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         return record
 
@@ -361,12 +643,179 @@ class ResidentEngine:
                     pass
             release_memory()
 
-    def list_gallery(self, limit: int = 30) -> list[dict[str, Any]]:
+    def list_gallery(self, limit: int = 120) -> list[dict[str, Any]]:
         metas = sorted(self.outputs_root.glob("*.json"), reverse=True)[:limit]
         items = []
         for path in metas:
             try:
-                items.append(json.loads(path.read_text(encoding="utf-8")))
+                rec = json.loads(path.read_text(encoding="utf-8"))
+                filename = rec.get("filename") or f"{path.stem}.png"
+                if (self.outputs_root / filename).is_file():
+                    items.append(rec)
             except Exception:
                 continue
         return items
+
+    @staticmethod
+    def _is_safe_gallery_id(item_id: str) -> bool:
+        cleaned = item_id.strip()
+        if not cleaned or cleaned in {".", ".."}:
+            return False
+        if "/" in cleaned or "\\" in cleaned or ".." in cleaned or "\x00" in cleaned:
+            return False
+        return True
+
+    def delete_gallery_item(self, item_id: str) -> bool:
+        if not self._is_safe_gallery_id(item_id):
+            raise ValueError(f"Invalid gallery item id: {item_id!r}")
+
+        outputs_resolved = self.outputs_root.resolve()
+        meta_path = (self.outputs_root / f"{item_id}.json").resolve()
+        png_path = (self.outputs_root / f"{item_id}.png").resolve()
+        if meta_path.parent != outputs_resolved or png_path.parent != outputs_resolved:
+            raise ValueError(f"Invalid gallery item path: {item_id!r}")
+
+        referenced_png: Path | None = None
+        if meta_path.is_file():
+            try:
+                rec = json.loads(meta_path.read_text(encoding="utf-8"))
+                fname = str(rec.get("filename") or "").strip()
+                if fname and "/" not in fname and "\\" not in fname and ".." not in fname:
+                    cand = (self.outputs_root / fname).resolve()
+                    if cand.parent == outputs_resolved:
+                        referenced_png = cand
+            except Exception:
+                pass
+
+        removed_any = False
+        for target in (meta_path, png_path, referenced_png):
+            if target is not None and target.is_file():
+                target.unlink(missing_ok=True)
+                removed_any = True
+        return removed_any
+
+    def delete_gallery_items(self, item_ids: list[str]) -> dict[str, Any]:
+        deleted: list[str] = []
+        for raw_id in item_ids:
+            if self.delete_gallery_item(raw_id):
+                deleted.append(raw_id)
+        return {"ok": True, "deleted": deleted, "count": len(deleted)}
+
+
+def download_model_with_progress(
+    model_id: str,
+    models_root: Path,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+) -> Path:
+    """Download model weights from Hugging Face Hub with byte-level streaming progress."""
+    from huggingface_hub import HfApi, hf_hub_download, snapshot_download, try_to_load_from_cache
+    from tqdm.auto import tqdm
+
+    adapter_cls = ADAPTER_REGISTRY.get(model_id)
+    if adapter_cls is None:
+        raise ValueError(f"Unknown model_id: {model_id}")
+
+    spec = adapter_cls.spec
+    existing, _source = resolve_model_dir(spec, models_root)
+    if existing is not None:
+        if progress_cb is not None:
+            progress_cb({
+                "event": "progress",
+                "model_id": model_id,
+                "percent": 100.0,
+                "downloaded_bytes": 1,
+                "total_bytes": 1,
+                "speed_mbps": 0.0,
+                "current_file": existing.name,
+                "files_done": 1,
+                "files_total": 1,
+            })
+        return existing
+
+    api = HfApi()
+    info = api.model_info(spec.hf_repo, files_metadata=True)
+    siblings = [
+        s for s in (info.siblings or [])
+        if s.rfilename and not s.rfilename.startswith(".git")
+    ]
+    if not siblings:
+        path_str = snapshot_download(repo_id=spec.hf_repo)
+        return Path(path_str)
+
+    total_bytes = sum(int(getattr(s, "size", 0) or 0) for s in siblings)
+    completed_bytes = 0
+    started_at = time.perf_counter()
+    last_emit = 0.0
+    total_files = len(siblings)
+
+    def _emit(current_in_file: int, filename: str, files_done: int, force: bool = False) -> None:
+        nonlocal last_emit
+        if progress_cb is None:
+            return
+        now = time.perf_counter()
+        if not force and (now - last_emit) < 0.12:
+            return
+        last_emit = now
+        done_bytes = min(max(completed_bytes + current_in_file, 0), max(total_bytes, 1))
+        pct = (done_bytes / total_bytes * 100.0) if total_bytes > 0 else (files_done / max(total_files, 1) * 100.0)
+        elapsed = max(now - started_at, 1e-3)
+        speed_mbps = (done_bytes / (1024.0 * 1024.0)) / elapsed
+        progress_cb({
+            "event": "progress",
+            "model_id": model_id,
+            "percent": round(min(max(pct, 0.0), 100.0), 1),
+            "downloaded_bytes": int(done_bytes),
+            "total_bytes": int(total_bytes),
+            "speed_mbps": round(max(speed_mbps, 0.0), 2),
+            "current_file": filename,
+            "files_done": files_done,
+            "files_total": total_files,
+        })
+
+    _emit(0, siblings[0].rfilename, 0, force=True)
+
+    revision = info.sha or "main"
+    last_downloaded_path: Path | None = None
+
+    for idx, sibling in enumerate(siblings):
+        fname = sibling.rfilename
+        fsize = int(getattr(sibling, "size", 0) or 0)
+        cached = try_to_load_from_cache(repo_id=spec.hf_repo, filename=fname, revision=revision)
+        if isinstance(cached, str) and Path(cached).is_file():
+            completed_bytes += fsize
+            last_downloaded_path = Path(cached)
+            _emit(0, fname, idx + 1, force=(idx == total_files - 1))
+            continue
+
+        file_tracker = {"n": 0}
+
+        class _ByteProgressTqdm(tqdm):  # type: ignore[misc]
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                kwargs["disable"] = False
+                kwargs.setdefault("file", io.StringIO())
+                super().__init__(*args, **kwargs)
+
+            def update(self, n: int | float = 1) -> bool | None:
+                res = super().update(n)
+                file_tracker["n"] = int(self.n)
+                _emit(file_tracker["n"], fname, idx, force=False)
+                return res
+
+        import io
+
+        local_file = hf_hub_download(
+            repo_id=spec.hf_repo,
+            filename=fname,
+            revision=revision,
+            tqdm_class=_ByteProgressTqdm,
+        )
+        last_downloaded_path = Path(local_file)
+        completed_bytes += max(fsize, file_tracker["n"])
+        _emit(0, fname, idx + 1, force=True)
+
+    resolved, _ = resolve_model_dir(spec, models_root)
+    if resolved is not None:
+        return resolved
+    if last_downloaded_path is not None:
+        return last_downloaded_path.parent
+    return Path(snapshot_download(repo_id=spec.hf_repo, local_files_only=True))

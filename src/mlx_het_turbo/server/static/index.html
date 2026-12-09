@@ -654,6 +654,244 @@
       display: block;
     }
 
+    .mode-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 3px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+
+    .mode-tab {
+      border: none;
+      border-radius: 4px;
+      padding: 7px 10px;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 140ms ease;
+    }
+
+    .mode-tab.active {
+      background: var(--ink);
+      color: #FFFFFF;
+    }
+
+    .edit-only { display: none; }
+    body.edit-mode .edit-only { display: block; }
+    body.edit-mode .edit-only-flex { display: flex; }
+    .edit-only-flex { display: none; }
+
+    .upload-zone {
+      border: 1px dashed var(--border-strong);
+      border-radius: 6px;
+      background: var(--surface-subtle);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+
+    .upload-zone:hover, .upload-zone.dragover {
+      border-color: var(--ink);
+      background: var(--surface);
+    }
+
+    .upload-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .upload-thumb {
+      width: 38px;
+      height: 38px;
+      border-radius: 4px;
+      object-fit: cover;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      flex-shrink: 0;
+    }
+
+    .upload-text {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .ref-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+
+    .ref-item {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    .ref-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    .ref-remove {
+      position: absolute;
+      top: 1px;
+      right: 1px;
+      width: 16px;
+      height: 16px;
+      border: none;
+      border-radius: 50%;
+      background: rgba(20, 20, 19, 0.78);
+      color: #FFF;
+      font-size: 10px;
+      line-height: 16px;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .slider-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .slider-field label {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-secondary);
+      margin-bottom: 5px;
+    }
+
+    .slider-field input[type="range"] {
+      width: 100%;
+      accent-color: var(--ink);
+      cursor: pointer;
+    }
+
+    .annot-toolbar {
+      display: none;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface-subtle);
+    }
+
+    body.edit-mode .annot-toolbar { display: flex; }
+
+    .tool-group {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+      background: var(--surface);
+    }
+
+    .tool-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      padding: 5px 9px;
+      cursor: pointer;
+      border-right: 1px solid var(--border);
+      transition: background 120ms ease, color 120ms ease;
+    }
+
+    .tool-btn:last-child { border-right: none; }
+    .tool-btn:hover { color: var(--ink); background: var(--bg); }
+    .tool-btn.active { background: var(--ink); color: #FFFFFF; }
+
+    .auto-mask-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin-left: auto;
+    }
+
+    .auto-mask-input {
+      width: 150px;
+      height: 28px;
+      padding: 0 8px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12px;
+      outline: none;
+    }
+
+    .auto-mask-input:focus { border-color: var(--ink); }
+
+    .annot-wrap {
+      position: relative;
+      display: inline-block;
+      line-height: 0;
+      user-select: none;
+      max-width: 100%;
+    }
+
+    .annot-wrap img {
+      max-width: 100%;
+      max-height: 62vh;
+      display: block;
+      border-radius: 4px;
+      pointer-events: none;
+    }
+
+    .annot-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border-radius: 4px;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    .stage-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .mask-pill {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--bg);
+      color: var(--ink-secondary);
+      border: 1px solid var(--border);
+    }
+
+    .mask-pill.has-mask {
+      background: #FDEBEC;
+      color: #9B2C2A;
+      border-color: rgba(155, 44, 42, 0.25);
+    }
+
     .empty-state {
       text-align: center;
       max-width: 380px;
@@ -790,6 +1028,11 @@
 
   <main>
     <aside class="panel controls">
+      <div class="mode-switch" role="tablist">
+        <button type="button" class="mode-tab active" id="tabGenerate">文生图</button>
+        <button type="button" class="mode-tab" id="tabEdit">标注编辑</button>
+      </div>
+
       <div>
         <div class="section-label">
           <span id="lblModel">模型选择</span>
@@ -801,13 +1044,53 @@
         <div class="model-list" id="modelList"></div>
       </div>
 
+      <div class="edit-only" id="editSourceBox">
+        <div class="section-label">
+          <span id="lblEditSource">源图片与参考图</span>
+          <span style="display:inline-flex;gap:6px;">
+            <button type="button" class="starter-btn" id="btnAddRef" style="padding:2px 7px;">+ 参考图</button>
+            <button type="button" class="starter-btn" id="btnClearSource" style="padding:2px 7px;">清除</button>
+          </span>
+        </div>
+        <div class="upload-zone" id="uploadZone">
+          <div class="upload-meta">
+            <img class="upload-thumb" id="sourceThumb" style="display:none;" alt="source" />
+            <span class="upload-text" id="uploadHint">点击上传、拖拽图片，或点击下方画廊图编辑</span>
+          </div>
+          <span class="starter-btn" id="btnChooseFile" style="pointer-events:none;">选图</span>
+        </div>
+        <input type="file" id="sourceFileInput" accept="image/*" style="display:none;" />
+        <input type="file" id="refFileInput" accept="image/*" multiple style="display:none;" />
+        <div class="ref-strip" id="refStrip"></div>
+      </div>
+
       <div>
         <div class="section-label">
           <span id="lblPrompt">提示词</span>
-          <span id="lblPromptHint">中英文实时编码</span>
+          <span style="display:inline-flex;gap:6px;align-items:center;">
+            <button type="button" class="starter-btn edit-only" id="btnEnhancePrompt" style="padding:2px 7px;">AI 润色指令</button>
+            <span id="lblPromptHint">中英文实时编码</span>
+          </span>
         </div>
         <textarea id="promptInput"></textarea>
         <div class="starter-row" id="starterRow"></div>
+      </div>
+
+      <div class="edit-only" id="editParamsBox">
+        <div class="section-label">
+          <span id="lblEditParams">编辑参数</span>
+          <span class="mask-pill" id="maskStatusPill">全图编辑</span>
+        </div>
+        <div class="slider-row">
+          <div class="slider-field">
+            <label><span id="lblStrength">重绘强度</span><span id="strengthVal">1.00</span></label>
+            <input type="range" id="strengthSlider" min="0.25" max="1.00" step="0.05" value="1.00" />
+          </div>
+          <div class="slider-field">
+            <label><span id="lblFeather">遮罩羽化</span><span id="featherVal">8px</span></label>
+            <input type="range" id="featherSlider" min="0" max="24" step="2" value="8" />
+          </div>
+        </div>
       </div>
 
       <div>
@@ -874,6 +1157,26 @@
           </details>
         </div>
 
+        <div class="annot-toolbar" id="annotToolbar">
+          <div class="tool-group" role="group">
+            <button type="button" class="tool-btn active" id="toolBrush">画笔</button>
+            <button type="button" class="tool-btn" id="toolBox">框选</button>
+            <button type="button" class="tool-btn" id="toolEraser">橡皮</button>
+          </div>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:11px;color:var(--ink-secondary);">
+            <span id="lblBrushSize">笔刷</span>
+            <input type="range" id="brushSizeSlider" min="10" max="120" step="2" value="42" style="width:78px;accent-color:var(--ink);" />
+            <span id="brushSizeVal">42</span>
+          </label>
+          <button type="button" class="starter-btn" id="btnMaskUndo">撤销</button>
+          <button type="button" class="starter-btn" id="btnMaskInvert">反选</button>
+          <button type="button" class="starter-btn" id="btnMaskClear">清空</button>
+          <div class="auto-mask-bar">
+            <input type="text" class="auto-mask-input" id="autoMaskInput" placeholder="输入物体自动框选..." />
+            <button type="button" class="starter-btn" id="btnAutoMask">AI 选区</button>
+          </div>
+        </div>
+
         <div class="canvas-frame" id="canvasFrame">
           <div class="empty-state">
             <h2 id="emptyTitle">统一内存已就绪</h2>
@@ -890,8 +1193,12 @@
         </div>
 
         <div class="stage-footer">
-          <span id="stageDetail">OpenAI 兼容接口已开启：POST /v1/images/generations</span>
-          <a class="ghost-btn" id="downloadLink" href="#" download style="display:none;">下载原图 PNG</a>
+          <span id="stageDetail">OpenAI 兼容接口已开启：POST /v1/images/generations · /v1/images/edits</span>
+          <div class="stage-actions">
+            <button type="button" class="ghost-btn" id="btnCompare" style="display:none;">按住对比原图</button>
+            <button type="button" class="ghost-btn" id="btnSendToEdit" style="display:none;">标注编辑此图</button>
+            <a class="ghost-btn" id="downloadLink" href="#" download style="display:none;">下载原图 PNG</a>
+          </div>
         </div>
       </div>
 
@@ -1060,7 +1367,31 @@
       }
     ];
 
+    const EDIT_STARTERS = [
+      {
+        labelZh: "暖金黄昏光影",
+        labelEn: "Golden Hour",
+        prompt: "将画面整体光影改为温暖的黄金时刻日落光线，带柔和电影感轮廓光，主体与构图保持完全一致"
+      },
+      {
+        labelZh: "标注区换材质",
+        labelEn: "Swap Region",
+        prompt: "将标注区域替换为深黑色哑光质感皮夹克，自然褶皱与环境光完美融合，其余区域完全不变"
+      },
+      {
+        labelZh: "海报精准改字",
+        labelEn: "Edit Text",
+        prompt: "将画面中的标题文字修改为“静水流深”，保持原有优雅字体风格、材质与排版位置不变"
+      },
+      {
+        labelZh: "添加氛围元素",
+        labelEn: "Add Detail",
+        prompt: "在标注区域自然添加一束柔和散落的樱花花瓣与轻微景深虚化，保持原有画风与光影一致"
+      }
+    ];
+
     let lang = localStorage.getItem("mlx_het_turbo_lang") || "zh";
+    let mode = "generate"; // "generate" | "edit"
     let modelsData = [];
     let selectedModelId = null;
     let selectedPresetId = null;
@@ -1068,6 +1399,21 @@
     let lastRecord = null;
     let lastStatus = null;
     let mcpCommand = "mlx-het-turbo";
+
+    // Edit & Canvas Annotation state
+    let editSource = null; // { url, b64, id, width, height, label }
+    let editRefs = [];     // [{ b64, previewUrl }]
+    let lastEditBeforeUrl = null;
+    let annotTool = "brush"; // "brush" | "box" | "eraser"
+    let brushSize = 42;
+    let maskCanvas = null; // offscreen full-res RGBA mask (alpha > 0 => painted)
+    let overlayCanvas = null;
+    let maskUndoStack = [];
+    let hasMaskStrokes = false;
+    let isDrawing = false;
+    let lastPt = null;
+    let boxStart = null;
+    let boxPreviewImg = null;
 
     const el = (id) => document.getElementById(id);
     const t = () => I18N[lang] || I18N.zh;
@@ -1092,8 +1438,8 @@
       el("ecoOpenAI").textContent = [
         `Base URL:  ${origin}/v1`,
         `API Key:   local-no-key-needed`,
-        `Models:    qwen-image-2.1-turbo, z-image-turbo`,
-        `Endpoints: GET /v1/models  |  POST /v1/images/generations`,
+        `Models:    qwen-image-2.1-turbo (txt2img+edit), z-image-turbo`,
+        `Endpoints: GET /v1/models  |  POST /v1/images/generations  |  POST /v1/images/edits`,
       ].join("\n");
 
       el("ecoMcp").textContent = JSON.stringify({
@@ -1120,19 +1466,46 @@
       el("btnEn").classList.toggle("active", lang === "en");
 
       el("brandSub").textContent = L.brandSub;
+      el("tabGenerate").textContent = lang === "zh" ? "文生图" : "Generate";
+      el("tabEdit").textContent = lang === "zh" ? "标注编辑" : "Annotate & Edit";
+      el("lblEditSource").textContent = lang === "zh" ? "源图片与参考图" : "SOURCE & REFERENCES";
+      el("btnAddRef").textContent = lang === "zh" ? "+ 参考图" : "+ Ref";
+      el("btnClearSource").textContent = lang === "zh" ? "清除" : "Clear";
+      el("btnChooseFile").textContent = lang === "zh" ? "选图" : "Upload";
+      el("btnEnhancePrompt").textContent = lang === "zh" ? "AI 润色指令" : "AI Rewrite";
+      el("lblEditParams").textContent = lang === "zh" ? "编辑参数" : "EDIT PARAMETERS";
+      el("lblStrength").textContent = lang === "zh" ? "重绘强度" : "Strength";
+      el("lblFeather").textContent = lang === "zh" ? "遮罩羽化" : "Feather";
+      el("toolBrush").textContent = lang === "zh" ? "画笔" : "Brush";
+      el("toolBox").textContent = lang === "zh" ? "框选" : "Box";
+      el("toolEraser").textContent = lang === "zh" ? "橡皮" : "Eraser";
+      el("lblBrushSize").textContent = lang === "zh" ? "笔刷" : "Size";
+      el("btnMaskUndo").textContent = lang === "zh" ? "撤销" : "Undo";
+      el("btnMaskInvert").textContent = lang === "zh" ? "反选" : "Invert";
+      el("btnMaskClear").textContent = lang === "zh" ? "清空" : "Clear";
+      el("autoMaskInput").placeholder = lang === "zh" ? "输入物体自动框选..." : "Object to auto-mask...";
+      el("btnAutoMask").textContent = lang === "zh" ? "AI 选区" : "Auto-Mask";
+      el("btnCompare").textContent = lang === "zh" ? "按住对比原图" : "Hold: Original";
+      el("btnSendToEdit").textContent = lang === "zh" ? "标注编辑此图" : "Annotate & Edit";
       el("lblModel").textContent = L.lblModel;
       el("btnStartModel").textContent = lang === "zh" ? "启动/预热" : "Load";
       el("btnUnloadModel").textContent = lang === "zh" ? "释放内存" : "Unload";
       el("btnShutdown").textContent = lang === "zh" ? "安全退出" : "Quit";
-      el("lblPrompt").textContent = L.lblPrompt;
-      el("lblPromptHint").textContent = L.lblPromptHint;
-      el("promptInput").placeholder = L.promptPlaceholder;
+      el("lblPrompt").textContent = mode === "edit"
+        ? (lang === "zh" ? "编辑指令" : "EDIT INSTRUCTION")
+        : L.lblPrompt;
+      el("lblPromptHint").textContent = mode === "edit"
+        ? (lang === "zh" ? "涂抹即局部锁死，不涂即全图编辑" : "Paint mask to lock outside pixels")
+        : L.lblPromptHint;
+      el("promptInput").placeholder = mode === "edit"
+        ? (lang === "zh" ? "描述你想如何修改图像（或先在右侧画布涂抹/框选区域，再描述该区域要改成什么）..." : "Describe how to edit the image (paint or box a region on the canvas for zero-drift local inpainting)...")
+        : L.promptPlaceholder;
       el("lblPreset").textContent = L.lblPreset;
       el("lblSize").textContent = L.lblSize;
       el("lblSeedHint").textContent = L.lblSeedHint;
       el("lblOpts").textContent = L.lblOpts;
       el("kTotal").textContent = L.kTotal;
-      el("kText").textContent = L.kText;
+      el("kText").textContent = mode === "edit" ? (lang === "zh" ? "视觉语言编码" : "VLM ENCODE") : L.kText;
       el("kDit").textContent = L.kDit;
       el("kVae").textContent = L.kVae;
       el("kMem").textContent = L.kMem;
@@ -1143,6 +1516,8 @@
       if (el("emptyDesc")) el("emptyDesc").textContent = L.emptyDesc;
       if (!lastRecord) el("stageDetail").textContent = L.footerDefault;
 
+      updateMaskStatusUI();
+      updateSourceSummaryUI();
       updateBusyUI();
       renderEcoSnippets();
       renderStarters();
@@ -1155,7 +1530,8 @@
     function renderStarters() {
       const row = el("starterRow");
       row.innerHTML = "";
-      STARTERS.forEach((s) => {
+      const list = mode === "edit" ? EDIT_STARTERS : STARTERS;
+      list.forEach((s) => {
         const b = document.createElement("button");
         b.className = "starter-btn";
         b.type = "button";
@@ -1171,19 +1547,23 @@
       list.innerHTML = "";
       modelsData.forEach((m) => {
         const loc = L.models[m.id];
+        const caps = m.capabilities || ["txt2img"];
+        const canEdit = caps.includes("edit");
+        const disabledInEdit = mode === "edit" && !canEdit;
         const card = document.createElement("button");
         card.type = "button";
-        card.className = "model-card" + (m.id === selectedModelId ? " selected" : "") + (!m.downloaded ? " unavailable" : "");
+        card.className = "model-card" + (m.id === selectedModelId ? " selected" : "") + ((!m.downloaded || disabledInEdit) ? " unavailable" : "");
         const badgeText = m.active ? L.badgeResident : (m.downloaded ? m.parameters : L.badgeMissing);
+        const editTag = canEdit ? `<span class="model-badge" style="background:var(--amber-bg);color:var(--amber-ink);border-color:transparent;">${lang === "zh" ? "支持标注编辑" : "EDIT"}</span>` : "";
         card.innerHTML = `
           <div class="model-top">
             <span class="model-name">${m.name}</span>
-            <span class="model-badge ${m.active ? "active" : ""}">${badgeText}</span>
+            <span style="display:inline-flex;gap:4px;align-items:center;">${editTag}<span class="model-badge ${m.active ? "active" : ""}">${badgeText}</span></span>
           </div>
           <div class="model-desc">${loc ? loc.tagline : m.tagline}</div>
         `;
         card.onclick = async () => {
-          if (!m.downloaded || isBusy) return;
+          if (!m.downloaded || disabledInEdit || isBusy) return;
           selectedModelId = m.id;
           selectedPresetId = m.default_preset;
           renderModels();
@@ -1309,7 +1689,7 @@
     function showRecord(rec) {
       lastRecord = rec;
       const frame = el("canvasFrame");
-      frame.innerHTML = `<img src="${rec.url}" alt="Generated render" />`;
+      frame.innerHTML = `<img id="stageResultImg" src="${rec.url}" alt="Generated render" />`;
       const tm = rec.telemetry || {};
       el("mTotal").textContent = tm.total_s != null ? `${tm.total_s.toFixed(2)}s` : "--";
       el("mText").textContent = tm.text_encode_s != null ? `${tm.text_encode_s.toFixed(2)}s` : "--";
@@ -1317,11 +1697,406 @@
       el("mVae").textContent = tm.vae_s != null ? `${tm.vae_s.toFixed(2)}s` : "--";
       el("mMem").textContent = tm.peak_memory_gb != null ? `${tm.peak_memory_gb.toFixed(2)} GB` : "--";
       const backendTag = tm.backend ? ` · ${tm.backend}` : "";
-      el("stageDetail").textContent = `${rec.model_id} · ${rec.width}×${rec.height} · preset=${rec.preset_id} · seed=${rec.seed}${backendTag}`;
+      const modeTag = rec.mode && rec.mode !== "txt2img" ? ` · ${rec.mode}` : "";
+      const cacheTag = tm.prefix_cache_hit ? " · Prefix-KV HIT" : "";
+      el("stageDetail").textContent = `${rec.model_id} · ${rec.width}×${rec.height} · preset=${rec.preset_id} · seed=${rec.seed}${modeTag}${cacheTag}${backendTag}`;
       const dl = el("downloadLink");
       dl.href = rec.url;
       dl.download = rec.filename;
       dl.style.display = "inline-block";
+      el("btnSendToEdit").style.display = "inline-block";
+      el("btnCompare").style.display = (rec.mode && rec.mode !== "txt2img" && lastEditBeforeUrl) ? "inline-block" : "none";
+    }
+
+    function setMode(nextMode) {
+      mode = nextMode;
+      document.body.classList.toggle("edit-mode", mode === "edit");
+      el("tabGenerate").classList.toggle("active", mode === "generate");
+      el("tabEdit").classList.toggle("active", mode === "edit");
+      if (mode === "edit") {
+        const cur = modelsData.find((m) => m.id === selectedModelId);
+        if (!cur || !(cur.capabilities || []).includes("edit")) {
+          const editModel = modelsData.find((m) => m.downloaded && (m.capabilities || []).includes("edit"));
+          if (editModel) {
+            selectedModelId = editModel.id;
+            selectedPresetId = editModel.default_preset;
+          }
+        }
+        if (editSource) {
+          mountAnnotationCanvas();
+        } else if (lastRecord) {
+          loadRecordAsEditSource(lastRecord);
+        }
+      } else {
+        if (lastRecord) {
+          showRecord(lastRecord);
+        }
+      }
+      applyLanguage();
+    }
+
+    function updateMaskStatusUI() {
+      const pill = el("maskStatusPill");
+      if (!pill) return;
+      pill.classList.toggle("has-mask", hasMaskStrokes);
+      pill.textContent = hasMaskStrokes
+        ? (lang === "zh" ? "已标注局部遮罩" : "MASK ACTIVE")
+        : (lang === "zh" ? "全图编辑" : "FULL IMAGE");
+    }
+
+    function updateSourceSummaryUI() {
+      const thumb = el("sourceThumb");
+      const hint = el("uploadHint");
+      if (!thumb || !hint) return;
+      if (editSource) {
+        thumb.src = editSource.url;
+        thumb.style.display = "block";
+        hint.textContent = `${editSource.label} (${editSource.width}×${editSource.height})`;
+      } else {
+        thumb.style.display = "none";
+        hint.textContent = lang === "zh"
+          ? "点击上传、拖拽图片，或点击下方画廊图编辑"
+          : "Upload, drop an image, or click any gallery item";
+      }
+    }
+
+    function renderRefStrip() {
+      const strip = el("refStrip");
+      if (!strip) return;
+      strip.innerHTML = "";
+      editRefs.forEach((r, idx) => {
+        const div = document.createElement("div");
+        div.className = "ref-item";
+        div.innerHTML = `<img src="${r.previewUrl}" alt="ref" /><button type="button" class="ref-remove" title="Remove">×</button>`;
+        div.querySelector(".ref-remove").onclick = () => {
+          editRefs.splice(idx, 1);
+          renderRefStrip();
+        };
+        strip.appendChild(div);
+      });
+    }
+
+    function loadImageFileAsDataUrl(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const url = reader.result;
+          const img = new Image();
+          img.onload = () => resolve({ url, width: img.naturalWidth, height: img.naturalHeight });
+          img.onerror = reject;
+          img.src = url;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function setEditSource(srcObj) {
+      editSource = srcObj;
+      maskUndoStack = [];
+      hasMaskStrokes = false;
+      maskCanvas = document.createElement("canvas");
+      maskCanvas.width = srcObj.width;
+      maskCanvas.height = srcObj.height;
+      updateSourceSummaryUI();
+      updateMaskStatusUI();
+      if (mode === "edit") {
+        mountAnnotationCanvas();
+      }
+    }
+
+    function loadRecordAsEditSource(rec) {
+      const img = new Image();
+      img.onload = () => {
+        setEditSource({
+          url: rec.url,
+          b64: null,
+          id: rec.id,
+          width: img.naturalWidth || rec.width,
+          height: img.naturalHeight || rec.height,
+          label: rec.filename || rec.id,
+        });
+      };
+      img.src = rec.url;
+    }
+
+    function recomputeHasMask() {
+      if (!maskCanvas) {
+        hasMaskStrokes = false;
+        updateMaskStatusUI();
+        return;
+      }
+      const ctx = maskCanvas.getContext("2d", { willReadFrequently: true });
+      const data = ctx.getImageData(0, 0, maskCanvas.width, maskCanvas.height).data;
+      let painted = false;
+      for (let i = 3; i < data.length; i += 16) {
+        if (data[i] > 10) { painted = true; break; }
+      }
+      hasMaskStrokes = painted;
+      updateMaskStatusUI();
+      updateBusyUI();
+    }
+
+    function pushMaskUndo() {
+      if (!maskCanvas) return;
+      const ctx = maskCanvas.getContext("2d", { willReadFrequently: true });
+      maskUndoStack.push(ctx.getImageData(0, 0, maskCanvas.width, maskCanvas.height));
+      if (maskUndoStack.length > 25) maskUndoStack.shift();
+    }
+
+    function redrawOverlay(previewBox = null) {
+      if (!overlayCanvas || !maskCanvas) return;
+      const octx = overlayCanvas.getContext("2d");
+      octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+      octx.save();
+      octx.drawImage(maskCanvas, 0, 0);
+      octx.globalCompositeOperation = "source-in";
+      octx.fillStyle = "rgba(214, 59, 47, 0.46)";
+      octx.fillRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+      octx.restore();
+      if (previewBox) {
+        const { x, y, w, h } = previewBox;
+        octx.save();
+        octx.fillStyle = "rgba(214, 59, 47, 0.25)";
+        octx.fillRect(x, y, w, h);
+        octx.strokeStyle = "#D63B2F";
+        octx.lineWidth = Math.max(2, overlayCanvas.width / 260);
+        octx.setLineDash([8, 6]);
+        octx.strokeRect(x, y, w, h);
+        octx.restore();
+      }
+    }
+
+    function exportGrayscaleMaskB64() {
+      if (!maskCanvas || !hasMaskStrokes) return null;
+      const out = document.createElement("canvas");
+      out.width = maskCanvas.width;
+      out.height = maskCanvas.height;
+      const ctx = out.getContext("2d");
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, out.width, out.height);
+      // Convert alpha channel of maskCanvas into grayscale brightness on black background
+      const srcData = maskCanvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, out.width, out.height);
+      const dstImg = ctx.createImageData(out.width, out.height);
+      const sd = srcData.data;
+      const dd = dstImg.data;
+      for (let i = 0; i < sd.length; i += 4) {
+        const v = sd[i + 3];
+        dd[i] = v;
+        dd[i + 1] = v;
+        dd[i + 2] = v;
+        dd[i + 3] = 255;
+      }
+      ctx.putImageData(dstImg, 0, 0);
+      return out.toDataURL("image/png");
+    }
+
+    function mountAnnotationCanvas() {
+      if (!editSource) return;
+      const frame = el("canvasFrame");
+      frame.innerHTML = "";
+      const wrap = document.createElement("div");
+      wrap.className = "annot-wrap";
+
+      const img = document.createElement("img");
+      img.src = editSource.url;
+      img.alt = "Edit source";
+
+      const cv = document.createElement("canvas");
+      cv.className = "annot-canvas";
+      cv.width = editSource.width;
+      cv.height = editSource.height;
+      overlayCanvas = cv;
+
+      wrap.appendChild(img);
+      wrap.appendChild(cv);
+      frame.appendChild(wrap);
+      el("btnCompare").style.display = "none";
+
+      const getPos = (e) => {
+        const rect = cv.getBoundingClientRect();
+        return {
+          x: ((e.clientX - rect.left) / rect.width) * cv.width,
+          y: ((e.clientY - rect.top) / rect.height) * cv.height,
+        };
+      };
+
+      const paintStroke = (p0, p1) => {
+        const mctx = maskCanvas.getContext("2d");
+        mctx.save();
+        mctx.lineCap = "round";
+        mctx.lineJoin = "round";
+        const scale = cv.width / Math.max(cv.getBoundingClientRect().width, 1);
+        mctx.lineWidth = brushSize * scale;
+        if (annotTool === "eraser") {
+          mctx.globalCompositeOperation = "destination-out";
+          mctx.strokeStyle = "rgba(0,0,0,1)";
+        } else {
+          mctx.globalCompositeOperation = "source-over";
+          mctx.strokeStyle = "rgba(255,255,255,1)";
+        }
+        mctx.beginPath();
+        mctx.moveTo(p0.x, p0.y);
+        mctx.lineTo(p1.x, p1.y);
+        mctx.stroke();
+        mctx.restore();
+        redrawOverlay();
+      };
+
+      cv.addEventListener("pointerdown", (e) => {
+        if (isBusy) return;
+        e.preventDefault();
+        cv.setPointerCapture(e.pointerId);
+        pushMaskUndo();
+        isDrawing = true;
+        const p = getPos(e);
+        if (annotTool === "box") {
+          boxStart = p;
+        } else {
+          lastPt = p;
+          paintStroke(p, { x: p.x + 0.1, y: p.y + 0.1 });
+        }
+      });
+
+      cv.addEventListener("pointermove", (e) => {
+        if (!isDrawing) return;
+        const p = getPos(e);
+        if (annotTool === "box" && boxStart) {
+          redrawOverlay({
+            x: Math.min(boxStart.x, p.x),
+            y: Math.min(boxStart.y, p.y),
+            w: Math.abs(p.x - boxStart.x),
+            h: Math.abs(p.y - boxStart.y),
+          });
+        } else if (lastPt) {
+          paintStroke(lastPt, p);
+          lastPt = p;
+        }
+      });
+
+      const finishDraw = (e) => {
+        if (!isDrawing) return;
+        isDrawing = false;
+        if (annotTool === "box" && boxStart) {
+          const p = getPos(e);
+          const x = Math.min(boxStart.x, p.x);
+          const y = Math.min(boxStart.y, p.y);
+          const w = Math.abs(p.x - boxStart.x);
+          const h = Math.abs(p.y - boxStart.y);
+          if (w > 4 && h > 4) {
+            const mctx = maskCanvas.getContext("2d");
+            mctx.save();
+            mctx.globalCompositeOperation = "source-over";
+            mctx.fillStyle = "rgba(255,255,255,1)";
+            mctx.fillRect(x, y, w, h);
+            mctx.restore();
+          }
+          boxStart = null;
+          redrawOverlay();
+        }
+        lastPt = null;
+        recomputeHasMask();
+      };
+
+      cv.addEventListener("pointerup", finishDraw);
+      cv.addEventListener("pointercancel", finishDraw);
+      redrawOverlay();
+    }
+
+    async function runAutoMask() {
+      const query = el("autoMaskInput").value.trim();
+      if (!query || !editSource || isBusy) return;
+      isBusy = true;
+      clearError();
+      updateBusyUI();
+      try {
+        const res = await fetch("/api/auto-mask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query,
+            source_image_b64: editSource.b64,
+            source_image_id: editSource.b64 ? null : editSource.id,
+            model_id: selectedModelId,
+            width: editSource.width,
+            height: editSource.height,
+          }),
+        });
+        if (!res.ok) {
+          const payload = await res.json().catch(() => null);
+          const err = extractApiError(payload, `HTTP ${res.status}`);
+          showError(err.message, err.traceback);
+          return;
+        }
+        const data = await res.json();
+        // Paint grayscale auto_mask into editable maskCanvas alpha channel!
+        const mImg = new Image();
+        mImg.onload = () => {
+          pushMaskUndo();
+          const tmp = document.createElement("canvas");
+          tmp.width = maskCanvas.width;
+          tmp.height = maskCanvas.height;
+          const tctx = tmp.getContext("2d", { willReadFrequently: true });
+          tctx.drawImage(mImg, 0, 0, tmp.width, tmp.height);
+          const td = tctx.getImageData(0, 0, tmp.width, tmp.height);
+          const mctx = maskCanvas.getContext("2d");
+          const out = mctx.createImageData(tmp.width, tmp.height);
+          for (let i = 0; i < td.data.length; i += 4) {
+            const lum = td.data[i];
+            out.data[i] = 255;
+            out.data[i + 1] = 255;
+            out.data[i + 2] = 255;
+            out.data[i + 3] = lum;
+          }
+          mctx.putImageData(out, 0, 0);
+          recomputeHasMask();
+          redrawOverlay();
+          el("stageDetail").textContent = (lang === "zh" ? `AI 已定位“${query}” (${data.elapsed_s}s)，可用画笔/橡皮继续微调选区` : `Located "${query}" in ${data.elapsed_s}s — refine with brush/eraser`);
+        };
+        mImg.src = data.mask_b64;
+      } catch (e) {
+        if (!currentErrorText) showError(e.message);
+      } finally {
+        isBusy = false;
+        updateBusyUI();
+      }
+    }
+
+    async function runEnhancePrompt() {
+      const prompt = el("promptInput").value.trim();
+      if (!prompt || !editSource || isBusy) return;
+      isBusy = true;
+      clearError();
+      updateBusyUI();
+      try {
+        const res = await fetch("/api/enhance-prompt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt,
+            source_image_b64: editSource.b64,
+            source_image_id: editSource.b64 ? null : editSource.id,
+            reference_images_b64: editRefs.map((r) => r.b64),
+            mask_image_b64: exportGrayscaleMaskB64(),
+            model_id: selectedModelId,
+          }),
+        });
+        if (!res.ok) {
+          const payload = await res.json().catch(() => null);
+          const err = extractApiError(payload, `HTTP ${res.status}`);
+          showError(err.message, err.traceback);
+          return;
+        }
+        const data = await res.json();
+        if (data.rewritten_prompt) {
+          el("promptInput").value = data.rewritten_prompt;
+        }
+      } catch (e) {
+        if (!currentErrorText) showError(e.message);
+      } finally {
+        isBusy = false;
+        updateBusyUI();
+      }
     }
 
     async function refreshGallery() {
@@ -1342,15 +2117,81 @@
             </div>
           `;
           card.onclick = () => {
-            showRecord(item);
-            el("promptInput").value = item.prompt;
+            if (mode === "edit") {
+              loadRecordAsEditSource(item);
+              if (item.prompt) el("promptInput").value = item.prompt;
+            } else {
+              showRecord(item);
+              el("promptInput").value = item.prompt;
+            }
           };
           strip.appendChild(card);
         });
       } catch (_) {}
     }
 
+    async function runEdit() {
+      const prompt = el("promptInput").value.trim();
+      if (!prompt || isBusy) return;
+      if (!editSource) {
+        showError(lang === "zh" ? "请先上传源图片，或点击下方画廊图进入标注编辑。" : "Please upload a source image or click a gallery image first.");
+        return;
+      }
+      const [w, h] = el("sizeSelect").value.split("x").map(Number);
+      const seed = parseInt(el("seedInput").value, 10);
+      const strength = parseFloat(el("strengthSlider").value);
+      const maskFeather = parseInt(el("featherSlider").value, 10);
+      const maskB64 = exportGrayscaleMaskB64();
+      lastEditBeforeUrl = editSource.url;
+
+      isBusy = true;
+      clearError();
+      updateBusyUI();
+      el("progressFill").style.width = "8%";
+      try {
+        const res = await fetch("/api/edit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt,
+            source_image_b64: editSource.b64,
+            source_image_id: editSource.b64 ? null : editSource.id,
+            reference_images_b64: editRefs.map((r) => r.b64),
+            mask_image_b64: maskB64,
+            mask_feather: maskFeather,
+            strength,
+            model_id: selectedModelId,
+            preset_id: selectedPresetId,
+            width: w,
+            height: h,
+            seed: Number.isNaN(seed) ? -1 : seed,
+          }),
+        });
+        if (!res.ok) {
+          const payload = await res.json().catch(() => null);
+          const err = extractApiError(payload, `HTTP ${res.status}`);
+          showError(err.message, err.traceback);
+          throw new Error(err.message);
+        }
+        const rec = await res.json();
+        el("progressFill").style.width = "100%";
+        showRecord(rec);
+        await refreshModels();
+        await refreshGallery();
+      } catch (e) {
+        if (!currentErrorText) showError(e.message);
+        el("stageDetail").textContent = `${lang === "zh" ? "编辑失败" : "Edit error"}: ${e.message}`;
+      } finally {
+        isBusy = false;
+        updateBusyUI();
+        setTimeout(() => { el("progressFill").style.width = "0%"; }, 600);
+      }
+    }
+
     async function generate() {
+      if (mode === "edit") {
+        return runEdit();
+      }
       const prompt = el("promptInput").value.trim();
       if (!prompt || isBusy) return;
       const [w, h] = el("sizeSelect").value.split("x").map(Number);
@@ -1381,6 +2222,7 @@
         }
         const rec = await res.json();
         el("progressFill").style.width = "100%";
+        lastEditBeforeUrl = null;
         showRecord(rec);
         await refreshModels();
         await refreshGallery();
@@ -1398,14 +2240,30 @@
       const L = t();
       const btn = el("generateBtn");
       btn.disabled = isBusy;
-      el("generateBtnText").textContent = isBusy ? L.btnWorking : L.btnGenerate;
+      if (isBusy) {
+        el("generateBtnText").textContent = L.btnWorking;
+      } else if (mode === "edit") {
+        el("generateBtnText").textContent = hasMaskStrokes
+          ? (lang === "zh" ? "执行局部标注编辑" : "Run Masked Edit")
+          : (lang === "zh" ? "执行图像编辑" : "Run Image Edit");
+      } else {
+        el("generateBtnText").textContent = L.btnGenerate;
+      }
     }
 
     function translateStage(stage) {
       if (lang !== "zh") return stage || "";
       if (!stage) return "准备中...";
+      if (stage.includes("Rewriting")) return "Qwen3-VL 正在润色编辑指令...";
+      if (stage.includes("Locating")) return "Qwen3-VL 正在视觉定位目标区域...";
+      if (stage.includes("reference images")) return "1/4 Qwen3-VL 正在编码图文编辑指令...";
+      if (stage.includes("reference latents")) return "2/4 纯 NHWC FP16 VAE 正在编码源图...";
+      if (stage.includes("Prefix KV")) return "2/4 GPU + ANE 正在构建 32 层多模态 Prefix KV-Cache...";
       if (stage.includes("Encoding")) return "1/3 正在编码提示词（实时文本理解）";
-      if (stage.includes("VAE")) return "3/3 正在执行极速 FP16 VAE 图像解码";
+      if (stage.includes("VAE")) return "收尾：正在执行极速 FP16 VAE 图像解码";
+      if (stage.startsWith("GPU+ANE edit step")) return "3/4 " + stage.replace("GPU+ANE edit step", "GPU + ANE 异构编辑去噪第") + " 步";
+      if (stage.startsWith("DiT edit step")) return "3/4 " + stage.replace("DiT edit step", "DiT 编辑去噪第") + " 步";
+      if (stage.startsWith("TaylorSeer edit step")) return "3/4 TaylorSeer 轨迹外推 " + stage.replace("TaylorSeer edit step", "第") + " 步";
       if (stage.startsWith("GPU+ANE step")) return "2/3 正在执行 " + stage.replace("GPU+ANE step", "GPU + ANE 异构去噪第") + " 步";
       if (stage.startsWith("DiT step")) return "2/3 正在执行 " + stage.replace("DiT step", "DiT 去噪第") + " 步";
       if (stage.startsWith("TaylorSeer step")) return "2/3 TaylorSeer 轨迹外推 " + stage.replace("TaylorSeer step", "第") + " 步（瞬时完成）";
@@ -1560,6 +2418,133 @@
         setTimeout(() => { b.textContent = old; }, 1200);
       };
     });
+    el("tabGenerate").onclick = () => setMode("generate");
+    el("tabEdit").onclick = () => setMode("edit");
+
+    el("btnSendToEdit").onclick = () => {
+      if (!lastRecord) return;
+      loadRecordAsEditSource(lastRecord);
+      setMode("edit");
+    };
+
+    const showCompareOriginal = () => {
+      const img = el("stageResultImg");
+      if (img && lastEditBeforeUrl) img.src = lastEditBeforeUrl;
+    };
+    const showCompareEdited = () => {
+      const img = el("stageResultImg");
+      if (img && lastRecord) img.src = lastRecord.url;
+    };
+    el("btnCompare").addEventListener("pointerdown", showCompareOriginal);
+    el("btnCompare").addEventListener("pointerup", showCompareEdited);
+    el("btnCompare").addEventListener("pointerleave", showCompareEdited);
+
+    el("uploadZone").onclick = () => el("sourceFileInput").click();
+    el("uploadZone").addEventListener("dragover", (e) => { e.preventDefault(); el("uploadZone").classList.add("dragover"); });
+    el("uploadZone").addEventListener("dragleave", () => el("uploadZone").classList.remove("dragover"));
+    el("uploadZone").addEventListener("drop", async (e) => {
+      e.preventDefault();
+      el("uploadZone").classList.remove("dragover");
+      const file = e.dataTransfer?.files?.[0];
+      if (!file || !file.type.startsWith("image/")) return;
+      const loaded = await loadImageFileAsDataUrl(file);
+      setEditSource({ url: loaded.url, b64: loaded.url, id: null, width: loaded.width, height: loaded.height, label: file.name });
+    });
+    el("sourceFileInput").onchange = async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const loaded = await loadImageFileAsDataUrl(file);
+      setEditSource({ url: loaded.url, b64: loaded.url, id: null, width: loaded.width, height: loaded.height, label: file.name });
+      e.target.value = "";
+    };
+    el("btnAddRef").onclick = () => el("refFileInput").click();
+    el("refFileInput").onchange = async (e) => {
+      for (const file of Array.from(e.target.files || [])) {
+        if (editRefs.length >= 4) break;
+        const loaded = await loadImageFileAsDataUrl(file);
+        editRefs.push({ b64: loaded.url, previewUrl: loaded.url });
+      }
+      renderRefStrip();
+      e.target.value = "";
+    };
+    el("btnClearSource").onclick = () => {
+      editSource = null;
+      editRefs = [];
+      maskCanvas = null;
+      overlayCanvas = null;
+      hasMaskStrokes = false;
+      maskUndoStack = [];
+      renderRefStrip();
+      updateSourceSummaryUI();
+      updateMaskStatusUI();
+      el("canvasFrame").innerHTML = `<div class="empty-state"><h2 id="emptyTitle">${t().emptyTitle}</h2><p id="emptyDesc">${t().emptyDesc}</p></div>`;
+    };
+
+    const setAnnotTool = (next) => {
+      annotTool = next;
+      el("toolBrush").classList.toggle("active", next === "brush");
+      el("toolBox").classList.toggle("active", next === "box");
+      el("toolEraser").classList.toggle("active", next === "eraser");
+    };
+    el("toolBrush").onclick = () => setAnnotTool("brush");
+    el("toolBox").onclick = () => setAnnotTool("box");
+    el("toolEraser").onclick = () => setAnnotTool("eraser");
+
+    el("brushSizeSlider").oninput = (e) => {
+      brushSize = parseInt(e.target.value, 10);
+      el("brushSizeVal").textContent = String(brushSize);
+    };
+    el("strengthSlider").oninput = (e) => {
+      el("strengthVal").textContent = Number(e.target.value).toFixed(2);
+    };
+    el("featherSlider").oninput = (e) => {
+      el("featherVal").textContent = `${e.target.value}px`;
+    };
+    el("btnMaskUndo").onclick = () => {
+      if (!maskCanvas || maskUndoStack.length === 0) return;
+      const prev = maskUndoStack.pop();
+      maskCanvas.getContext("2d").putImageData(prev, 0, 0);
+      recomputeHasMask();
+      redrawOverlay();
+      updateBusyUI();
+    };
+    el("btnMaskClear").onclick = () => {
+      if (!maskCanvas) return;
+      pushMaskUndo();
+      maskCanvas.getContext("2d").clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+      recomputeHasMask();
+      redrawOverlay();
+      updateBusyUI();
+    };
+    el("btnMaskInvert").onclick = () => {
+      if (!maskCanvas) return;
+      pushMaskUndo();
+      const ctx = maskCanvas.getContext("2d", { willReadFrequently: true });
+      const img = ctx.getImageData(0, 0, maskCanvas.width, maskCanvas.height);
+      const d = img.data;
+      for (let i = 0; i < d.length; i += 4) {
+        d[i] = 255;
+        d[i + 1] = 255;
+        d[i + 2] = 255;
+        d[i + 3] = 255 - d[i + 3];
+      }
+      ctx.putImageData(img, 0, 0);
+      recomputeHasMask();
+      redrawOverlay();
+      updateBusyUI();
+    };
+    el("btnAutoMask").onclick = runAutoMask;
+    el("autoMaskInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); runAutoMask(); }
+    });
+    el("btnEnhancePrompt").onclick = runEnhancePrompt;
+    document.addEventListener("keydown", (e) => {
+      if (mode === "edit" && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && document.activeElement !== el("promptInput")) {
+        e.preventDefault();
+        el("btnMaskUndo").click();
+      }
+    });
+
     el("btnZh").onclick = () => { lang = "zh"; localStorage.setItem("mlx_het_turbo_lang", lang); applyLanguage(); };
     el("btnEn").onclick = () => { lang = "en"; localStorage.setItem("mlx_het_turbo_lang", lang); applyLanguage(); };
     el("generateBtn").onclick = generate;

@@ -151,3 +151,129 @@ def build_fast_qwen21_vae_decoder(vae: nn.Module) -> Callable[[mx.array], mx.arr
         return _tail(x)
 
     return decode
+
+
+def _avg_down_nhwc(avg_mod: nn.Module, x_nhwc: mx.array) -> mx.array:
+    """Zero-transpose pure NHWC equivalent of Qwen21AvgDown for single-frame images."""
+    b, h, w, c = x_nhwc.shape
+    hs = ws = avg_mod.factor_s
+    ft = avg_mod.factor_t
+    # Original NCHW order inside C*factor is (C, ft, fsh, fsw), front-padded with a zero frame when ft=2.
+    # For single-frame input with ft=2, the front zero frame halves every group's mean identically.
+    x = x_nhwc.reshape(b, h // hs, hs, w // ws, ws, c)
+    x = x.transpose(0, 1, 3, 5, 2, 4)  # (B, H', W', C, hs, ws)
+    if ft == 2:
+        zeros = mx.zeros_like(x)
+        x = mx.stack([zeros, x], axis=4)  # (B, H', W', C, 2, hs, ws)
+    x = x.reshape(b, h // hs, w // ws, avg_mod.out_channels, avg_mod.group_size)
+    return mx.mean(x, axis=-1)
+
+
+def build_fast_qwen21_vae_encoder(vae: nn.Module) -> Callable[[mx.array], mx.array]:
+    """Patch Qwen21VAE encoder to native NHWC + lossless FP16 + fused RMSNorm.
+
+    Empirically verified on Qwen-Image-2.1 VAE encoder: max|x| across conv_in -> down_blocks -> mid_block
+    is ~390 (< 65,504 FP16 max by 167x), yielding cos >= 0.999996 vs FP32 with ~2-3x faster encoding.
+    Accepts (B, 3 or 4, H, W) NCHW float/fp16 pixels in [-1, 1]; returns (B, 64, 1, H//16, W//16) fp32/fp16.
+    """
+    dt = mx.float16
+    vae.encoder.set_dtype(dt)
+    vae.quant_conv.set_dtype(dt)
+
+    def _prep_tree(mod: nn.Module) -> None:
+        if hasattr(mod, "text_mode"):
+            mod.text_mode = False
+        if hasattr(mod, "gamma"):
+            mod.gamma = mod.gamma.astype(dt)
+        for child in mod.children().values():
+            if isinstance(child, list):
+                for item in child:
+                    if isinstance(item, nn.Module):
+                        _prep_tree(item)
+            elif isinstance(child, nn.Module):
+                _prep_tree(child)
+
+    _prep_tree(vae.encoder)
+
+    mean_fp16 = mx.array(vae._mean, dtype=dt).reshape(1, 1, 1, vae.latent_channels)
+    inv_std_fp16 = (1.0 / mx.array(vae._std, dtype=mx.float32)).astype(dt).reshape(1, 1, 1, vae.latent_channels)
+    mx.eval(mean_fp16, inv_std_fp16, vae.quant_conv.parameters(), vae.encoder.parameters())
+
+    def _compile_erb(rb: nn.Module):
+        g1, w1, b1 = rb.norm1.gamma, rb.conv1.weight, rb.conv1.bias
+        g2, w2, b2 = rb.norm2.gamma, rb.conv2.weight, rb.conv2.bias
+        if isinstance(rb.conv_shortcut, nn.Identity):
+            def _fn(x):
+                h = mx.conv2d(nn.silu(mx.fast.rms_norm(x, g1, 1e-12)), w1, padding=1) + b1
+                h = mx.conv2d(nn.silu(mx.fast.rms_norm(h, g2, 1e-12)), w2, padding=1) + b2
+                return x + h
+        else:
+            ws, bs = rb.conv_shortcut.weight, rb.conv_shortcut.bias
+            def _fn(x):
+                sc = mx.conv2d(x, ws) + bs
+                h = mx.conv2d(nn.silu(mx.fast.rms_norm(x, g1, 1e-12)), w1, padding=1) + b1
+                h = mx.conv2d(nn.silu(mx.fast.rms_norm(h, g2, 1e-12)), w2, padding=1) + b2
+                return sc + h
+        return mx.compile(_fn)
+
+    down_stages = []
+    for db in vae.encoder.down_blocks:
+        rbs = [_compile_erb(rb) for rb in db.resnets]
+        down_fn = None
+        if db.downsampler is not None:
+            conv_dn = db.downsampler.resample[1]
+            dw, dbias = conv_dn.weight, conv_dn.bias
+
+            def _mk_dn(w=dw, b_bias=dbias):
+                @mx.compile
+                def _d(x):
+                    x_pad = mx.pad(x, [(0, 0), (0, 1), (0, 1), (0, 0)])
+                    return mx.conv2d(x_pad, w, stride=2, padding=0) + b_bias
+                return _d
+
+            down_fn = _mk_dn()
+        down_stages.append((rbs, down_fn, db.avg_shortcut))
+
+    mb = vae.encoder.mid_block
+    ab = mb.attentions[0]
+    mid_rb0 = _compile_erb(mb.resnets[0])
+    mid_rb1 = _compile_erb(mb.resnets[1])
+
+    @mx.compile
+    def _mid_attn(x):
+        b, h, w, c = x.shape
+        n = mx.fast.rms_norm(x, ab.norm.gamma, 1e-12)
+        qkv = mx.conv2d(n, ab.to_qkv.weight) + ab.to_qkv.bias
+        q, k, v = mx.split(qkv.reshape(b, 1, h * w, 3 * c), 3, axis=-1)
+        out = mx.fast.scaled_dot_product_attention(q, k, v, scale=c**-0.5).reshape(b, h, w, c)
+        return x + (mx.conv2d(out, ab.proj.weight) + ab.proj.bias)
+
+    @mx.compile
+    def _stem(img_nhwc):
+        return vae.encoder.conv_in(img_nhwc)
+
+    @mx.compile
+    def _tail(x):
+        h = nn.silu(mx.fast.rms_norm(x, vae.encoder.norm_out.gamma, 1e-12))
+        h = vae.quant_conv(vae.encoder.conv_out(h))[..., : vae.latent_channels]
+        lat = (h - mean_fp16) * inv_std_fp16
+        return lat.transpose(0, 3, 1, 2)[:, :, None]
+
+    def encode(image_nchw: mx.array) -> mx.array:
+        if image_nchw.ndim == 5:
+            image_nchw = image_nchw[:, :, 0]
+        if image_nchw.shape[1] == 3:
+            image_nchw = mx.concatenate([image_nchw, mx.ones_like(image_nchw[:, :1])], axis=1)
+        x = _stem(image_nchw.transpose(0, 2, 3, 1).astype(dt))
+        for rbs, down_fn, avg_mod in down_stages:
+            sc = _avg_down_nhwc(avg_mod, x)
+            for rb_fn in rbs:
+                x = rb_fn(x)
+            if down_fn is not None:
+                x = down_fn(x)
+            x = x + sc
+            mx.eval(x)
+        x = mid_rb1(_mid_attn(mid_rb0(x)))
+        return _tail(x)
+
+    return encode

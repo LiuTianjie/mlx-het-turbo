@@ -70,6 +70,15 @@ def main() -> None:
     p_pull.add_argument("--model", default="zimage", choices=["zimage", "qwen21"], help="Target local ANE cache directory")
     p_pull.add_argument("--repo-type", default="model", choices=["model", "dataset"], help="HF repo type (default: model)")
 
+    p_dl = sub.add_parser("download-model", help="Download model weights from Hugging Face Hub with live progress")
+    p_dl.add_argument(
+        "--model",
+        required=True,
+        choices=["qwen-image-2.1-turbo", "z-image-turbo", "flux1-schnell-turbo"],
+        help="Registered model ID to download",
+    )
+    p_dl.add_argument("--json-progress", action="store_true", help="Emit NDJSON progress events to stdout")
+
     p_mcp = sub.add_parser("mcp", help="Run stdio MCP server for Claude Code / Cursor / Codex / Antigravity")
     p_mcp.add_argument("--server-url", default="http://127.0.0.1:8088", help="URL of running mlx-het-turbo HTTP server")
 
@@ -193,6 +202,52 @@ def main() -> None:
         print(f"[mlx-het-turbo] Pulling precompiled ANE cache from {args.repo} -> {dst}")
         snapshot_download(repo_id=args.repo, repo_type=args.repo_type, local_dir=str(dst))
         print(f"[mlx-het-turbo] Precompiled ANE cache ready at: {dst}")
+    elif args.command == "download-model":
+        import json
+        import sys
+        from mlx_het_turbo.engine import download_model_with_progress
+
+        def _on_dl_progress(payload: dict) -> None:
+            if args.json_progress:
+                sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+            else:
+                pct = payload.get("percent", 0.0)
+                spd = payload.get("speed_mbps", 0.0)
+                cur = payload.get("current_file", "")
+                sys.stdout.write(f"\r[mlx-het-turbo] {args.model}: {pct:5.1f}% ({spd:.1f} MB/s) {cur[:48]:<48}")
+                sys.stdout.flush()
+
+        try:
+            resolved_path = download_model_with_progress(
+                model_id=args.model,
+                models_root=root / "models",
+                progress_cb=_on_dl_progress,
+            )
+            if args.json_progress:
+                sys.stdout.write(
+                    json.dumps(
+                        {"event": "done", "model_id": args.model, "path": str(resolved_path)},
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+                sys.stdout.flush()
+            else:
+                print(f"\n[mlx-het-turbo] Model ready at: {resolved_path}")
+        except Exception as exc:
+            if args.json_progress:
+                sys.stdout.write(
+                    json.dumps(
+                        {"event": "error", "model_id": args.model, "message": str(exc)},
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+                sys.stdout.flush()
+            else:
+                print(f"\n[mlx-het-turbo] Download failed: {exc}", file=sys.stderr)
+            raise SystemExit(1) from exc
     elif args.command == "bench":
         from mlx_het_turbo.bench_cli import run_bench_from_args
 

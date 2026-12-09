@@ -9,15 +9,28 @@ import UniformTypeIdentifiers
 final class EngineStore: ObservableObject {
     // Navigation & Chrome
     @Published var selectedWorkspace: WorkspaceSection = .studio
-    @Published var showInspector: Bool = true
-    @Published var appearance: AppearancePreference = .light
+    @Published var showInspector: Bool = false
+    @Published var showPreferences: Bool = false
+    @Published var appearance: AppearancePreference = .light {
+        didSet {
+            UserDefaults.standard.set(appearance.rawValue, forKey: "MLXHetTurboAppearance")
+        }
+    }
     @Published var language: AppLanguage = .zhHans {
         didSet {
             UserDefaults.standard.set(language.rawValue, forKey: "MLXHetTurboLanguage")
         }
     }
+    @Published var autoCheckUpdates: Bool = true {
+        didSet {
+            UserDefaults.standard.set(autoCheckUpdates, forKey: "MLXHetTurboAutoCheckUpdates")
+        }
+    }
     @Published var canvasZoomActual: Bool = false
     @Published var precisionMode: PrecisionMode = .bf16
+
+    // App Version & Automatic Update State
+    @Published var updateStatus: AppUpdateStatus = .idle
 
     // Live Hardware & Host Mach Telemetry
     @Published var memory: MachMemorySnapshot = .empty
@@ -27,7 +40,7 @@ final class EngineStore: ObservableObject {
     @Published var detectedChip: DetectedChipInfo?
     @Published var calibratedProfile: CalibratedChipProfile?
 
-    // Server Connection & Engine State
+    // Server Connection, Engine & Built-In Model Downloader State
     @Published var serverURL: URL = URL(string: "http://127.0.0.1:8088")!
     @Published var repoRoot: URL?
     @Published var customModelsDir: String?
@@ -38,37 +51,74 @@ final class EngineStore: ObservableObject {
     @Published var isMutatingModel: Bool = false
     @Published var serverStatus: ServerStatusResponse = ServerStatusResponse()
     @Published var models: [ModelRecord] = []
+    @Published var modelDownloads: [String: ModelDownloadProgress] = [:]
 
     // Studio Composer State
+    @Published var studioMode: StudioMode = .create
     @Published var promptText: String = ""
+    @Published var editPromptText: String = ""
     @Published var selectedModelID: String = "qwen-image-2.1-turbo"
     @Published var selectedSize: Int = 768
     @Published var selectedPresetID: String = "balanced"
     @Published var seedText: String = ""
     @Published var isGenerating: Bool = false
 
-    // Gallery & Active Artwork
+    // Studio Annotation & Image Edit State
+    @Published var editSourceImage: NSImage?
+    @Published var editSourceItemID: String?
+    @Published var editSourceBase64: String?
+    @Published var editSourceLabel: String = ""
+    @Published var editReferenceAttachments: [EditReferenceAttachment] = []
+    @Published var editBeforeCompareImage: NSImage?
+    @Published var isComparingBefore: Bool = false
+    @Published var showEditResultPreview: Bool = false
+    @Published var annotationTool: AnnotationTool = .brush
+    @Published var brushDiameterPx: Double = 46.0
+    @Published var editStrength: Double = 1.0
+    @Published var editMaskFeather: Int = 8
+    @Published var autoMaskQuery: String = ""
+    @Published var isRunningAutoMask: Bool = false
+    @Published var isEnhancingPrompt: Bool = false
+    @Published var showAutoMaskPopover: Bool = false
+    @Published var showEditFineTunePopover: Bool = false
+    @Published var maskBaseCGImage: CGImage?
+    @Published var maskOps: [MaskAnnotationOp] = []
+    @Published var maskRevision: Int = 0
+    private var maskUndoHistory: [(CGImage?, [MaskAnnotationOp])] = []
+    private var refThumbCache: [UUID: NSImage] = [:]
+
+    // Gallery & Curation Management
     @Published var galleryItems: [GalleryItem] = []
     @Published var activeStudioItem: GalleryItem?
     @Published var selectedGalleryItemID: String?
+    @Published var showGalleryInspector: Bool = false
     @Published var gallerySearchQuery: String = ""
     @Published var galleryModelFilter: String = "all"
+    @Published var gallerySortOrder: GallerySortOrder = .newest
+    @Published var isGallerySelectionMode: Bool = false
+    @Published var selectedGalleryIDs: Set<String> = []
 
-    // Transient Operator Notice
+    // Non-Intrusive Corner Toast Notice
     @Published var noticeMessage: String?
     @Published var noticeIsError: Bool = false
 
     private var pollingTask: Task<Void, Never>?
     private var noticeTask: Task<Void, Never>?
+    private var updateCheckTask: Task<Void, Never>?
     private var spawnedServerProcess: Process?
+    private var downloadProcesses: [String: Process] = [:]
+    private var downloadTasks: [String: Task<Void, Never>] = [:]
+    private var cancelledDownloadIDs: Set<String> = []
     private let imageCache = NSCache<NSString, NSImage>()
     private var lastGalleryPollDate: Date = .distantPast
     private var lastHardwarePollDate: Date = .distantPast
 
+    static let githubRepositoryWebURL = URL(string: "https://github.com/LiuTianjie/mlx-het-turbo")!
+
     private let fastSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 3.0
-        cfg.timeoutIntervalForResource = 5.0
+        cfg.timeoutIntervalForRequest = 3.5
+        cfg.timeoutIntervalForResource = 6.0
         return URLSession(configuration: cfg)
     }()
 
@@ -80,13 +130,28 @@ final class EngineStore: ObservableObject {
     }()
 
     init(autoStartPolling: Bool = true) {
-        self.imageCache.countLimit = 80
+        self.imageCache.countLimit = 100
+
         if let savedLang = UserDefaults.standard.string(forKey: "MLXHetTurboLanguage"),
            let parsedLang = AppLanguage(rawValue: savedLang) {
             self.language = parsedLang
         } else {
             self.language = .zhHans
         }
+
+        if let savedApp = UserDefaults.standard.string(forKey: "MLXHetTurboAppearance"),
+           let parsedApp = AppearancePreference(rawValue: savedApp) {
+            self.appearance = parsedApp
+        } else {
+            self.appearance = .light
+        }
+
+        if UserDefaults.standard.object(forKey: "MLXHetTurboAutoCheckUpdates") != nil {
+            self.autoCheckUpdates = UserDefaults.standard.bool(forKey: "MLXHetTurboAutoCheckUpdates")
+        } else {
+            self.autoCheckUpdates = true
+        }
+
         self.repoRoot = LocalRepoDiscovery.resolveRepoRoot()
         let savedModelsDir = UserDefaults.standard.string(forKey: "MLXHetTurboCustomModelsDir")
         self.customModelsDir = (savedModelsDir?.isEmpty == false) ? savedModelsDir : nil
@@ -98,10 +163,20 @@ final class EngineStore: ObservableObject {
 
         if autoStartPolling {
             startPolling()
+            if autoCheckUpdates {
+                scheduleInitialUpdateCheck()
+            }
         }
     }
 
     // MARK: - Derived Properties
+
+    var currentAppVersion: String {
+        if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
+            return ver
+        }
+        return "0.4.0"
+    }
 
     func L(_ zh: String, _ en: String) -> String {
         language.tr(zh, en)
@@ -137,8 +212,12 @@ final class EngineStore: ObservableObject {
         return models.first(where: { $0.id == selectedModelID })
     }
 
+    var selectedModelRecord: ModelRecord? {
+        models.first(where: { $0.id == selectedModelID })
+    }
+
     var filteredGalleryItems: [GalleryItem] {
-        galleryItems.filter { item in
+        let filtered = galleryItems.filter { item in
             let matchesModel = (galleryModelFilter == "all") || (item.modelID == galleryModelFilter)
             let trimmed = gallerySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { return matchesModel }
@@ -150,13 +229,24 @@ final class EngineStore: ObservableObject {
                 || item.resolutionLabel.lowercased().contains(q)
             )
         }
+
+        switch gallerySortOrder {
+        case .newest:
+            return filtered.sorted { $0.createdAt > $1.createdAt }
+        case .fastest:
+            return filtered.sorted {
+                let lhs = $0.telemetry.totalSeconds > 0 ? $0.telemetry.totalSeconds : .greatestFiniteMagnitude
+                let rhs = $1.telemetry.totalSeconds > 0 ? $1.telemetry.totalSeconds : .greatestFiniteMagnitude
+                return lhs < rhs
+            }
+        }
     }
 
     var selectedGalleryItem: GalleryItem? {
         if let id = selectedGalleryItemID, let match = galleryItems.first(where: { $0.id == id }) {
             return match
         }
-        return filteredGalleryItems.first
+        return nil
     }
 
     var mcpCommandPath: String {
@@ -201,7 +291,7 @@ final class EngineStore: ObservableObject {
         let raw = serverStatus.detail.trimmingCharacters(in: .whitespacesAndNewlines)
         guard language.isChinese else { return raw }
         if raw.isEmpty || raw == "Local server not running" {
-            return "本地推理服务未启动"
+            return "本地推理服务尚未启动"
         }
         if raw.hasPrefix("Completed in ") {
             let dur = raw.replacingOccurrences(of: "Completed in ", with: "")
@@ -221,21 +311,54 @@ final class EngineStore: ObservableObject {
     }
 
     var engineStateLabel: String {
-        if isStartingServer { return L("正在启动服务", "Starting Server") }
-        if isStoppingServer { return L("正在停止服务", "Stopping Server") }
-        if !isServerOnline { return L("离线（本地模式）", "Offline (Local Mode)") }
+        if isStartingServer { return L("正在启动", "Starting") }
+        if isStoppingServer { return L("正在停止", "Stopping") }
+        if !isServerOnline { return L("服务未启动", "Engine Offline") }
         switch serverStatus.state.lowercased() {
-        case "ready": return L("引擎就绪", "Engine Ready")
+        case "ready": return L("引擎就绪", "Ready")
         case "generating": return L("正在生成", "Generating")
-        case "loading": return L("正在加载权重", "Loading Weights")
-        case "warming": return L("正在预热管线", "Warming Pipelines")
-        case "error": return L("引擎错误", "Engine Error")
-        default: return L("引擎空闲", "Engine Idle")
+        case "loading": return L("加载权重", "Loading")
+        case "warming": return L("预热管线", "Warming")
+        case "error": return L("运行异常", "Error")
+        default: return L("空闲待命", "Idle")
         }
     }
 
     var isBusyGenerating: Bool {
-        isGenerating || serverStatus.state.lowercased() == "generating"
+        isGenerating || isRunningAutoMask || isEnhancingPrompt || serverStatus.state.lowercased() == "generating"
+    }
+
+    var canUndoMask: Bool {
+        !maskUndoHistory.isEmpty
+    }
+
+    var hasActiveMask: Bool {
+        maskBaseCGImage != nil || !maskOps.isEmpty
+    }
+
+    var activeStudioPromptText: String {
+        studioMode == .edit ? editPromptText : promptText
+    }
+
+    var canTriggerPrimaryStudioAction: Bool {
+        guard !isBusyGenerating else { return false }
+        let trimmed = activeStudioPromptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if studioMode == .edit {
+            return editSourceImage != nil
+        }
+        return true
+    }
+
+    func referenceThumbnail(for attachment: EditReferenceAttachment) -> NSImage? {
+        if let cached = refThumbCache[attachment.id] {
+            return cached
+        }
+        if let data = Data(base64Encoded: attachment.pngBase64), let img = NSImage(data: data) {
+            refThumbCache[attachment.id] = img
+            return img
+        }
+        return nil
     }
 
     // MARK: - Local Offline Data Hydration
@@ -264,29 +387,24 @@ final class EngineStore: ObservableObject {
         }
 
         let localGallery = LocalRepoDiscovery.scanLocalGallery(repoRoot: repoRoot, limit: 200)
-        if !localGallery.isEmpty && (galleryItems.isEmpty || !isServerOnline) {
+        if !isServerOnline || galleryItems.isEmpty {
             self.galleryItems = localGallery
             if activeStudioItem == nil {
                 selectInitialStudioArtwork(from: localGallery)
-            }
-            if selectedGalleryItemID == nil {
-                selectedGalleryItemID = localGallery.first?.id
             }
         }
     }
 
     private func selectInitialStudioArtwork(from items: [GalleryItem]) {
-        guard !items.isEmpty else { return }
-        if let first = items.first {
-            activeStudioItem = first
-            if promptText.isEmpty {
-                promptText = first.prompt
-            }
-            selectedModelID = first.modelID
-            selectedSize = snapSupportedSize(first.width)
-            selectedPresetID = normalizedPreset(first.presetID)
-            seedText = String(first.seed)
+        guard let first = items.first else { return }
+        activeStudioItem = first
+        if promptText.isEmpty {
+            promptText = first.prompt
         }
+        selectedModelID = first.modelID
+        selectedSize = snapSupportedSize(first.width)
+        selectedPresetID = normalizedPreset(first.presetID)
+        seedText = String(first.seed)
     }
 
     private func snapSupportedSize(_ raw: Int) -> Int {
@@ -324,7 +442,7 @@ final class EngineStore: ObservableObject {
     func refreshAllNow() {
         Task {
             await pollOnce(forceAll: true)
-            showNotice(L("硬件遥测已刷新", "Telemetry refreshed"), isError: false)
+            showNotice(L("状态已刷新", "Telemetry refreshed"), isError: false)
         }
     }
 
@@ -333,15 +451,11 @@ final class EngineStore: ObservableObject {
             self.memory = snap
         }
 
-        // Poll /api/status
         do {
             let status: ServerStatusResponse = try await getJSON("/api/status", session: fastSession)
             self.isServerOnline = true
             self.isStartingServer = false
             self.serverStatus = status
-            if status.state.lowercased() != "generating" && !isGenerating {
-                // Keep synced
-            }
 
             let now = Date()
             if forceAll || models.isEmpty || now.timeIntervalSince(lastHardwarePollDate) > 6.0 {
@@ -358,7 +472,7 @@ final class EngineStore: ObservableObject {
             if !isStartingServer {
                 self.serverStatus = ServerStatusResponse(
                     state: "offline",
-                    detail: L("本地推理服务未运行 — 当前读取本地缓存与输出目录", "Local engine offline — reading cached silicon & outputs"),
+                    detail: L("本地服务未启动", "Local engine offline"),
                     activeModel: nil,
                     aneCacheReady: models.contains(where: { $0.aneCacheStatus.isReady })
                 )
@@ -381,7 +495,7 @@ final class EngineStore: ObservableObject {
             }
             self.models = enriched
         } catch {
-            // Keep existing local or previous list
+            // Keep existing local list
         }
     }
 
@@ -401,7 +515,7 @@ final class EngineStore: ObservableObject {
 
     private func fetchGalleryFromServer() async {
         do {
-            let resp: GalleryAPIResponse = try await getJSON("/api/gallery?limit=60", session: fastSession)
+            let resp: GalleryAPIResponse = try await getJSON("/api/gallery?limit=160", session: fastSession)
             let fm = FileManager.default
             let resolved: [GalleryItem] = resp.items.map { item in
                 var copy = item
@@ -413,17 +527,310 @@ final class EngineStore: ObservableObject {
                 }
                 return copy
             }
-            if !resolved.isEmpty {
-                self.galleryItems = resolved
-                if activeStudioItem == nil {
-                    selectInitialStudioArtwork(from: resolved)
-                }
-                if selectedGalleryItemID == nil {
-                    selectedGalleryItemID = resolved.first?.id
-                }
+            self.galleryItems = resolved
+            if activeStudioItem == nil && !resolved.isEmpty {
+                selectInitialStudioArtwork(from: resolved)
+            }
+            if let selID = selectedGalleryItemID, !resolved.contains(where: { $0.id == selID }) {
+                selectedGalleryItemID = nil
+                showGalleryInspector = false
             }
         } catch {
             // Keep local gallery fallback
+        }
+    }
+
+    // MARK: - Automatic & Manual Update Check
+
+    private func scheduleInitialUpdateCheck() {
+        updateCheckTask?.cancel()
+        updateCheckTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.0))
+            guard !Task.isCancelled, let self else { return }
+            await self.performUpdateCheck(silent: true)
+        }
+    }
+
+    func checkForUpdates(silent: Bool = false) {
+        updateCheckTask?.cancel()
+        updateCheckTask = Task { [weak self] in
+            guard let self else { return }
+            await self.performUpdateCheck(silent: silent)
+        }
+    }
+
+    private func performUpdateCheck(silent: Bool) async {
+        if !silent {
+            updateStatus = .checking
+        }
+        let current = currentAppVersion
+
+        // 1. Try GitHub Releases latest endpoint
+        if let releaseURL = URL(string: "https://api.github.com/repos/LiuTianjie/mlx-het-turbo/releases/latest") {
+            var req = URLRequest(url: releaseURL)
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            req.setValue("MLXHetTurboApp/\(current)", forHTTPHeaderField: "User-Agent")
+            if let (data, resp) = try? await fastSession.data(for: req),
+               let http = resp as? HTTPURLResponse,
+               http.statusCode == 200,
+               let release = try? JSONDecoder().decode(GitHubLatestReleaseDTO.self, from: data) {
+                let cleanRemote = Self.cleanVersionString(release.tagName)
+                let targetURL = URL(string: release.htmlURL) ?? Self.githubRepositoryWebURL
+                if Self.isVersion(cleanRemote, newerThan: current) {
+                    updateStatus = .available(version: cleanRemote, url: targetURL, notes: release.body)
+                    if !silent {
+                        showNotice(L("发现新版本 v\(cleanRemote)", "New version v\(cleanRemote) available"), isError: false)
+                    }
+                } else {
+                    updateStatus = .upToDate(current: current)
+                    if !silent {
+                        showNotice(L("当前已是最新版本 v\(current)", "You're up to date (v\(current))"), isError: false)
+                    }
+                }
+                return
+            }
+        }
+
+        // 2. Fallback: Check main branch pyproject.toml version
+        if let rawTomlURL = URL(string: "https://raw.githubusercontent.com/LiuTianjie/mlx-het-turbo/main/pyproject.toml") {
+            var req = URLRequest(url: rawTomlURL)
+            req.setValue("MLXHetTurboApp/\(current)", forHTTPHeaderField: "User-Agent")
+            if let (data, resp) = try? await fastSession.data(for: req),
+               let http = resp as? HTTPURLResponse,
+               http.statusCode == 200,
+               let text = String(data: data, encoding: .utf8),
+               let remoteVer = Self.parsePyprojectVersion(from: text) {
+                let cleanRemote = Self.cleanVersionString(remoteVer)
+                if Self.isVersion(cleanRemote, newerThan: current) {
+                    updateStatus = .available(version: cleanRemote, url: Self.githubRepositoryWebURL, notes: nil)
+                    if !silent {
+                        showNotice(L("发现新版本 v\(cleanRemote)", "New version v\(cleanRemote) available"), isError: false)
+                    }
+                } else {
+                    updateStatus = .upToDate(current: current)
+                    if !silent {
+                        showNotice(L("当前已是最新版本 v\(current)", "You're up to date (v\(current))"), isError: false)
+                    }
+                }
+                return
+            }
+        }
+
+        if !silent {
+            let errMsg = L("无法连接更新服务器", "Unable to reach update server")
+            updateStatus = .failed(message: errMsg)
+            showNotice(errMsg, isError: true)
+        }
+    }
+
+    func openUpdateURL() {
+        let target = updateStatus.releaseURL ?? Self.githubRepositoryWebURL
+        NSWorkspace.shared.open(target)
+    }
+
+    private static func cleanVersionString(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("v") || s.hasPrefix("V") {
+            s.removeFirst()
+        }
+        return s
+    }
+
+    private static func parsePyprojectVersion(from content: String) -> String? {
+        for line in content.splitlines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("version") && trimmed.contains("=") {
+                let parts = trimmed.split(separator: "=", maxSplits: 1)
+                if parts.count == 2 {
+                    let rhs = parts[1].trimmingCharacters(in: .whitespaces)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                    if !rhs.isEmpty { return rhs }
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func isVersion(_ remote: String, newerThan current: String) -> Bool {
+        let rParts = remote.split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 }
+        let cParts = current.split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 }
+        let count = max(rParts.count, cParts.count)
+        for i in 0..<count {
+            let rv = i < rParts.count ? rParts[i] : 0
+            let cv = i < cParts.count ? cParts[i] : 0
+            if rv != cv { return rv > cv }
+        }
+        return false
+    }
+
+    // MARK: - Built-in Streaming Model Downloader
+
+    private func resolveCLIBinary() -> URL? {
+        var candidates: [URL] = []
+        if let repoRoot {
+            candidates.append(repoRoot.appendingPathComponent(".venv/bin/mlx-het-turbo"))
+        }
+        candidates.append(URL(fileURLWithPath: "/opt/homebrew/bin/mlx-het-turbo"))
+        candidates.append(URL(fileURLWithPath: "/usr/local/bin/mlx-het-turbo"))
+        return candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
+    }
+
+    func isDownloadingModel(_ modelID: String) -> Bool {
+        modelDownloads[modelID] != nil
+    }
+
+    func downloadModel(_ modelID: String) {
+        guard modelDownloads[modelID] == nil else { return }
+        guard let cliURL = resolveCLIBinary() else {
+            showNotice(
+                L("未找到 mlx-het-turbo 环境，请先执行 install.sh", "mlx-het-turbo CLI not found. Run install.sh first."),
+                isError: true
+            )
+            return
+        }
+
+        cancelledDownloadIDs.remove(modelID)
+        modelDownloads[modelID] = ModelDownloadProgress(
+            modelID: modelID,
+            percent: 0.0,
+            downloadedBytes: 0,
+            totalBytes: 0,
+            speedMBps: 0.0,
+            currentFile: L("正在连接 Hugging Face…", "Connecting to Hugging Face..."),
+            filesDone: 0,
+            filesTotal: 0
+        )
+
+        let proc = Process()
+        proc.executableURL = cliURL
+        if let repoRoot {
+            proc.currentDirectoryURL = repoRoot
+        }
+        var args = ["download-model", "--model", modelID, "--json-progress"]
+        if let repoRoot {
+            args = ["--root", repoRoot.path] + args
+        }
+        proc.arguments = args
+
+        var env = ProcessInfo.processInfo.environment
+        env["PYTHONUNBUFFERED"] = "1"
+        if let customModelsDir, !customModelsDir.isEmpty {
+            env["MLX_HET_TURBO_MODELS_DIR"] = customModelsDir
+        }
+        proc.environment = env
+
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+
+        do {
+            try proc.run()
+        } catch {
+            modelDownloads.removeValue(forKey: modelID)
+            showNotice(L("启动下载失败：\(error.localizedDescription)", "Failed to start download: \(error.localizedDescription)"), isError: true)
+            return
+        }
+
+        downloadProcesses[modelID] = proc
+        let handle = outPipe.fileHandleForReading
+
+        let streamTask = Task.detached { [weak self] in
+            let decoder = JSONDecoder()
+            var finishedViaEvent = false
+            do {
+                for try await line in handle.bytes.lines {
+                    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty,
+                          let data = trimmed.data(using: .utf8),
+                          let evt = try? decoder.decode(ModelDownloadNDJSONEvent.self, from: data) else {
+                        continue
+                    }
+
+                    if evt.event == "progress" {
+                        await MainActor.run {
+                            guard let self, self.modelDownloads[modelID] != nil else { return }
+                            self.modelDownloads[modelID] = ModelDownloadProgress(
+                                modelID: modelID,
+                                percent: evt.percent ?? 0.0,
+                                downloadedBytes: evt.downloadedBytes ?? 0,
+                                totalBytes: evt.totalBytes ?? 0,
+                                speedMBps: evt.speedMBps ?? 0.0,
+                                currentFile: evt.currentFile ?? "",
+                                filesDone: evt.filesDone ?? 0,
+                                filesTotal: evt.filesTotal ?? 0
+                            )
+                        }
+                    } else if evt.event == "done" {
+                        finishedViaEvent = true
+                        await MainActor.run {
+                            guard let self else { return }
+                            self.finishModelDownload(modelID: modelID, errorMessage: nil)
+                        }
+                    } else if evt.event == "error" {
+                        finishedViaEvent = true
+                        let msg = evt.message ?? "Download error"
+                        await MainActor.run {
+                            guard let self else { return }
+                            self.finishModelDownload(modelID: modelID, errorMessage: msg)
+                        }
+                    }
+                }
+            } catch {
+                // Stream closed or cancelled
+            }
+
+            proc.waitUntilExit()
+            if !finishedViaEvent {
+                let code = proc.terminationStatus
+                await MainActor.run {
+                    guard let self else { return }
+                    if self.cancelledDownloadIDs.contains(modelID) {
+                        self.cancelledDownloadIDs.remove(modelID)
+                        return
+                    }
+                    if code == 0 {
+                        self.finishModelDownload(modelID: modelID, errorMessage: nil)
+                    } else {
+                        self.finishModelDownload(
+                            modelID: modelID,
+                            errorMessage: self.L("下载中断（代码 \(code)）", "Download interrupted (code \(code))")
+                        )
+                    }
+                }
+            }
+        }
+
+        downloadTasks[modelID] = streamTask
+    }
+
+    func cancelModelDownload(_ modelID: String) {
+        cancelledDownloadIDs.insert(modelID)
+        if let proc = downloadProcesses.removeValue(forKey: modelID), proc.isRunning {
+            proc.terminate()
+        }
+        downloadTasks.removeValue(forKey: modelID)?.cancel()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+            _ = modelDownloads.removeValue(forKey: modelID)
+        }
+        showNotice(L("已暂停下载，下次可断点续传", "Download paused (resumable)"), isError: false)
+    }
+
+    private func finishModelDownload(modelID: String, errorMessage: String?) {
+        downloadProcesses.removeValue(forKey: modelID)
+        downloadTasks.removeValue(forKey: modelID)
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+            _ = modelDownloads.removeValue(forKey: modelID)
+        }
+        refreshLocalSnapshot()
+        if isServerOnline {
+            Task { await fetchModelsFromServer() }
+        }
+        if let errorMessage {
+            showNotice(L("下载失败：\(errorMessage)", "Download failed: \(errorMessage)"), isError: true)
+        } else {
+            let displayName = models.first(where: { $0.id == modelID })?.shortName ?? modelID
+            showNotice(L("\(displayName) 下载完成", "\(displayName) ready"), isError: false)
         }
     }
 
@@ -432,13 +839,18 @@ final class EngineStore: ObservableObject {
     func generateImage() {
         let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            showNotice(L("请先输入提示词后再生成。", "Enter a prompt before generating."), isError: true)
+            showNotice(L("请输入画面描述后再生成", "Enter a prompt before generating"), isError: true)
             return
         }
         guard !isGenerating else { return }
 
+        if let record = selectedModelRecord, !record.downloaded {
+            showNotice(L("\(record.shortName) 尚未下载，可先一键拉取权重", "\(record.shortName) is not downloaded yet"), isError: true)
+            return
+        }
+
         if !isServerOnline {
-            showNotice(L("本地引擎离线，请先在「运行环境」点击启动服务。", "Engine server is offline. Click Start Server in Runtime to generate."), isError: true)
+            showNotice(L("推理服务未启动，请先启动本地引擎", "Engine offline — start the local engine first"), isError: true)
             return
         }
 
@@ -475,13 +887,15 @@ final class EngineStore: ObservableObject {
                         item.localFilePath = candidate.path
                     }
                 }
-                self.activeStudioItem = item
-                self.seedText = String(item.seed)
-                self.galleryItems.removeAll(where: { $0.id == item.id })
-                self.galleryItems.insert(item, at: 0)
-                self.selectedGalleryItemID = item.id
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                    self.activeStudioItem = item
+                    self.seedText = String(item.seed)
+                    self.galleryItems.removeAll(where: { $0.id == item.id })
+                    self.galleryItems.insert(item, at: 0)
+                    self.selectedGalleryItemID = item.id
+                }
                 let sec = String(format: "%.2fs", item.telemetry.totalSeconds)
-                showNotice(L("已生成 \(item.resolutionLabel)，耗时 \(sec)", "Generated \(item.resolutionLabel) in \(sec)"), isError: false)
+                showNotice(L("生成完成 · \(sec)", "Completed in \(sec)"), isError: false)
                 await pollOnce(forceAll: true)
             } catch {
                 showNotice(L("生成失败：\(error.localizedDescription)", "Generation failed: \(error.localizedDescription)"), isError: true)
@@ -492,7 +906,7 @@ final class EngineStore: ObservableObject {
     func calibrateSilicon() {
         guard !isCalibrating else { return }
         if !isServerOnline {
-            showNotice(L("请先启动本地服务后再执行芯片实时标定。", "Start the local engine server first to run live Silicon calibration."), isError: true)
+            showNotice(L("请先启动引擎服务后再执行算力标定", "Start the local engine first to calibrate Silicon"), isError: true)
             return
         }
         isCalibrating = true
@@ -505,7 +919,7 @@ final class EngineStore: ObservableObject {
                     let sec = String(format: "%.2fs", profile.calibrationSeconds)
                     showNotice(L("已完成 \(profile.deviceName) 标定（\(sec)）", "Calibrated \(profile.deviceName) in \(sec)"), isError: false)
                 } else {
-                    showNotice(L("芯片标定完成。", "Calibration completed."), isError: false)
+                    showNotice(L("芯片算力标定完成", "Calibration completed"), isError: false)
                 }
                 await pollOnce(forceAll: true)
             } catch {
@@ -517,7 +931,7 @@ final class EngineStore: ObservableObject {
     func loadModel(_ modelID: String) {
         guard !isMutatingModel else { return }
         if !isServerOnline {
-            showNotice(L("请先启动本地服务再加载模型。", "Start the local engine server before loading a model."), isError: true)
+            showNotice(L("请先启动引擎服务再加载模型", "Start the local engine before loading a model"), isError: true)
             return
         }
         isMutatingModel = true
@@ -531,10 +945,11 @@ final class EngineStore: ObservableObject {
                 )
                 self.serverStatus = status
                 self.selectedModelID = modelID
-                showNotice(L("已加载 \(modelID)", "Loaded \(modelID)"), isError: false)
+                let short = models.first(where: { $0.id == modelID })?.shortName ?? modelID
+                showNotice(L("\(short) 已加载就绪", "Loaded \(short)"), isError: false)
                 await pollOnce(forceAll: true)
             } catch {
-                showNotice(L("模型加载失败：\(error.localizedDescription)", "Failed to load model: \(error.localizedDescription)"), isError: true)
+                showNotice(L("加载失败：\(error.localizedDescription)", "Failed to load model: \(error.localizedDescription)"), isError: true)
             }
         }
     }
@@ -548,7 +963,7 @@ final class EngineStore: ObservableObject {
             do {
                 let status: ServerStatusResponse = try await postEmpty("/api/models/unload", session: fastSession)
                 self.serverStatus = status
-                showNotice(L("已卸载模型并释放统一内存", "Model unloaded and unified memory released"), isError: false)
+                showNotice(L("已卸载常驻模型并释放内存", "Model unloaded and memory freed"), isError: false)
                 await pollOnce(forceAll: true)
             } catch {
                 showNotice(L("卸载失败：\(error.localizedDescription)", "Unload failed: \(error.localizedDescription)"), isError: true)
@@ -559,7 +974,7 @@ final class EngineStore: ObservableObject {
     func chooseCustomModelsFolder() {
         let panel = NSOpenPanel()
         panel.title = L("选择模型权重目录", "Select Models Folder")
-        panel.message = L("请选择存放 mflux / Hugging Face 模型权重的文件夹。", "Choose a folder containing downloaded mflux / Hugging Face model weights.")
+        panel.message = L("选择存放本地或 Hugging Face 模型权重的文件夹。", "Choose a folder containing local or Hugging Face model weights.")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -567,30 +982,24 @@ final class EngineStore: ObservableObject {
         customModelsDir = url.path
         UserDefaults.standard.set(url.path, forKey: "MLXHetTurboCustomModelsDir")
         refreshLocalSnapshot()
-        showNotice(L("已设置模型目录：\(url.lastPathComponent)（如服务运行中请重启生效）", "Models folder set to \(url.lastPathComponent). Restart server if running."), isError: false)
+        showNotice(L("模型目录已设为 \(url.lastPathComponent)", "Models folder set to \(url.lastPathComponent)"), isError: false)
     }
 
     func clearCustomModelsFolder() {
         customModelsDir = nil
         UserDefaults.standard.removeObject(forKey: "MLXHetTurboCustomModelsDir")
         refreshLocalSnapshot()
-        showNotice(L("已清除自定义目录（恢复扫描本地 models/ 与 HF 缓存）", "Cleared custom models folder (using local models/ and HF cache)."), isError: false)
+        showNotice(L("已恢复默认模型扫描目录", "Restored default model discovery"), isError: false)
     }
 
     func startServer() {
         guard !isStartingServer, !isServerOnline else { return }
         guard let repoRoot else {
-            showNotice(L("未找到项目根目录，请安装至 ~/mlx-het-turbo 或设置 MLX_HET_TURBO_ROOT。", "Repository root not found. Install into ~/mlx-het-turbo or set MLX_HET_TURBO_ROOT."), isError: true)
+            showNotice(L("未找到项目目录，请设置 MLX_HET_TURBO_ROOT", "Repository root not found"), isError: true)
             return
         }
-
-        let candidateBins = [
-            repoRoot.appendingPathComponent(".venv/bin/mlx-het-turbo"),
-            URL(fileURLWithPath: "/opt/homebrew/bin/mlx-het-turbo"),
-            URL(fileURLWithPath: "/usr/local/bin/mlx-het-turbo")
-        ]
-        guard let cliURL = candidateBins.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            showNotice(L("未找到 mlx-het-turbo 可执行程序，请先运行 install.sh 初始化环境。", "mlx-het-turbo CLI not found. Run install.sh or create .venv first."), isError: true)
+        guard let cliURL = resolveCLIBinary() else {
+            showNotice(L("未找到 mlx-het-turbo，请先运行 install.sh", "mlx-het-turbo CLI not found"), isError: true)
             return
         }
 
@@ -628,7 +1037,7 @@ final class EngineStore: ObservableObject {
         do {
             try proc.run()
             self.spawnedServerProcess = proc
-            showNotice(L("正在 127.0.0.1:8088 启动本地推理服务…", "Starting mlx-het-turbo server on 127.0.0.1:8088..."), isError: false)
+            showNotice(L("正在启动本地推理引擎…", "Starting local inference engine..."), isError: false)
             Task {
                 for _ in 0..<25 {
                     try? await Task.sleep(for: .milliseconds(500))
@@ -639,7 +1048,7 @@ final class EngineStore: ObservableObject {
             }
         } catch {
             self.isStartingServer = false
-            showNotice(L("服务启动失败：\(error.localizedDescription)", "Failed to launch server: \(error.localizedDescription)"), isError: true)
+            showNotice(L("启动失败：\(error.localizedDescription)", "Failed to launch engine: \(error.localizedDescription)"), isError: true)
         }
     }
 
@@ -657,7 +1066,7 @@ final class EngineStore: ObservableObject {
             spawnedServerProcess = nil
             try? await Task.sleep(for: .milliseconds(450))
             await pollOnce(forceAll: true)
-            showNotice(L("推理服务已停止并释放内存", "Engine server stopped and memory released"), isError: false)
+            showNotice(L("引擎已停止，统一内存已释放", "Engine stopped and memory released"), isError: false)
         }
     }
 
@@ -665,7 +1074,513 @@ final class EngineStore: ObservableObject {
         NSWorkspace.shared.open(serverURL)
     }
 
-    // MARK: - Studio & Gallery Utilities
+    // MARK: - Studio Annotation & Image Editing Actions
+
+    func performPrimaryStudioAction() {
+        if studioMode == .edit {
+            runEditImage()
+        } else {
+            generateImage()
+        }
+    }
+
+    func switchStudioMode(_ mode: StudioMode) {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+            studioMode = mode
+            isComparingBefore = false
+        }
+        if mode == .edit {
+            ensureEditCapableModelSelected()
+            if editSourceImage == nil, let active = activeStudioItem {
+                loadGalleryItemAsEditSource(active, clearPrompt: false)
+            }
+        }
+    }
+
+    func enterEditMode(with item: GalleryItem) {
+        loadGalleryItemAsEditSource(item, clearPrompt: false)
+        ensureEditCapableModelSelected()
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            studioMode = .edit
+            selectedWorkspace = .studio
+            showEditResultPreview = false
+            isComparingBefore = false
+        }
+        showNotice(L("已载入画布，可直接涂抹标注或输入自然语言编辑", "Loaded into Edit canvas — paint a mask or describe changes"), isError: false)
+    }
+
+    func promoteActiveResultToEditSource() {
+        guard let active = activeStudioItem else { return }
+        loadGalleryItemAsEditSource(active, clearPrompt: false)
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+            showEditResultPreview = false
+            isComparingBefore = false
+            editBeforeCompareImage = nil
+        }
+        showNotice(L("已切换为当前结果，可继续多轮编辑", "Result promoted as new source for iterative editing"), isError: false)
+    }
+
+    func returnToEditCanvas() {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+            showEditResultPreview = false
+            isComparingBefore = false
+        }
+    }
+
+    private func ensureEditCapableModelSelected() {
+        if let current = selectedModelRecord, current.supportsEdit {
+            return
+        }
+        if let editModel = models.first(where: { $0.downloaded && $0.supportsEdit })
+            ?? models.first(where: { $0.supportsEdit }) {
+            selectedModelID = editModel.id
+        } else {
+            selectedModelID = "qwen-image-2.1-turbo"
+        }
+    }
+
+    private func loadGalleryItemAsEditSource(_ item: GalleryItem, clearPrompt: Bool) {
+        guard let img = loadImage(for: item) else { return }
+        editSourceImage = img
+        editSourceItemID = item.id
+        editSourceBase64 = nil
+        editSourceLabel = item.filename
+        selectedSize = snapSupportedSize(max(item.width, item.height))
+        if clearPrompt {
+            editPromptText = ""
+        }
+        resetMaskState()
+    }
+
+    func importEditSourceFromDisk() {
+        let panel = NSOpenPanel()
+        panel.title = L("选择要编辑的图片", "Choose Image to Edit")
+        panel.allowedContentTypes = [.png, .jpeg, .webP, .tiff, .heic]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importEditSource(from: url)
+    }
+
+    func importEditSource(from url: URL) {
+        guard let img = NSImage(contentsOf: url),
+              let encoded = Self.encodeImageAsPNG(img) else {
+            showNotice(L("无法读取该图片文件", "Unable to read image file"), isError: true)
+            return
+        }
+        ensureEditCapableModelSelected()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+            editSourceImage = img
+            editSourceItemID = nil
+            editSourceBase64 = encoded.base64
+            editSourceLabel = url.lastPathComponent
+            selectedSize = snapSupportedSize(max(encoded.width, encoded.height))
+            studioMode = .edit
+            selectedWorkspace = .studio
+            showEditResultPreview = false
+            isComparingBefore = false
+            editBeforeCompareImage = nil
+            resetMaskState()
+        }
+        showNotice(L("已导入 \(url.lastPathComponent)", "Imported \(url.lastPathComponent)"), isError: false)
+    }
+
+    func addReferenceImageFromDisk() {
+        guard editReferenceAttachments.count < 4 else {
+            showNotice(L("最多支持添加 4 张参考图", "Up to 4 reference images supported"), isError: false)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.title = L("添加参考图（风格 / 物体 / 人物）", "Add Reference Images")
+        panel.allowedContentTypes = [.png, .jpeg, .webP, .tiff, .heic]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        var added = 0
+        for url in panel.urls {
+            if editReferenceAttachments.count >= 4 { break }
+            guard let img = NSImage(contentsOf: url),
+                  let encoded = Self.encodeImageAsPNG(img) else { continue }
+            let att = EditReferenceAttachment(
+                label: url.lastPathComponent,
+                pngBase64: encoded.base64,
+                width: encoded.width,
+                height: encoded.height
+            )
+            refThumbCache[att.id] = img
+            editReferenceAttachments.append(att)
+            added += 1
+        }
+        if added > 0 {
+            showNotice(L("已添加 \(added) 张参考图", "Added \(added) reference image(s)"), isError: false)
+        }
+    }
+
+    func removeReferenceAttachment(_ id: UUID) {
+        editReferenceAttachments.removeAll { $0.id == id }
+        refThumbCache.removeValue(forKey: id)
+    }
+
+    func clearEditSource() {
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+            editSourceImage = nil
+            editSourceItemID = nil
+            editSourceBase64 = nil
+            editSourceLabel = ""
+            editReferenceAttachments.removeAll()
+            refThumbCache.removeAll()
+            editBeforeCompareImage = nil
+            showEditResultPreview = false
+            isComparingBefore = false
+            resetMaskState()
+        }
+    }
+
+    var editSourcePixelSize: (width: Int, height: Int) {
+        guard let img = editSourceImage else { return (selectedSize, selectedSize) }
+        if let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil),
+           cg.width > 0, cg.height > 0 {
+            return (cg.width, cg.height)
+        }
+        let w = Int(img.size.width.rounded())
+        let h = Int(img.size.height.rounded())
+        return (max(w, selectedSize), max(h, selectedSize))
+    }
+
+    private func resetMaskState() {
+        maskBaseCGImage = nil
+        maskOps.removeAll()
+        maskUndoHistory.removeAll()
+        maskRevision &+= 1
+    }
+
+    func pushMaskUndoSnapshot() {
+        maskUndoHistory.append((maskBaseCGImage, maskOps))
+        if maskUndoHistory.count > 30 {
+            maskUndoHistory.removeFirst()
+        }
+    }
+
+    func appendMaskOp(_ op: MaskAnnotationOp) {
+        maskOps.append(op)
+        maskRevision &+= 1
+    }
+
+    func undoMask() {
+        guard let prev = maskUndoHistory.popLast() else { return }
+        maskBaseCGImage = prev.0
+        maskOps = prev.1
+        maskRevision &+= 1
+    }
+
+    func clearMask() {
+        guard hasActiveMask else { return }
+        pushMaskUndoSnapshot()
+        maskBaseCGImage = nil
+        maskOps.removeAll()
+        maskRevision &+= 1
+    }
+
+    func invertMask() {
+        pushMaskUndoSnapshot()
+        maskOps.append(MaskAnnotationOp(kind: .invert))
+        maskRevision &+= 1
+    }
+
+    func adjustBrushDiameter(delta: Double) {
+        brushDiameterPx = min(max(brushDiameterPx + delta, 12.0), 120.0)
+    }
+
+    func renderCompositeMaskCGImage(width: Int, height: Int) -> CGImage? {
+        guard hasActiveMask, width > 0, height > 0 else { return nil }
+        let colorSpace = CGColorSpaceCreateDeviceGray()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else { return nil }
+
+        let fullRect = CGRect(x: 0, y: 0, width: width, height: height)
+        ctx.setFillColor(gray: 0.0, alpha: 1.0)
+        ctx.fill(fullRect)
+
+        // Flip to top-left origin so normalized SwiftUI (x, y) coordinates map 1:1
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: 1, y: -1)
+
+        if let base = maskBaseCGImage {
+            // Draw base mask upright in flipped coordinates
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: CGFloat(height))
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(base, in: fullRect)
+            ctx.restoreGState()
+        }
+
+        let wF = CGFloat(width)
+        let hF = CGFloat(height)
+        for op in maskOps {
+            switch op.kind {
+            case let .stroke(points, diameterFraction, isEraser):
+                guard !points.isEmpty else { continue }
+                let lineW = max(2.0, CGFloat(diameterFraction) * max(wF, hF))
+                ctx.setLineCap(.round)
+                ctx.setLineJoin(.round)
+                ctx.setLineWidth(lineW)
+                ctx.setStrokeColor(gray: isEraser ? 0.0 : 1.0, alpha: 1.0)
+                ctx.setFillColor(gray: isEraser ? 0.0 : 1.0, alpha: 1.0)
+                if points.count == 1 {
+                    let pt = CGPoint(x: CGFloat(points[0].x) * wF, y: CGFloat(points[0].y) * hF)
+                    let r = lineW / 2.0
+                    ctx.fillEllipse(in: CGRect(x: pt.x - r, y: pt.y - r, width: lineW, height: lineW))
+                } else {
+                    ctx.beginPath()
+                    ctx.move(to: CGPoint(x: CGFloat(points[0].x) * wF, y: CGFloat(points[0].y) * hF))
+                    for pt in points.dropFirst() {
+                        ctx.addLine(to: CGPoint(x: CGFloat(pt.x) * wF, y: CGFloat(pt.y) * hF))
+                    }
+                    ctx.strokePath()
+                }
+            case let .box(rect, isEraser):
+                let cgRect = CGRect(
+                    x: CGFloat(rect.x) * wF,
+                    y: CGFloat(rect.y) * hF,
+                    width: CGFloat(rect.width) * wF,
+                    height: CGFloat(rect.height) * hF
+                )
+                ctx.setFillColor(gray: isEraser ? 0.0 : 1.0, alpha: 1.0)
+                ctx.fill(cgRect)
+            case .invert:
+                if let ptr = ctx.data {
+                    let buf = ptr.assumingMemoryBound(to: UInt8.self)
+                    let total = width * height
+                    for i in 0..<total {
+                        buf[i] = 255 &- buf[i]
+                    }
+                }
+            }
+        }
+        ctx.restoreGState()
+
+        // Verify at least one non-zero pixel exists so fully-erased masks revert cleanly to full-image edit
+        if let ptr = ctx.data {
+            let buf = ptr.assumingMemoryBound(to: UInt8.self)
+            let total = width * height
+            var anyPainted = false
+            var idx = 0
+            while idx < total {
+                if buf[idx] > 4 {
+                    anyPainted = true
+                    break
+                }
+                idx += 4
+            }
+            if !anyPainted { return nil }
+        }
+        return ctx.makeImage()
+    }
+
+    private func exportGrayscaleMaskBase64(width: Int, height: Int) -> String? {
+        guard let cg = renderCompositeMaskCGImage(width: width, height: height) else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
+        return "data:image/png;base64," + png.base64EncodedString()
+    }
+
+    private static func encodeImageAsPNG(_ img: NSImage) -> (base64: String, width: Int, height: Int)? {
+        guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            guard let tiff = img.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) else { return nil }
+            return (png.base64EncodedString(), rep.pixelsWide, rep.pixelsHigh)
+        }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
+        return (png.base64EncodedString(), cg.width, cg.height)
+    }
+
+    func runEditImage() {
+        let trimmed = editPromptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            showNotice(L("请输入自然语言编辑指令", "Describe how you want to edit this image"), isError: true)
+            return
+        }
+        guard let sourceImg = editSourceImage else {
+            showNotice(L("请先导入源图片或从图库选择作品", "Import an image or select one from Gallery first"), isError: true)
+            return
+        }
+        guard !isGenerating else { return }
+        guard isServerOnline else {
+            showNotice(L("推理服务未启动，请先启动本地引擎", "Engine offline — start the local engine first"), isError: true)
+            return
+        }
+
+        ensureEditCapableModelSelected()
+        let parsedSeed: Int? = {
+            let s = seedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !s.isEmpty, let val = Int(s), val >= 0 else { return nil }
+            return val
+        }()
+
+        let px = editSourcePixelSize
+        let maskB64 = exportGrayscaleMaskBase64(width: max(px.width, 256), height: max(px.height, 256))
+        let sourceB64Payload: String? = {
+            if let b64 = editSourceBase64 { return b64 }
+            if editSourceItemID == nil, let enc = Self.encodeImageAsPNG(sourceImg) { return enc.base64 }
+            return nil
+        }()
+
+        let reqBody = EditImageRequestBody(
+            prompt: trimmed,
+            sourceImageBase64: sourceB64Payload,
+            sourceImageID: sourceB64Payload == nil ? editSourceItemID : nil,
+            referenceImagesBase64: editReferenceAttachments.map(\.pngBase64),
+            maskImageBase64: maskB64,
+            maskFeather: editMaskFeather,
+            strength: editStrength,
+            modelID: selectedModelID,
+            presetID: selectedPresetID,
+            width: selectedSize,
+            height: selectedSize,
+            seed: parsedSeed
+        )
+
+        let beforeSnapshot = sourceImg
+        isGenerating = true
+        Task {
+            defer { self.isGenerating = false }
+            do {
+                var item: GalleryItem = try await postJSON("/api/edit", body: reqBody, session: longSession)
+                if let repoRoot {
+                    let candidate = repoRoot.appendingPathComponent("outputs").appendingPathComponent(item.filename)
+                    if FileManager.default.fileExists(atPath: candidate.path) {
+                        item.localFilePath = candidate.path
+                    }
+                }
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                    self.activeStudioItem = item
+                    self.editBeforeCompareImage = beforeSnapshot
+                    self.showEditResultPreview = true
+                    self.isComparingBefore = false
+                    self.seedText = String(item.seed)
+                    self.galleryItems.removeAll(where: { $0.id == item.id })
+                    self.galleryItems.insert(item, at: 0)
+                    self.selectedGalleryItemID = item.id
+                }
+                let sec = String(format: "%.1fs", item.telemetry.totalSeconds)
+                let hitTag = item.telemetry.prefixCacheHit ? L(" · Prefix-KV 命中", " · Prefix-KV Hit") : ""
+                showNotice(L("编辑完成 · \(sec)\(hitTag)", "Edit complete · \(sec)\(hitTag)"), isError: false)
+                await pollOnce(forceAll: true)
+            } catch {
+                showNotice(L("编辑失败：\(error.localizedDescription)", "Edit failed: \(error.localizedDescription)"), isError: true)
+            }
+        }
+    }
+
+    func runAutoMask() {
+        let query = autoMaskQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, let sourceImg = editSourceImage, !isBusyGenerating else { return }
+        guard isServerOnline else {
+            showNotice(L("推理服务未启动，请先启动本地引擎", "Start the local engine first"), isError: true)
+            return
+        }
+        ensureEditCapableModelSelected()
+        let sourceB64Payload: String? = {
+            if let b64 = editSourceBase64 { return b64 }
+            if editSourceItemID == nil, let enc = Self.encodeImageAsPNG(sourceImg) { return enc.base64 }
+            return nil
+        }()
+        let w = max(256, min(1024, Int(sourceImg.size.width > 0 ? sourceImg.size.width : CGFloat(selectedSize))))
+        let h = max(256, min(1024, Int(sourceImg.size.height > 0 ? sourceImg.size.height : CGFloat(selectedSize))))
+
+        let req = AutoMaskRequestBody(
+            query: query,
+            sourceImageBase64: sourceB64Payload,
+            sourceImageID: sourceB64Payload == nil ? editSourceItemID : nil,
+            modelID: selectedModelID,
+            width: w,
+            height: h
+        )
+        isRunningAutoMask = true
+        showAutoMaskPopover = false
+        showNotice(L("正在用 Qwen3-VL 定位“\(query)”…", "Locating \"\(query)\" with Qwen3-VL..."), isError: false)
+        Task {
+            defer { self.isRunningAutoMask = false }
+            do {
+                let resp: AutoMaskAPIResponse = try await postJSON("/api/auto-mask", body: req, session: longSession)
+                let rawB64: String
+                if let comma = resp.maskBase64.firstIndex(of: ",") {
+                    rawB64 = String(resp.maskBase64[resp.maskBase64.index(after: comma)...])
+                } else {
+                    rawB64 = resp.maskBase64
+                }
+                guard let pngData = Data(base64Encoded: rawB64),
+                      let maskImg = NSImage(data: pngData),
+                      let cgMask = maskImg.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                    showNotice(L("解析选区图像失败", "Failed to decode auto-mask PNG"), isError: true)
+                    return
+                }
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    self.pushMaskUndoSnapshot()
+                    self.maskBaseCGImage = cgMask
+                    self.maskOps.removeAll()
+                    self.showEditResultPreview = false
+                    self.maskRevision &+= 1
+                }
+                let sec = String(format: "%.1fs", resp.elapsedSeconds)
+                showNotice(L("AI 已选定“\(query)” (\(sec))，可用画笔或橡皮微调", "Located \"\(query)\" (\(sec)) — refine with brush or eraser"), isError: false)
+            } catch {
+                showNotice(L("AI 选区失败：\(error.localizedDescription)", "Auto-mask failed: \(error.localizedDescription)"), isError: true)
+            }
+        }
+    }
+
+    func runEnhanceEditPrompt() {
+        let trimmed = editPromptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let sourceImg = editSourceImage, !isBusyGenerating else { return }
+        guard isServerOnline else {
+            showNotice(L("推理服务未启动，请先启动本地引擎", "Start the local engine first"), isError: true)
+            return
+        }
+        ensureEditCapableModelSelected()
+        let sourceB64Payload: String? = {
+            if let b64 = editSourceBase64 { return b64 }
+            if editSourceItemID == nil, let enc = Self.encodeImageAsPNG(sourceImg) { return enc.base64 }
+            return nil
+        }()
+        let px = editSourcePixelSize
+        let maskB64 = exportGrayscaleMaskBase64(width: max(px.width, 256), height: max(px.height, 256))
+        let req = EnhancePromptRequestBody(
+            prompt: trimmed,
+            sourceImageBase64: sourceB64Payload,
+            sourceImageID: sourceB64Payload == nil ? editSourceItemID : nil,
+            referenceImagesBase64: editReferenceAttachments.map(\.pngBase64),
+            maskImageBase64: maskB64,
+            modelID: selectedModelID
+        )
+        isEnhancingPrompt = true
+        Task {
+            defer { self.isEnhancingPrompt = false }
+            do {
+                let resp: EnhancePromptAPIResponse = try await postJSON("/api/enhance-prompt", body: req, session: longSession)
+                if !resp.rewrittenPrompt.isEmpty {
+                    self.editPromptText = resp.rewrittenPrompt
+                    showNotice(L("已用 Qwen3-VL 润色编辑指令", "Edit instruction refined by Qwen3-VL"), isError: false)
+                }
+            } catch {
+                showNotice(L("指令润色失败：\(error.localizedDescription)", "Prompt rewrite failed: \(error.localizedDescription)"), isError: true)
+            }
+        }
+    }
+
+    // MARK: - Studio & Gallery Curation Management
 
     func randomizeSeed() {
         let value = Int.random(in: 10_000_000...2_147_483_646)
@@ -673,14 +1588,120 @@ final class EngineStore: ObservableObject {
     }
 
     func reuseInStudio(_ item: GalleryItem) {
-        promptText = item.prompt
-        selectedModelID = item.modelID
-        selectedSize = snapSupportedSize(item.width)
-        selectedPresetID = normalizedPreset(item.presetID)
-        seedText = String(item.seed)
-        activeStudioItem = item
-        selectedWorkspace = .studio
-        showNotice(L("已载入种子 \(item.seed) 的参数", "Loaded parameters from capture \(item.seed)"), isError: false)
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            promptText = item.prompt
+            selectedModelID = item.modelID
+            selectedSize = snapSupportedSize(item.width)
+            selectedPresetID = normalizedPreset(item.presetID)
+            seedText = String(item.seed)
+            activeStudioItem = item
+            selectedWorkspace = .studio
+        }
+        showNotice(L("已载入作品参数", "Parameters loaded into Studio"), isError: false)
+    }
+
+    func toggleGallerySelectionMode() {
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+            isGallerySelectionMode.toggle()
+            if !isGallerySelectionMode {
+                selectedGalleryIDs.removeAll()
+            }
+        }
+    }
+
+    func toggleGalleryItemSelection(_ id: String) {
+        if selectedGalleryIDs.contains(id) {
+            selectedGalleryIDs.remove(id)
+        } else {
+            selectedGalleryIDs.insert(id)
+        }
+    }
+
+    func selectAllFilteredGalleryItems() {
+        let allIDs = Set(filteredGalleryItems.map(\.id))
+        if selectedGalleryIDs == allIDs {
+            selectedGalleryIDs.removeAll()
+        } else {
+            selectedGalleryIDs = allIDs
+        }
+    }
+
+    func deleteGalleryItem(_ item: GalleryItem) {
+        deleteGalleryItems(withIDs: [item.id])
+    }
+
+    func deleteSelectedGalleryItems() {
+        let ids = Array(selectedGalleryIDs)
+        guard !ids.isEmpty else { return }
+        deleteGalleryItems(withIDs: ids)
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+            selectedGalleryIDs.removeAll()
+            isGallerySelectionMode = false
+        }
+    }
+
+    func deleteGalleryItems(withIDs ids: [String]) {
+        guard !ids.isEmpty else { return }
+        let idSet = Set(ids)
+        let targets = galleryItems.filter { idSet.contains($0.id) }
+        let fm = FileManager.default
+
+        // Move local PNG + JSON files to macOS Trash first so deletion is native & recoverable
+        for item in targets {
+            imageCache.removeObject(forKey: item.id as NSString)
+            var fileURLs: [URL] = []
+            if let localPath = item.localFilePath {
+                let pngURL = URL(fileURLWithPath: localPath)
+                fileURLs.append(pngURL)
+                let jsonURL = pngURL.deletingLastPathComponent().appendingPathComponent("\(item.id).json")
+                fileURLs.append(jsonURL)
+            } else if let repoRoot {
+                let outDir = repoRoot.appendingPathComponent("outputs")
+                fileURLs.append(outDir.appendingPathComponent(item.filename))
+                fileURLs.append(outDir.appendingPathComponent("\(item.id).json"))
+            }
+
+            for url in fileURLs where fm.fileExists(atPath: url.path) {
+                do {
+                    try fm.trashItem(at: url, resultingItemURL: nil)
+                } catch {
+                    try? fm.removeItem(at: url)
+                }
+            }
+        }
+
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+            galleryItems.removeAll { idSet.contains($0.id) }
+            selectedGalleryIDs.subtract(idSet)
+
+            if let activeID = activeStudioItem?.id, idSet.contains(activeID) {
+                activeStudioItem = galleryItems.first
+            }
+            if let selID = selectedGalleryItemID, idSet.contains(selID) {
+                selectedGalleryItemID = galleryItems.first?.id
+                if galleryItems.isEmpty {
+                    showGalleryInspector = false
+                }
+            }
+        }
+
+        // Sync deletion with running backend server if online (in case localFilePath wasn't resolved)
+        if isServerOnline {
+            Task {
+                _ = try? await postJSON(
+                    "/api/gallery/delete",
+                    body: BatchDeleteGalleryRequestBody(ids: ids),
+                    session: fastSession
+                ) as BatchDeleteGalleryResponse
+            }
+        }
+
+        let count = targets.isEmpty ? ids.count : targets.count
+        if count == 1 {
+            showNotice(L("已将作品移至废纸篓", "Moved capture to Trash"), isError: false)
+        } else {
+            showNotice(L("已将 \(count) 张作品移至废纸篓", "Moved \(count) captures to Trash"), isError: false)
+        }
     }
 
     func loadImage(for item: GalleryItem) -> NSImage? {
@@ -703,7 +1724,7 @@ final class EngineStore: ObservableObject {
     }
 
     func revealInFinder(_ item: GalleryItem) {
-        if let path = item.localFilePath {
+        if let path = item.localFilePath, FileManager.default.fileExists(atPath: path) {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
             return
         }
@@ -714,7 +1735,7 @@ final class EngineStore: ObservableObject {
                 return
             }
         }
-        showNotice(L("磁盘上未找到本地文件", "Local file not found on disk"), isError: true)
+        showNotice(L("未找到本地图像文件", "Local image file not found"), isError: true)
     }
 
     func openOutputsFolder() {
@@ -739,7 +1760,7 @@ final class EngineStore: ObservableObject {
             try? FileManager.default.removeItem(at: dest)
             do {
                 try FileManager.default.copyItem(at: srcURL, to: dest)
-                showNotice(L("已保存 \(dest.lastPathComponent)", "Saved \(dest.lastPathComponent)"), isError: false)
+                showNotice(L("已导出 \(dest.lastPathComponent)", "Saved \(dest.lastPathComponent)"), isError: false)
                 return
             } catch {
                 // Fall through to PNG representation
@@ -751,9 +1772,9 @@ final class EngineStore: ObservableObject {
            let png = rep.representation(using: .png, properties: [:]) {
             do {
                 try png.write(to: dest)
-                showNotice(L("已保存 \(dest.lastPathComponent)", "Saved \(dest.lastPathComponent)"), isError: false)
+                showNotice(L("已导出 \(dest.lastPathComponent)", "Saved \(dest.lastPathComponent)"), isError: false)
             } catch {
-                showNotice(L("保存 PNG 失败：\(error.localizedDescription)", "Failed to save PNG: \(error.localizedDescription)"), isError: true)
+                showNotice(L("保存失败：\(error.localizedDescription)", "Failed to save PNG: \(error.localizedDescription)"), isError: true)
             }
         }
     }
@@ -766,7 +1787,7 @@ final class EngineStore: ObservableObject {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.writeObjects([img])
-        showNotice(L("已复制图像到剪贴板", "Copied image to clipboard"), isError: false)
+        showNotice(L("图像已复制", "Copied image"), isError: false)
     }
 
     func copyText(_ text: String, label: String) {
@@ -776,14 +1797,25 @@ final class EngineStore: ObservableObject {
         showNotice(L("已复制\(label)", "Copied \(label)"), isError: false)
     }
 
+    func dismissNotice() {
+        noticeTask?.cancel()
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
+            noticeMessage = nil
+        }
+    }
+
     func showNotice(_ message: String, isError: Bool) {
         noticeTask?.cancel()
-        noticeMessage = message
-        noticeIsError = isError
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            noticeMessage = message
+            noticeIsError = isError
+        }
         noticeTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3.5))
+            try? await Task.sleep(for: .seconds(3.2))
             guard !Task.isCancelled else { return }
-            self?.noticeMessage = nil
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                self?.noticeMessage = nil
+            }
         }
     }
 
@@ -847,10 +1879,10 @@ final class EngineStore: ObservableObject {
             self.selectedPresetID = normalizedPreset(chosen.presetID)
             self.seedText = String(chosen.seed)
             self.selectedGalleryItemID = chosen.id
+            self.showGalleryInspector = true
             _ = loadImage(for: chosen)
         }
 
-        // Reflect active resident model state cleanly for UI snapshot
         self.isServerOnline = true
         self.serverStatus = ServerStatusResponse(
             state: "ready",
@@ -939,5 +1971,11 @@ final class EngineStore: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: msg]
             )
         }
+    }
+}
+
+private extension String {
+    var splitlines: [Substring] {
+        split(whereSeparator: \.isNewline)
     }
 }
