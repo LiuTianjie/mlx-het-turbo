@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Literal
 from PIL import Image
 
 
@@ -25,7 +25,7 @@ def _looks_like_model_snapshot(path: Path) -> bool:
     """Return True when `path` looks like a populated Hugging Face / mflux weight directory."""
     if not path.is_dir():
         return False
-    for marker in ("transformer", "model_index.json", "config.json", "vae"):
+    for marker in ("transformer", "diffusion_models", "model_index.json", "config.json", "vae"):
         if (path / marker).exists():
             return True
     try:
@@ -117,6 +117,15 @@ class QualityPreset:
 
 
 @dataclass(frozen=True)
+class VideoDurationSpec:
+    id: str
+    label: str
+    seconds: float
+    num_frames: int
+    latent_t: int
+
+
+@dataclass(frozen=True)
 class ModelSpec:
     id: str
     name: str
@@ -131,6 +140,11 @@ class ModelSpec:
     default_preset: str
     optimizations: tuple[str, ...]
     capabilities: tuple[str, ...] = ("txt2img",)
+    modality: Literal["image", "video"] = "image"
+    default_num_frames: int = 1
+    default_fps: int = 24
+    supported_durations: tuple[VideoDurationSpec, ...] = ()
+    download_files: tuple[tuple[str, str, str], ...] = ()
 
 
 @dataclass
@@ -147,6 +161,9 @@ class StepTelemetry:
     vae_encode_s: float = 0.0
     prefix_cache_s: float = 0.0
     prefix_cache_hit: bool = False
+    audio_vae_s: float = 0.0
+    swapouts_delta: int = 0
+    execution_policy: dict[str, Any] | None = None
 
 
 @dataclass
@@ -164,6 +181,13 @@ class GenerationResult:
     strength: float = 1.0
     rewritten_prompt: str | None = None
     auto_mask_bbox: tuple[float, float, float, float] | None = None
+    media_type: Literal["image", "video"] = "image"
+    video_path: Path | None = None
+    num_frames: int = 1
+    fps: int = 24
+    duration_s: float = 0.0
+    has_audio: bool = False
+    audio_sample_rate: int = 0
 
 
 ProgressCallback = Callable[[int, int, str], None]
@@ -191,6 +215,22 @@ class BaseImageAdapter(ABC):
         progress_cb: ProgressCallback | None = None,
     ) -> GenerationResult:
         """Generate a single image with full stage-by-stage telemetry."""
+
+    def generate_video(
+        self,
+        prompt: str,
+        width: int,
+        height: int,
+        seed: int,
+        preset_id: str | None = None,
+        num_frames: int | None = None,
+        fps: int | None = None,
+        audio_prompt: str | None = None,
+        output_video_path: Path | None = None,
+        progress_cb: ProgressCallback | None = None,
+    ) -> GenerationResult:
+        """Generate a synchronized video (and optional stereo audio) clip with stage telemetry."""
+        raise NotImplementedError(f"Model `{self.spec.id}` does not support native video generation.")
 
     def edit(
         self,
@@ -232,3 +272,6 @@ class BaseImageAdapter(ABC):
     @abstractmethod
     def unload(self) -> None:
         """Release all model weights and compiled caches cleanly."""
+
+
+BaseMediaAdapter = BaseImageAdapter

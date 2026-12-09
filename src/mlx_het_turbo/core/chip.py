@@ -33,6 +33,14 @@ class ChipProfile:
     prefer_bf16_for_nax: bool  # M5+ Dense FP16/BF16 hits GPU NAX 4x faster than Q8
 
     @property
+    def ane_cores(self) -> int:
+        if self.generation >= 6 and self.tier == "ultra":
+            return 64
+        if self.has_dual_ane:
+            return 32
+        return 16
+
+    @property
     def label(self) -> str:
         gen_str = f"M{self.generation}" if self.generation > 0 else "Apple Silicon"
         tier_str = "" if self.tier == "base" else f" {self.tier.title()}"
@@ -44,6 +52,55 @@ class ChipProfile:
         else:
             extras.append("16c-ANE")
         return f"{gen_str}{tier_str} ({self.architecture}, {self.memory_gb:.0f} GB, {' + '.join(extras)})"
+
+    def default_video_ane_ratios(self, use_bf16: bool = True) -> tuple[float, float]:
+        """Return `(qkv_ane_frac, ffn_ane_frac)` for channel-sharded Video DiTs across M1–M6+ Ultra.
+
+        Unlike image DiTs (which overlap ANE FFN behind Query-Split SDPA), large-sequence video DiTs
+        run symmetric channel-sharded QKV and SwiGLU/GELU FFN in parallel with GPU, so the optimal
+        Nash split directly tracks `ANE_eff / (GPU_eff + ANE_eff)` without Query-Split inflation.
+        """
+        g = self.gpu_family_num
+        t = self.tier
+
+        # M6+ (applegpu_g18+): Upgraded GPU-NAX + native Dual 16-Core ANE (64c on Ultra)
+        if g >= 18:
+            if t == "ultra":
+                return (0.18, 0.22)
+            if t == "max":
+                return (0.26 if use_bf16 else 0.32, 0.30 if use_bf16 else 0.36)
+            if t == "pro":
+                return (0.38 if use_bf16 else 0.46, 0.44 if use_bf16 else 0.50)
+            return (0.50 if use_bf16 else 0.60, 0.56 if use_bf16 else 0.66)
+
+        # M5 (applegpu_g17): Per-core Metal 4 GPU-NAX (4x+ AI matmul) + 16c MIL ANE (32c on M5 Ultra)
+        if g == 17:
+            if t == "ultra":
+                return (0.14, 0.18)
+            if t == "max":
+                return (0.18 if use_bf16 else 0.24, 0.22 if use_bf16 else 0.28)
+            if t == "pro":
+                return (0.32 if use_bf16 else 0.42, 0.38 if use_bf16 else 0.48)
+            return (0.50 if use_bf16 else 0.62, 0.56 if use_bf16 else 0.68)
+
+        # M4 (applegpu_g16): 38-TOPS INT8 MIL ANE (32c on M4 Ultra) vs SIMD GPU
+        if g == 16:
+            if t == "ultra":
+                return (0.36, 0.42)
+            if t == "max":
+                return (0.46 if use_bf16 else 0.52, 0.52 if use_bf16 else 0.58)
+            if t == "pro":
+                return (0.58 if use_bf16 else 0.64, 0.64 if use_bf16 else 0.70)
+            return (0.76, 0.82)
+
+        # M1–M3 (applegpu_g13..g15): 16-18 TOPS FP16 NNv7 ANE (32c on Ultra) vs SIMD GPU
+        if t == "ultra":
+            return (0.30, 0.36)
+        if t == "max":
+            return (0.42 if use_bf16 else 0.36, 0.46 if use_bf16 else 0.44)
+        if t == "pro":
+            return (0.48 if use_bf16 else 0.54, 0.54 if use_bf16 else 0.60)
+        return (0.62, 0.68)
 
     def default_ane_ratios(self, use_bf16: bool = True, is_v3: bool = True) -> tuple[float, float, bool]:
         """Return `(qkv_ane_frac, ffn_ane_frac, enable_512)` calibrated to chip generation & tier."""
@@ -128,7 +185,7 @@ def parse_chip_profile(
     mem_gb = round(float(memory_bytes) / (1024**3), 1) if memory_bytes > 0 else 0.0
     ws_gb = round(float(working_set_bytes) / (1024**3), 1) if working_set_bytes > 0 else 0.0
     has_nax = gpu_num >= 17 or gen >= 5
-    has_dual_ane = gpu_num >= 18 or gen >= 6
+    has_dual_ane = gpu_num >= 18 or gen >= 6 or tier == "ultra"
     prefers_mil = gpu_num >= 16 or gen >= 4
 
     return ChipProfile(

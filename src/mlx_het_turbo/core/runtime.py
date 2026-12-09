@@ -39,6 +39,14 @@ class HetANEPool:
         if not self._handle:
             raise RuntimeError("Failed to create native ANE pool")
         self._has_dual_slot = hasattr(self._lib, "ane_pool_submit_iosurface_slot")
+        self._scratch_out_buf: np.ndarray | None = None
+
+    def get_scratch_out_buf(self, n_tiles: int, tile_size: int) -> np.ndarray:
+        """Return a persistent zero-page-fault FP16 scratch buffer `(n_tiles, c_out, tile_size)`."""
+        shape = (int(n_tiles), self.c_out, int(tile_size))
+        if self._scratch_out_buf is None or self._scratch_out_buf.shape != shape:
+            self._scratch_out_buf = np.empty(shape, dtype=np.float16)
+        return self._scratch_out_buf
 
     @property
     def supports_dual_stream(self) -> bool:
@@ -52,13 +60,15 @@ class HetANEPool:
     def submit(
         self,
         layer_idx: int,
-        x_fp16_cs: mx.array,
+        x_fp16_cs: mx.array | np.ndarray,
         slide_after: bool = True,
         slot_idx: int = 0,
     ) -> None:
         """Submit `[C_in, S]` contiguous FP16 array to ANE via zero-copy IOSurface backing."""
         s_ane = int(x_fp16_cs.shape[1])
-        x_np = np.array(x_fp16_cs, copy=False)
+        x_np = x_fp16_cs if isinstance(x_fp16_cs, np.ndarray) else np.array(x_fp16_cs, copy=False)
+        if not x_np.flags.c_contiguous:
+            x_np = np.ascontiguousarray(x_np)
         if slot_idx != 0 and self._has_dual_slot:
             rc = self._lib.ane_pool_submit_iosurface_slot(
                 self._handle, slot_idx, layer_idx, x_np.ctypes.data, s_ane, 1 if slide_after else 0
@@ -71,6 +81,20 @@ class HetANEPool:
             rc = self._lib.ane_pool_submit_iosurface(self._handle, layer_idx, x_np.ctypes.data, s_ane)
         if rc != 0:
             raise RuntimeError(f"ANE submit failed on layer={layer_idx}, s_ane={s_ane}, slot={slot_idx} (rc={rc})")
+
+    def wait_numpy(self, s_ane: int, slot_idx: int = 0) -> np.ndarray:
+        """Wait for in-flight ANE prediction and return zero-copy FP16 NumPy view `[C_out, S]` without touching MLX stream."""
+        row_elems = ctypes.c_int32(0)
+        if slot_idx != 0 and self._has_dual_slot:
+            ptr = self._lib.ane_pool_wait_iosurface_slot(self._handle, slot_idx, ctypes.byref(row_elems))
+        else:
+            ptr = self._lib.ane_pool_wait_iosurface(self._handle, ctypes.byref(row_elems))
+        if not ptr:
+            raise RuntimeError(f"ANE wait failed on slot={slot_idx}")
+        stride = int(row_elems.value)
+        raw_u16 = (ctypes.c_uint16 * (self.c_out * stride)).from_address(ptr)
+        view = np.ctypeslib.as_array(raw_u16).view(np.float16).reshape((self.c_out, stride))
+        return view if stride == s_ane else view[:, :s_ane]
 
     def wait(self, s_ane: int, zero_copy: bool = True, slot_idx: int = 0) -> mx.array:
         """Wait for in-flight ANE prediction and import `[C_out, S]` FP16 directly via DLPack."""
@@ -94,6 +118,7 @@ class HetANEPool:
             release_iosurface_pool(self._lib, self._handle)
 
     def close(self) -> None:
+        self._scratch_out_buf = None
         if self._handle:
             _IOSURFACE_KEEPALIVE.pop(self._handle, None)
             self._lib.ane_pool_destroy(self._handle)

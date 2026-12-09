@@ -45,11 +45,26 @@ class AutoNashProfile:
     enable_512: bool
     calibrated_at: int
     calibration_s: float
+    video_bf16_qkv_ane_frac: float = 0.0
+    video_bf16_ffn_ane_frac: float = 0.0
+    video_q8_qkv_ane_frac: float = 0.0
+    video_q8_ffn_ane_frac: float = 0.0
 
     def ratios_for(self, use_bf16: bool) -> tuple[float, float, bool]:
         if use_bf16:
             return (self.bf16_qkv_ane_frac, self.bf16_ffn_ane_frac, self.enable_512)
         return (self.q8_qkv_ane_frac, self.q8_ffn_ane_frac, self.enable_512)
+
+    def video_ratios_for(self, use_bf16: bool) -> tuple[float, float]:
+        """Return closed-form channel-sharded Video DiT `(qkv_ane_frac, ffn_ane_frac)` from live roofline."""
+        if use_bf16 and (self.video_bf16_ffn_ane_frac > 0.0 or self.video_bf16_qkv_ane_frac > 0.0):
+            return (self.video_bf16_qkv_ane_frac, self.video_bf16_ffn_ane_frac)
+        if not use_bf16 and (self.video_q8_ffn_ane_frac > 0.0 or self.video_q8_qkv_ane_frac > 0.0):
+            return (self.video_q8_qkv_ane_frac, self.video_q8_ffn_ane_frac)
+        # Backward-compatible live synthesis for v1 cached profiles
+        eff_mult = min(self.dual_ane_speedup, 1.85) if self.dual_ane_recommended else 1.0
+        gpu_tf = self.gpu_bf16_tflops if use_bf16 else max(self.gpu_q8_tflops, self.gpu_bf16_tflops * 0.98)
+        return solve_video_nash_ratios(gpu_tf, self.ane_qkv_tflops * eff_mult, self.ane_ffn_tflops * eff_mult)
 
 
 def profile_cache_path() -> Path:
@@ -77,6 +92,35 @@ def solve_nash_ratios(
     r_ffn = eff_ffn / (eff_ffn + gpu_tflops) if eff_ffn > 0 else 0.0
     r_qkv = round(max(0.15, min(0.84, r_qkv)), 3) if r_qkv > 0 else 0.0
     r_ffn = round(max(0.15, min(0.88, r_ffn)), 3) if r_ffn > 0 else 0.0
+    return (r_qkv, r_ffn)
+
+
+def solve_video_nash_ratios(
+    gpu_tflops: float,
+    ane_qkv_tflops: float,
+    ane_ffn_tflops: float,
+    *,
+    gpu_large_m_bonus: float = 1.25,
+    ane_tile_efficiency: float = 0.85,
+) -> tuple[float, float]:
+    """Solve closed-form channel-sharded Video DiT `(qkv_ane_frac, ffn_ane_frac)` from measured TFLOPS.
+
+    At large video sequence lengths (`S = 8K–16K`), Metal GPU arithmetic intensity improves (~1.25x vs
+    small-M image probes) while multi-tile 2048-token ANE submission carries ~15% tile-loop overhead.
+    Automatically returns `(0.0, 0.0)` (Pure GPU-NAX bypass) on extreme future chips (e.g. M6/M7 Ultra)
+    where GPU BF16-NAX exceeds effective ANE throughput by >8x so ANE tiling overhead never slows execution.
+    """
+    if gpu_tflops <= 0.0:
+        return (0.50, 0.50)
+    eff_gpu = gpu_tflops * gpu_large_m_bonus
+    eff_qkv = ane_qkv_tflops * ane_tile_efficiency
+    eff_ffn = ane_ffn_tflops * ane_tile_efficiency
+    if eff_ffn <= 0.0 or (eff_gpu / max(eff_ffn, 1e-6)) >= 8.0:
+        return (0.0, 0.0)
+    r_qkv = eff_qkv / (eff_qkv + eff_gpu) if eff_qkv > 0 else 0.0
+    r_ffn = eff_ffn / (eff_ffn + eff_gpu)
+    r_qkv = round(max(0.12, min(0.80, r_qkv)), 3) if r_qkv >= 0.10 else 0.0
+    r_ffn = round(max(0.12, min(0.84, r_ffn)), 3) if r_ffn >= 0.10 else 0.0
     return (r_qkv, r_ffn)
 
 
@@ -125,6 +169,22 @@ def _find_probe_mlc(models_root: Path | None) -> tuple[Path | None, Path | None,
         (models_root / "z-image-turbo-ane-int8", "qkv_01.mlmodelc", "ffn_01.mlmodelc", 3840, 11520, 10240),
         (models_root / "Qwen-Image-2.1-Turbo-ane-int8", "qkv_01.mlmodelc", "layer_01.mlmodelc", 4096, 12288, 12288),
     ]
+    # Also detect compiled MiniMax-H3 video ANE shards (zero-compile calibration on video-only Macs!)
+    h3_root = models_root / "MiniMax-H3-int8"
+    if h3_root.is_dir():
+        for cdir in sorted(h3_root.glob("MiniMax-H3-ane-int8*")):
+            mf_p = cdir / "manifest.json"
+            if mf_p.is_file() and (cdir / "ffn_01.mlmodelc").is_dir():
+                try:
+                    mf = json.loads(mf_p.read_text(encoding="utf-8"))
+                    pol = mf.get("policy") or {}
+                    c_ane_ffn = int(pol.get("c_ane_ffn", 6144))
+                    c_ane_qkv = int(pol.get("c_ane_qkv", 7680))
+                    tile_s = int(pol.get("tile_size", 2048))
+                    qf = cdir / "qkv_01.mlmodelc"
+                    return (qf if qf.is_dir() else None, cdir / "ffn_01.mlmodelc", 5376, c_ane_qkv, c_ane_ffn, tile_s)
+                except Exception:
+                    pass
     for cdir, qname, fname, cin, cqkv, chid in candidates:
         qf = cdir / qname
         ff = cdir / fname
@@ -272,10 +332,14 @@ def calibrate_host_silicon(
     eff_ane_mult = min(dual_speedup, 1.85) if dual_ok else 1.0
     bf16_qkv, bf16_ffn = solve_nash_ratios(gpu_bf16_tf, ane_qkv_tf * eff_ane_mult, ane_ffn_tf * eff_ane_mult)
     q8_qkv, q8_ffn = solve_nash_ratios(gpu_q8_tf, ane_qkv_tf * eff_ane_mult, ane_ffn_tf * eff_ane_mult)
+    # Video DiT uses fast_video_linear (dequant+BF16 hits GPU NAX on M5/M6 even when weights stay Q8!)
+    video_q8_gpu_tf = max(gpu_q8_tf, round(gpu_bf16_tf * 0.98, 2))
+    v_bf16_qkv, v_bf16_ffn = solve_video_nash_ratios(gpu_bf16_tf, ane_qkv_tf * eff_ane_mult, ane_ffn_tf * eff_ane_mult)
+    v_q8_qkv, v_q8_ffn = solve_video_nash_ratios(video_q8_gpu_tf, ane_qkv_tf * eff_ane_mult, ane_ffn_tf * eff_ane_mult)
     enable_512 = max(bf16_ffn, q8_ffn) >= 0.35
 
     prof = AutoNashProfile(
-        schema_version=1,
+        schema_version=2,
         device_name=chip.device_name,
         architecture=chip.architecture,
         generation=chip.generation,
@@ -295,6 +359,10 @@ def calibrate_host_silicon(
         enable_512=enable_512,
         calibrated_at=int(time.time()),
         calibration_s=round(time.perf_counter() - t0, 2),
+        video_bf16_qkv_ane_frac=v_bf16_qkv,
+        video_bf16_ffn_ane_frac=v_bf16_ffn,
+        video_q8_qkv_ane_frac=v_q8_qkv,
+        video_q8_ffn_ane_frac=v_q8_ffn,
     )
     if save:
         p = profile_cache_path()
@@ -313,6 +381,8 @@ def load_calibrated_profile(chip: ChipProfile | None = None) -> AutoNashProfile 
         host = chip or detect_chip_profile()
         if raw.get("architecture") != host.architecture or abs(float(raw.get("memory_gb", 0)) - host.memory_gb) > 1.0:
             return None
-        return AutoNashProfile(**raw)
+        known = set(AutoNashProfile.__dataclass_fields__.keys())
+        filtered = {k: v for k, v in raw.items() if k in known}
+        return AutoNashProfile(**filtered)
     except Exception:
         return None

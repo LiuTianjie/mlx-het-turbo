@@ -1,0 +1,196 @@
+{
+  "chip": "M4 (applegpu_g16g, 16 GB, 16c-ANE)",
+  "gpu_baselines": {
+    "ffn": {
+      "3584": {
+        "q8_ms": 496.63,
+        "q8_tflops": 3.34
+      },
+      "6144": {
+        "q8_ms": 850.95,
+        "q8_tflops": 3.34
+      },
+      "9728": {
+        "q8_ms": 1347.48,
+        "q8_tflops": 3.34
+      }
+    },
+    "qkv_o": {
+      "3584": {
+        "qkv_q8_ms": 184.69,
+        "qkv_q8_tflops": 3.37,
+        "o_q8_ms": 61.82,
+        "o_q8_tflops": 3.35
+      },
+      "6144": {
+        "qkv_q8_ms": 316.32,
+        "qkv_q8_tflops": 3.37,
+        "o_q8_ms": 105.66,
+        "o_q8_tflops": 3.36
+      },
+      "9728": {
+        "qkv_q8_ms": 500.69,
+        "qkv_q8_tflops": 3.37,
+        "o_q8_ms": 167.08,
+        "o_q8_tflops": 3.37
+      }
+    },
+    "sdpa": {
+      "3584": {
+        "fp16_ms": 84.76,
+        "fp16_tflops": 3.26,
+        "sparse_4x_ms": 21.84
+      },
+      "6144": {
+        "fp16_ms": 247.12,
+        "fp16_tflops": 3.28,
+        "sparse_4x_ms": 62.35
+      },
+      "9728": {
+        "fp16_ms": 617.02,
+        "fp16_tflops": 3.3,
+        "sparse_4x_ms": 154.44
+      }
+    },
+    "sdpa_head_dim_96_ok": true,
+    "sdpa_head_dim_96_cos": 1.0
+  },
+  "het_channel_sharded": {
+    "ane_format": "mlprogram_sram_chunked",
+    "c_ane_ffn": 12288,
+    "c_gpu_ffn": 2048,
+    "gpu_mode": "q8",
+    "ffn_mlc_mb": 189.2,
+    "ffn_compile_s": 4.45,
+    "ane_tile_ms": {
+      "1536": {
+        "ms": 47.81,
+        "tflops": 12.73
+      },
+      "2048": {
+        "ms": 66.44,
+        "tflops": 12.22
+      }
+    },
+    "ffn_het": {
+      "3584": {
+        "ms": 135.84,
+        "tflops": 12.2,
+        "tiles": [
+          2048,
+          1536
+        ]
+      },
+      "6144": {
+        "ms": 210.4,
+        "tflops": 13.5,
+        "tiles": [
+          2048,
+          2048,
+          2048
+        ]
+      },
+      "9728": {
+        "ms": 346.72,
+        "tflops": 12.97,
+        "tiles": [
+          2048,
+          2048,
+          2048,
+          2048,
+          1536
+        ]
+      }
+    },
+    "ffn_cold_load_ms": 1964.37,
+    "ffn_parity_cos": 0.999707,
+    "ffn_ane_shard_cos": 0.999659,
+    "rotation": {
+      "win_2": {
+        "init_win_load_ms": 3147.6,
+        "3584": {
+          "sweep0_cold_ms_per_layer": 1126.49,
+          "sweep1_steady_ms_per_layer": 140.58,
+          "rotation_overhead_ms": 4.74,
+          "steady_tflops": 11.79
+        },
+        "6144": {
+          "sweep0_cold_ms_per_layer": 221.78,
+          "sweep1_steady_ms_per_layer": 220.44,
+          "rotation_overhead_ms": 10.04,
+          "steady_tflops": 12.89
+        },
+        "swapouts_delta": 0,
+        "mlx_peak_gb": 0.7
+      },
+      "win_3": {
+        "init_win_load_ms": 28.97,
+        "3584": {
+          "sweep0_cold_ms_per_layer": 138.9,
+          "sweep1_steady_ms_per_layer": 135.11,
+          "rotation_overhead_ms": -0.73,
+          "steady_tflops": 12.27
+        },
+        "6144": {
+          "sweep0_cold_ms_per_layer": 220.81,
+          "sweep1_steady_ms_per_layer": 220.65,
+          "rotation_overhead_ms": 10.25,
+          "steady_tflops": 12.88
+        },
+        "swapouts_delta": 0,
+        "mlx_peak_gb": 0.7
+      }
+    },
+    "qkv_het": {
+      "c_ane_qkv": 12288,
+      "c_gpu_qkv": 3840,
+      "qkv_mlc_mb": 63.0,
+      "results": {
+        "3584": {
+          "ms": 97.26,
+          "tflops": 6.39
+        },
+        "6144": {
+          "ms": 90.09,
+          "tflops": 11.83
+        },
+        "9728": {
+          "ms": 148.37,
+          "tflops": 11.37
+        }
+      }
+    }
+  },
+  "projection_50L_6step": {
+    "3584": {
+      "layer_gpu_ms": 827.9,
+      "layer_het_ms": 384.42,
+      "layer_het_sparse_ms": 321.5,
+      "dit_6step_gpu_s": 248.4,
+      "dit_6step_het_s": 115.3,
+      "dit_6step_het_sparse_s": 96.5,
+      "dit_speedup_full_attn": 2.15,
+      "dit_speedup_sparse_attn": 2.58
+    },
+    "6144": {
+      "layer_gpu_ms": 1520.05,
+      "layer_het_ms": 663.31,
+      "layer_het_sparse_ms": 478.54,
+      "dit_6step_gpu_s": 456.0,
+      "dit_6step_het_s": 199.0,
+      "dit_6step_het_sparse_s": 143.6,
+      "dit_speedup_full_attn": 2.29,
+      "dit_speedup_sparse_attn": 3.18
+    },
+    "9728": {
+      "layer_gpu_ms": 2632.27,
+      "layer_het_ms": 1289.23,
+      "layer_het_sparse_ms": 826.65,
+      "dit_6step_gpu_s": 789.7,
+      "dit_6step_het_s": 386.8,
+      "dit_6step_het_sparse_s": 248.0,
+      "dit_speedup_full_attn": 2.04,
+      "dit_speedup_sparse_attn": 3.18
+    }
+  }
+}
