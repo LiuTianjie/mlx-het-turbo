@@ -259,7 +259,7 @@ final class EngineStore: ObservableObject {
         if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
             return ver
         }
-        return "0.6.2"
+        return "0.6.3"
     }
 
     var needsRuntimeBootstrap: Bool {
@@ -289,8 +289,23 @@ final class EngineStore: ObservableObject {
         env["PATH"] = merged.joined(separator: ":")
         env["PYTHONUNBUFFERED"] = "1"
         env["HF_HUB_DISABLE_XET"] = "1"
+        // Preserve user's custom model dirs AND auto-reuse weights from legacy `~/mlx-het-turbo/models` if present!
+        var modelRoots: [String] = []
         if let customModelsDir, !customModelsDir.isEmpty {
-            env["MLX_HET_TURBO_MODELS_DIR"] = customModelsDir
+            modelRoots.append(customModelsDir)
+        }
+        if let existingModelsEnv = env["MLX_HET_TURBO_MODELS_DIR"], !existingModelsEnv.isEmpty {
+            modelRoots.append(contentsOf: existingModelsEnv.split(separator: ":").map(String.init))
+        }
+        let legacyModelsDir = "\(home)/mlx-het-turbo/models"
+        if FileManager.default.fileExists(atPath: legacyModelsDir) {
+            modelRoots.append(legacyModelsDir)
+        }
+        let uniqueModelRoots = modelRoots.reduce(into: [String]()) { acc, item in
+            if !item.isEmpty && !acc.contains(item) { acc.append(item) }
+        }
+        if !uniqueModelRoots.isEmpty {
+            env["MLX_HET_TURBO_MODELS_DIR"] = uniqueModelRoots.joined(separator: ":")
         }
         if let fwURL = Bundle.main.privateFrameworksURL?.appendingPathComponent("libhet_ane.dylib"),
            FileManager.default.fileExists(atPath: fwURL.path) {
@@ -1511,19 +1526,30 @@ final class EngineStore: ObservableObject {
         ]
         proc.environment = Self.enrichedEnvironment(customModelsDir: customModelsDir)
 
-        if let handle = try? FileHandle(forWritingTo: logURL) {
-            _ = try? handle.seekToEnd()
-            proc.standardOutput = handle
-            proc.standardError = handle
-        }
-
         do {
+            // Truncate old server.log on each fresh launch so failure diagnostics always show the current error
+            try? "".write(to: logURL, atomically: true, encoding: .utf8)
+            if let handle = try? FileHandle(forWritingTo: logURL) {
+                proc.standardOutput = handle
+                proc.standardError = handle
+            }
             try proc.run()
             self.spawnedServerProcess = proc
             showNotice(L("正在启动本地推理引擎…", "Starting local inference engine..."), isError: false)
             Task {
                 for _ in 0..<25 {
                     try? await Task.sleep(for: .milliseconds(500))
+                    if !proc.isRunning {
+                        let tailErr = Self.readLastLogErrorLine(from: logURL)
+                        self.isStartingServer = false
+                        self.showNotice(
+                            tailErr.isEmpty
+                                ? self.L("本地引擎异常退出，可在「设置 → 开发者」打开日志查看", "Engine exited unexpectedly — open logs in Settings → Developer")
+                                : self.L("引擎启动失败：\(tailErr)", "Engine failed: \(tailErr)"),
+                            isError: true
+                        )
+                        return
+                    }
                     await pollOnce(forceAll: true)
                     if self.isServerOnline { break }
                 }
@@ -1533,6 +1559,18 @@ final class EngineStore: ObservableObject {
             self.isStartingServer = false
             showNotice(L("启动失败：\(error.localizedDescription)", "Failed to launch engine: \(error.localizedDescription)"), isError: true)
         }
+    }
+
+    private static func readLastLogErrorLine(from url: URL) -> String {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        let lines = text
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if let errLine = lines.last(where: { $0.lowercased().contains("error") || $0.lowercased().contains("exception") }) {
+            return errLine
+        }
+        return lines.last ?? ""
     }
 
     func stopServer() {

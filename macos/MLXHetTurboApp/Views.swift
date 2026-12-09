@@ -641,8 +641,8 @@ struct CornerToastView: View {
         .padding(.leading, 13)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
-        .frame(maxWidth: 460)
         .picavinciGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), theme: theme, elevated: true)
+        .frame(maxWidth: 460)
         .padding(.horizontal, 20)
         .transition(
             .asymmetric(

@@ -543,6 +543,29 @@ enum SelfTestRunner {
                 return false
             }
             print("[PASS] Retouch Compare <-> Mask Toggle & Cinema Mode Isolation verified")
+
+            // 9. Toast Compact Intrinsic Sizing Verification (Short hugs tightly, Long caps <= 500pt)
+            let lightTheme = InstrumentTheme(colorScheme: .light, accent: .platinumSilver)
+            let shortToast = NSHostingView(
+                rootView: CornerToastView(message: "正在启动本地推理引擎…", isError: false, theme: lightTheme, onDismiss: {})
+            )
+            shortToast.layoutSubtreeIfNeeded()
+            let shortW = shortToast.fittingSize.width
+            let longToast = NSHostingView(
+                rootView: CornerToastView(
+                    message: "模型权重未下载完整，请重新点击下载以断点续传，这是一段用来验证超长报错自动折行且绝不会撑出窗口边界的测试文案。",
+                    isError: true,
+                    theme: lightTheme,
+                    onDismiss: {}
+                )
+            )
+            longToast.layoutSubtreeIfNeeded()
+            let longW = longToast.fittingSize.width
+            guard shortW > 120 && shortW < 280 && longW <= 504 else {
+                fputs("[FAIL] CornerToastView sizing out of bounds: shortW=\(shortW), longW=\(longW)\n", stderr)
+                return false
+            }
+            print(String(format: "[PASS] Toast Sizing Verified: short=%.0fpt (tight), long=%.0fpt (capped)", shortW, longW))
         } catch {
             fputs("[FAIL] Cinema Video self-test error: \(error)\n", stderr)
             return false

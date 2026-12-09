@@ -4,7 +4,7 @@
 
 **Apple Silicon（`M1–M6+`）GPU × 神经网络引擎（ANE）异构推理引擎 —— 驱动原生 macOS 视觉创作工作台 [Picavinci](https://liutianjie.github.io/mlx-het-turbo/)，加速本地文生图、局部精修、电影级音画视频（`MiniMax-H3 33.1B`）与长上下文 LLM Prefill**
 
-[官方网站 & Picavinci](https://liutianjie.github.io/mlx-het-turbo/) · [下载 `.dmg`（v0.6.2）](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) · [English](README.md) · [简体中文](README.zh-CN.md) · [实测数据](#实测数据与跨代基准) · [底层原理](#底层实现原理) · [论文 (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [博客](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max)
+[官方网站 & Picavinci](https://liutianjie.github.io/mlx-het-turbo/) · [下载 `.dmg`（v0.6.3）](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) · [English](README.md) · [简体中文](README.zh-CN.md) · [实测数据](#实测数据与跨代基准) · [底层原理](#底层实现原理) · [论文 (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [博客](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max)
 
 [![Website](https://img.shields.io/badge/Website-Picavinci%20%C3%97%20mlx--het--turbo-0B0D11?style=flat-square)](https://liutianjie.github.io/mlx-het-turbo/)
 [![Release](https://img.shields.io/github/v/release/LiuTianjie/mlx-het-turbo?label=Picavinci&color=1F232A&style=flat-square)](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest)
@@ -138,7 +138,7 @@
 
 ### 方式一：直接下载 Picavinci 桌面端（零命令行开箱即用）
 
-1. 前往 [GitHub Releases](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) 下载通过 Apple 公证的 **`Picavinci-v0.6.2-macOS-arm64.dmg`**。
+1. 前往 [GitHub Releases](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) 下载通过 Apple 公证的 **`Picavinci-v0.6.3-macOS-arm64.dmg`**。
 2. 将 **`Picavinci.app`** 拖入「应用程序」并打开。
 3. 首次打开点击 **「一键配置环境」**，自动初始化 `mlx-het-turbo` 运行时、执行 4 秒本机 Auto-Nash 芯片标定，并在首次加载模型时自动编译适配当前芯片的 CoreML ANE 缓存。
 

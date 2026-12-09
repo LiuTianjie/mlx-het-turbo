@@ -183,7 +183,7 @@
     "hero.sub": "Powered by open-source mlx-het-turbo for fast offline image generation, local retouch, and sound-synced video on Mac.",
     "hero.dl": "Download for Mac",
     "hero.tech": "Explore technology ›",
-    "hero.compat": "For Mac with Apple M1 or later · v0.6.2",
+    "hero.compat": "For Mac with Apple M1 or later · v0.6.3",
     "shot.studio": "Images",
     "shot.cinema": "Video",
     "shot.retouch": "Retouch",

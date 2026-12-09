@@ -1563,21 +1563,26 @@ enum LocalRepoDiscovery {
         candidates.append(home.appendingPathComponent("code/mlx-het-turbo"))
         candidates.append(home.appendingPathComponent("Desktop/mlx-het-turbo"))
 
-        // Prefer a workspace that already has a valid .venv/bin/python installed
-        for dir in candidates {
+        // Reject stale older checkouts that predate Picavinci's `--no-preload` and `download-model` CLI contract!
+        func isCompatibleWorkspace(_ dir: URL) -> Bool {
             let pyproject = dir.appendingPathComponent("pyproject.toml")
-            let pkgDir = dir.appendingPathComponent("src/mlx_het_turbo")
+            let cliFile = dir.appendingPathComponent("src/mlx_het_turbo/cli.py")
+            guard fm.fileExists(atPath: pyproject.path),
+                  let cliText = try? String(contentsOf: cliFile, encoding: .utf8) else {
+                return false
+            }
+            return cliText.contains("--no-preload") && cliText.contains("download-model")
+        }
+
+        // Prefer a compatible workspace that already has a valid .venv/bin/python installed
+        for dir in candidates {
             let venvPy = dir.appendingPathComponent(".venv/bin/python")
-            if fm.fileExists(atPath: pyproject.path)
-                && fm.fileExists(atPath: pkgDir.path)
-                && fm.isExecutableFile(atPath: venvPy.path) {
+            if isCompatibleWorkspace(dir) && fm.isExecutableFile(atPath: venvPy.path) {
                 return dir.standardizedFileURL
             }
         }
         for dir in candidates {
-            let pyproject = dir.appendingPathComponent("pyproject.toml")
-            let pkgDir = dir.appendingPathComponent("src/mlx_het_turbo")
-            if fm.fileExists(atPath: pyproject.path) && fm.fileExists(atPath: pkgDir.path) {
+            if isCompatibleWorkspace(dir) {
                 return dir.standardizedFileURL
             }
         }
@@ -1773,6 +1778,10 @@ enum LocalRepoDiscovery {
         }
         if let envCustom = ProcessInfo.processInfo.environment["MLX_HET_TURBO_MODELS_DIR"], !envCustom.isEmpty {
             customRoots.append(contentsOf: envCustom.split(separator: ":").map(String.init))
+        }
+        let legacyModels = fm.homeDirectoryForCurrentUser.appendingPathComponent("mlx-het-turbo/models").path
+        if fm.fileExists(atPath: legacyModels), !customRoots.contains(legacyModels) {
+            customRoots.append(legacyModels)
         }
         for rawRoot in customRoots {
             let expanded = (rawRoot.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).expandingTildeInPath
