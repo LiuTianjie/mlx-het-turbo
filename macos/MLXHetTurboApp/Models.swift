@@ -2,6 +2,33 @@ import Foundation
 
 // MARK: - Navigation & Preferences
 
+enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
+    case zhHans = "zh-Hans"
+    case en = "en"
+
+    var id: String { rawValue }
+
+    var isChinese: Bool { self == .zhHans }
+
+    var shortLabel: String {
+        switch self {
+        case .zhHans: return "中文"
+        case .en: return "EN"
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .zhHans: return "简体中文"
+        case .en: return "English"
+        }
+    }
+
+    func tr(_ zh: String, _ en: String) -> String {
+        self == .zhHans ? zh : en
+    }
+}
+
 enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
     case studio
     case gallery
@@ -10,12 +37,14 @@ enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    var title: String {
+    var title: String { title(in: .en) }
+
+    func title(in lang: AppLanguage) -> String {
         switch self {
-        case .studio: return "Studio"
-        case .gallery: return "Gallery"
-        case .silicon: return "Silicon"
-        case .runtime: return "Runtime"
+        case .studio: return lang.tr("工作台", "Studio")
+        case .gallery: return lang.tr("图库", "Gallery")
+        case .silicon: return lang.tr("芯片算力", "Silicon")
+        case .runtime: return lang.tr("运行环境", "Runtime")
         }
     }
 
@@ -45,11 +74,13 @@ enum AppearancePreference: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    var title: String {
+    var title: String { title(in: .en) }
+
+    func title(in lang: AppLanguage) -> String {
         switch self {
-        case .light: return "Light"
-        case .dark: return "Dark"
-        case .system: return "Auto"
+        case .light: return lang.tr("浅色", "Light")
+        case .dark: return lang.tr("深色", "Dark")
+        case .system: return lang.tr("自动", "Auto")
         }
     }
 
@@ -427,6 +458,15 @@ enum ANECacheStatus: String, Sendable, Equatable {
     var isReady: Bool {
         self == .mil || self == .nnv7
     }
+
+    func title(in lang: AppLanguage) -> String {
+        switch self {
+        case .mil: return "MIL"
+        case .nnv7: return "NNv7"
+        case .notCompiled: return lang.tr("未编译", "Not Compiled")
+        case .gpuOnly: return lang.tr("纯 GPU", "Metal GPU")
+        }
+    }
 }
 
 struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
@@ -521,12 +561,28 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         self.aneCacheStatus = .notCompiled
     }
 
-    var diskStatusLabel: String {
-        guard downloaded else { return "Missing" }
+    var diskStatusLabel: String { diskStatusLabel(in: .en) }
+
+    func diskStatusLabel(in lang: AppLanguage) -> String {
+        guard downloaded else { return lang.tr("未下载", "Missing") }
         switch (modelSource ?? "").lowercased() {
-        case "hf_cache": return "HF Cache"
-        case "custom": return "Custom"
-        default: return "Local"
+        case "hf_cache": return lang.tr("HF 缓存", "HF Cache")
+        case "custom": return lang.tr("自定义", "Custom")
+        default: return lang.tr("本地", "Local")
+        }
+    }
+
+    func localizedTagline(in lang: AppLanguage) -> String {
+        guard lang.isChinese else { return tagline }
+        switch id {
+        case "z-image-turbo":
+            return "6B DiT — 4 步原生中英双语生图，适配 16 / 36 GB 内存。"
+        case "qwen-image-2.1-turbo":
+            return "7B DiT — 写实质感、建筑材质与精准中英文字体排版。"
+        case "flux1-schnell-turbo":
+            return "12B MMDiT — 2 步极速草图与 4 步高速整流生成。"
+        default:
+            return tagline
         }
     }
 

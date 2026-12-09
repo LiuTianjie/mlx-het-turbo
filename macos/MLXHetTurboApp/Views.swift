@@ -14,6 +14,28 @@ extension EnvironmentValues {
     }
 }
 
+// MARK: - Design Tokens (8pt Spatial Grid, Radii & Typography Scale)
+
+enum DS {
+    enum Space {
+        static let xs: CGFloat = 4
+        static let sm: CGFloat = 8
+        static let md: CGFloat = 12
+        static let lg: CGFloat = 16
+        static let xl: CGFloat = 20
+        static let cardPad: CGFloat = 22
+        static let pageX: CGFloat = 32
+        static let pageY: CGFloat = 24
+        static let maxContentWidth: CGFloat = 920
+    }
+
+    enum Radius {
+        static let control: CGFloat = 7
+        static let inner: CGFloat = 8
+        static let card: CGFloat = 12
+    }
+}
+
 // MARK: - Swiss Editorial × Cupertino Pro Color Palette
 
 struct InstrumentTheme: Sendable {
@@ -180,8 +202,8 @@ struct SectionEyebrow: View {
 
 struct HairlineCard<Content: View>: View {
     let theme: InstrumentTheme
-    var padding: CGFloat = 18
-    var cornerRadius: CGFloat = 8
+    var padding: CGFloat = DS.Space.cardPad
+    var cornerRadius: CGFloat = DS.Radius.card
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -404,66 +426,44 @@ struct MainWindowView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             AppSidebarView(store: store, theme: theme)
-                .navigationSplitViewColumnWidth(min: 204, ideal: 214, max: 232)
+                .navigationSplitViewColumnWidth(min: 208, ideal: 220, max: 240)
         } detail: {
             WorkspaceHostView(store: store, theme: theme)
+                .navigationTitle(store.selectedWorkspace.title(in: store.language))
+                .navigationSubtitle(toolbarContextLabel)
         }
         .navigationSplitViewStyle(.balanced)
         .toolbar {
-            ToolbarItem(placement: .navigation) {
-                HStack(spacing: 8) {
-                    Text(store.selectedWorkspace.title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .tracking(-0.2)
-                        .foregroundStyle(theme.inkPrimary)
-                    Text("/")
-                        .font(.system(size: 12))
-                        .foregroundStyle(theme.inkTertiary)
-                    Text(toolbarContextLabel)
-                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(theme.inkSecondary)
-                }
-            }
-
             ToolbarItemGroup(placement: .primaryAction) {
-                HStack(spacing: 8) {
-                    MicroBadge(
-                        label: store.effectiveChip.shortBadge,
-                        tint: theme.slate,
-                        theme: theme
+                Button {
+                    store.toggleLanguage()
+                } label: {
+                    Label(
+                        store.language.isChinese ? "EN" : "中文",
+                        systemImage: "globe"
                     )
-
-                    MicroBadge(
-                        label: store.memory.isZeroSwap
-                            ? "0.0 GB Swap"
-                            : String(format: "%.2f GB Swap", store.memory.swapUsedGB),
-                        tint: store.memory.isZeroSwap ? theme.sage : theme.ochre,
-                        theme: theme,
-                        dot: true
-                    )
-
-                    if store.selectedWorkspace == .studio {
-                        ToolbarIconButton(
-                            symbol: "sidebar.right",
-                            tooltip: "Toggle Inspector (⌘I)",
-                            theme: theme,
-                            isActive: store.showInspector
-                        ) {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                store.showInspector.toggle()
-                            }
-                        }
-                    }
-
-                    ToolbarIconButton(
-                        symbol: "arrow.clockwise",
-                        tooltip: "Refresh Telemetry (⌘R)",
-                        theme: theme
-                    ) {
-                        store.refreshAllNow()
-                    }
+                    .labelStyle(.titleAndIcon)
+                    .font(.system(size: 11.5, weight: .medium))
                 }
+                .help(store.L("切换为 English", "Switch to 简体中文"))
+
+                if store.selectedWorkspace == .studio {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            store.showInspector.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "sidebar.right")
+                    }
+                    .help(store.L("切换右侧检查器 (⌘I)", "Toggle Inspector (⌘I)"))
+                }
+
+                Button {
+                    store.refreshAllNow()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help(store.L("刷新遥测 (⌘R)", "Refresh Telemetry (⌘R)"))
             }
         }
         .preferredColorScheme(store.preferredColorScheme)
@@ -477,7 +477,7 @@ struct MainWindowView: View {
             }
             return store.selectedModelID
         case .gallery:
-            return "\(store.galleryItems.count) captures"
+            return store.L("\(store.galleryItems.count) 张作品", "\(store.galleryItems.count) captures")
         case .silicon:
             return store.effectiveChip.architecture
         case .runtime:
@@ -526,7 +526,7 @@ struct SnapshotWindowFrame: View {
                 // Unified Toolbar Strip
                 HStack(spacing: 10) {
                     HStack(spacing: 7) {
-                        Text(store.selectedWorkspace.title)
+                        Text(store.selectedWorkspace.title(in: store.language))
                             .font(.system(size: 13.5, weight: .semibold))
                             .tracking(-0.2)
                             .foregroundStyle(theme.inkPrimary)
@@ -548,23 +548,38 @@ struct SnapshotWindowFrame: View {
                     )
                     MicroBadge(
                         label: store.memory.isZeroSwap
-                            ? "0.0 GB Swap"
-                            : String(format: "%.2f GB Swap", store.memory.swapUsedGB),
+                            ? store.L("0.0 GB 交换", "0.0 GB Swap")
+                            : String(format: store.L("%.2f GB 交换", "%.2f GB Swap"), store.memory.swapUsedGB),
                         tint: store.memory.isZeroSwap ? theme.sage : theme.ochre,
                         theme: theme,
                         dot: true
                     )
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 10.5, weight: .medium))
+                        Text(store.language.isChinese ? "EN" : "中文")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(theme.inkSecondary)
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(theme.well)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(theme.hairline, lineWidth: 0.75)
+                    )
                     if store.selectedWorkspace == .studio {
                         ToolbarIconButton(
                             symbol: "sidebar.right",
-                            tooltip: "Toggle Inspector",
+                            tooltip: store.L("切换检查器", "Toggle Inspector"),
                             theme: theme,
                             isActive: store.showInspector
                         ) {}
                     }
                     ToolbarIconButton(
                         symbol: "arrow.clockwise",
-                        tooltip: "Refresh",
+                        tooltip: store.L("刷新", "Refresh"),
                         theme: theme
                     ) {}
                 }
@@ -597,7 +612,7 @@ struct SnapshotWindowFrame: View {
     private var snapshotContextLabel: String {
         switch store.selectedWorkspace {
         case .studio: return store.activeModelRecord?.shortName ?? "Qwen-Image-2.1"
-        case .gallery: return "\(store.galleryItems.count) captures"
+        case .gallery: return store.L("\(store.galleryItems.count) 张作品", "\(store.galleryItems.count) captures")
         case .silicon: return store.effectiveChip.architecture
         case .runtime: return "127.0.0.1:8088"
         }
@@ -643,7 +658,7 @@ struct AppSidebarView: View {
             .padding(.top, includeTopSafeMargin ? 12 : 6)
             .padding(.bottom, 16)
 
-            SectionEyebrow(text: "Workspace", theme: theme)
+            SectionEyebrow(text: store.L("工作区", "Workspace"), theme: theme)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 6)
 
@@ -664,7 +679,7 @@ struct AppSidebarView: View {
                                 .foregroundStyle(isSelected ? theme.inkPrimary : theme.inkSecondary)
                                 .frame(width: 16, alignment: .center)
 
-                            Text(section.title)
+                            Text(section.title(in: store.language))
                                 .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
                                 .foregroundStyle(isSelected ? theme.inkPrimary : theme.inkSecondary)
 
@@ -716,7 +731,7 @@ struct AppSidebarView: View {
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(theme.inkPrimary)
                             .lineLimit(1)
-                        Text(store.activeModelRecord?.shortName ?? "No resident model")
+                        Text(store.activeModelRecord?.shortName ?? store.L("未加载常驻模型", "No resident model"))
                             .font(.system(size: 10.5, weight: .regular, design: .monospaced))
                             .foregroundStyle(theme.inkSecondary)
                             .lineLimit(1)
@@ -727,7 +742,7 @@ struct AppSidebarView: View {
                 // Compact Live Unified Memory Bar
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
-                        Text("UNIFIED RAM")
+                        Text(store.L("统一内存", "UNIFIED RAM"))
                             .font(.system(size: 9.5, weight: .semibold))
                             .tracking(0.7)
                             .foregroundStyle(theme.inkTertiary)
@@ -743,8 +758,8 @@ struct AppSidebarView: View {
                     HStack(spacing: 6) {
                         Text(
                             store.memory.isZeroSwap
-                                ? "Zero Swap"
-                                : String(format: "Swap %.2f GB", store.memory.swapUsedGB)
+                                ? store.L("零交换 (0 Swap)", "Zero Swap")
+                                : String(format: store.L("交换 %.2f GB", "Swap %.2f GB"), store.memory.swapUsedGB)
                         )
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .monospacedDigit()
@@ -752,41 +767,66 @@ struct AppSidebarView: View {
 
                         Spacer()
 
-                        Text(store.memory.pressure.rawValue)
+                        Text(store.memory.pressure.title(in: store.language))
                             .font(.system(size: 10, weight: .medium, design: .monospaced))
                             .foregroundStyle(theme.pressureColor(store.memory.pressure))
                     }
                 }
 
-                // Appearance Switcher (Light / Dark / Auto)
-                HStack(spacing: 2) {
-                    ForEach(AppearancePreference.allCases) { pref in
-                        let selected = (store.appearance == pref)
-                        Button {
-                            store.appearance = pref
-                        } label: {
-                            HStack(spacing: 4) {
+                // Compact 1-Row Utility Bar: Appearance (Icons) + Language (中文/EN)
+                HStack(spacing: 6) {
+                    HStack(spacing: 2) {
+                        ForEach(AppearancePreference.allCases) { pref in
+                            let selected = (store.appearance == pref)
+                            Button {
+                                store.appearance = pref
+                            } label: {
                                 Image(systemName: pref.symbolName)
-                                    .font(.system(size: 10, weight: .medium))
-                                Text(pref.title)
                                     .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 5)
+                                    .foregroundStyle(selected ? theme.inkPrimary : theme.inkSecondary)
+                                    .background(selected ? theme.surface : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                            .strokeBorder(selected ? theme.hairline : Color.clear, lineWidth: 0.5)
+                                    )
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4.5)
-                            .foregroundStyle(selected ? theme.inkPrimary : theme.inkSecondary)
-                            .background(selected ? theme.surface : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                    .strokeBorder(selected ? theme.hairline : Color.clear, lineWidth: 0.5)
-                            )
+                            .buttonStyle(.plain)
+                            .help(pref.title(in: store.language))
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(2)
+                    .background(theme.well)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                    HStack(spacing: 2) {
+                        ForEach(AppLanguage.allCases) { lang in
+                            let selected = (store.language == lang)
+                            Button {
+                                store.language = lang
+                            } label: {
+                                Text(lang.shortLabel)
+                                    .font(.system(size: 10, weight: selected ? .semibold : .regular))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 5)
+                                    .foregroundStyle(selected ? theme.inkPrimary : theme.inkSecondary)
+                                    .background(selected ? theme.surface : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                            .strokeBorder(selected ? theme.hairline : Color.clear, lineWidth: 0.5)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(lang.displayName)
+                        }
+                    }
+                    .padding(2)
+                    .background(theme.well)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .padding(2)
-                .background(theme.well)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .padding(14)
         }
@@ -924,7 +964,7 @@ struct StudioView: View {
                         HStack(spacing: 10) {
                             ProgressView()
                                 .controlSize(.small)
-                            Text(store.serverStatus.progress.stage.isEmpty ? "Synthesizing on Metal GPU + ANE" : store.serverStatus.progress.stage)
+                            Text(store.serverStatus.progress.stage.isEmpty ? store.L("正在 Metal GPU + ANE 并发生成", "Synthesizing on Metal GPU + ANE") : store.serverStatus.progress.stage)
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(theme.inkPrimary)
                             Spacer()
@@ -982,10 +1022,10 @@ struct StudioView: View {
             Image(systemName: "photo")
                 .font(.system(size: 26, weight: .light))
                 .foregroundStyle(theme.inkTertiary)
-            Text("Ready for Local Synthesis")
+            Text(store.L("本地异构生图已就绪", "Ready for Local Synthesis"))
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(theme.inkPrimary)
-            Text("Compose a prompt below and press Generate (⌘↵) to run heterogeneous Metal GPU + ANE inference.")
+            Text(store.L("在下方输入画面描述并按下「生成」(⌘↵)，即可使用 Metal GPU + 神经网络引擎并发推理。", "Compose a prompt below and press Generate (⌘↵) to run heterogeneous Metal GPU + ANE inference."))
                 .font(.system(size: 12))
                 .foregroundStyle(theme.inkSecondary)
                 .multilineTextAlignment(.center)
@@ -1038,7 +1078,7 @@ struct StudioView: View {
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             } else {
-                Text("No capture selected")
+                Text(store.L("未选择作品", "No capture selected"))
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(theme.inkTertiary)
             }
@@ -1048,7 +1088,7 @@ struct StudioView: View {
             HStack(spacing: 2) {
                 ToolbarIconButton(
                     symbol: store.canvasZoomActual ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                    tooltip: store.canvasZoomActual ? "Fit to Stage" : "Actual Pixels (1:1)",
+                    tooltip: store.canvasZoomActual ? store.L("适应画布", "Fit to Stage") : store.L("实际像素 (1:1)", "Actual Pixels (1:1)"),
                     theme: theme,
                     isActive: store.canvasZoomActual,
                     disabled: store.activeStudioItem == nil
@@ -1058,7 +1098,7 @@ struct StudioView: View {
 
                 ToolbarIconButton(
                     symbol: "folder",
-                    tooltip: "Reveal in Finder",
+                    tooltip: store.L("在访达中显示", "Reveal in Finder"),
                     theme: theme,
                     disabled: store.activeStudioItem == nil
                 ) {
@@ -1069,7 +1109,7 @@ struct StudioView: View {
 
                 ToolbarIconButton(
                     symbol: "square.and.arrow.down",
-                    tooltip: "Save PNG",
+                    tooltip: store.L("另存为 PNG", "Save PNG"),
                     theme: theme,
                     disabled: store.activeStudioItem == nil
                 ) {
@@ -1080,7 +1120,7 @@ struct StudioView: View {
 
                 ToolbarIconButton(
                     symbol: "doc.on.doc",
-                    tooltip: "Copy Image",
+                    tooltip: store.L("复制图像", "Copy Image"),
                     theme: theme,
                     disabled: store.activeStudioItem == nil
                 ) {
@@ -1154,9 +1194,9 @@ struct StudioView: View {
 
                 PrecisionSegmentedControl(
                     items: [
-                        .init(value: "fast", title: "Fast"),
-                        .init(value: "balanced", title: "Balanced"),
-                        .init(value: "exact", title: "Exact")
+                        .init(value: "fast", title: store.L("极速", "Fast")),
+                        .init(value: "balanced", title: store.L("均衡", "Balanced")),
+                        .init(value: "exact", title: store.L("无损", "Exact"))
                     ],
                     selection: $store.selectedPresetID,
                     theme: theme
@@ -1166,20 +1206,20 @@ struct StudioView: View {
 
                 // Deterministic Seed Control
                 HStack(spacing: 5) {
-                    Text("SEED")
+                    Text(store.L("种子", "SEED"))
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .tracking(0.6)
                         .foregroundStyle(theme.inkTertiary)
 
                     Group {
                         if isSnapshotRendering {
-                            Text(store.seedText.isEmpty ? "Auto" : store.seedText)
+                            Text(store.seedText.isEmpty ? store.L("随机", "Auto") : store.seedText)
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(theme.inkPrimary)
                                 .frame(width: 78, alignment: .leading)
                         } else {
-                            TextField("Auto", text: $store.seedText)
+                            TextField(store.L("随机", "Auto"), text: $store.seedText)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                                 .monospacedDigit()
@@ -1211,7 +1251,7 @@ struct StudioView: View {
                             )
                     }
                     .buttonStyle(.plain)
-                    .help("Randomize deterministic seed")
+                    .help(store.L("生成随机种子", "Randomize deterministic seed"))
                 }
             }
 
@@ -1219,7 +1259,7 @@ struct StudioView: View {
             HStack(alignment: .bottom, spacing: 10) {
                 Group {
                     if isSnapshotRendering {
-                        Text(store.promptText.isEmpty ? "Describe subject, lighting, lens, materials, and typography..." : store.promptText)
+                        Text(store.promptText.isEmpty ? store.L("描述画面主体、光线、镜头、材质与文字排版（支持中英文）…", "Describe subject, lighting, lens, materials, and typography...") : store.promptText)
                             .font(.system(size: 12.5))
                             .lineSpacing(3)
                             .foregroundStyle(store.promptText.isEmpty ? theme.inkTertiary : theme.inkPrimary)
@@ -1227,7 +1267,7 @@ struct StudioView: View {
                             .frame(maxWidth: .infinity, minHeight: 46, alignment: .topLeading)
                     } else {
                         TextField(
-                            "Describe subject, lighting, lens, materials, and typography...",
+                            store.L("描述画面主体、光线、镜头、材质与文字排版（支持中英文）…", "Describe subject, lighting, lens, materials, and typography..."),
                             text: $store.promptText,
                             axis: .vertical
                         )
@@ -1249,7 +1289,7 @@ struct StudioView: View {
                 )
 
                 PrimaryTerracottaButton(
-                    title: store.isBusyGenerating ? "Running" : "Generate",
+                    title: store.isBusyGenerating ? store.L("生成中", "Running") : store.L("生成", "Generate"),
                     symbol: store.isBusyGenerating ? nil : "play.fill",
                     shortcutHint: "⌘↵",
                     theme: theme,
@@ -1283,10 +1323,10 @@ struct StudioInspectorView: View {
                 // Live Progress Section (when running)
                 if store.isBusyGenerating {
                     VStack(alignment: .leading, spacing: 8) {
-                        SectionEyebrow(text: "Live Execution", theme: theme)
+                        SectionEyebrow(text: store.L("实时执行", "Live Execution"), theme: theme)
                         VStack(alignment: .leading, spacing: 7) {
                             HStack {
-                                Text(store.serverStatus.progress.stage.isEmpty ? "Executing" : store.serverStatus.progress.stage)
+                                Text(store.serverStatus.progress.stage.isEmpty ? store.L("执行中", "Executing") : store.serverStatus.progress.stage)
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(theme.inkPrimary)
                                     .lineLimit(1)
@@ -1319,10 +1359,10 @@ struct StudioInspectorView: View {
                 // Section 1: Active Pipeline Stages
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        SectionEyebrow(text: "Pipeline Stages", theme: theme)
+                        SectionEyebrow(text: store.L("管线阶段耗时", "Pipeline Stages"), theme: theme)
                         Spacer()
                         if let t = telemetry {
-                            Text(String(format: "%.2fs total", t.totalSeconds))
+                            Text(String(format: store.L("共 %.2fs", "%.2fs total"), t.totalSeconds))
                                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(theme.inkSecondary)
@@ -1333,24 +1373,24 @@ struct StudioInspectorView: View {
                     VStack(spacing: 8) {
                         pipelineStageRow(
                             index: "01",
-                            title: "NVMe Text Stream",
-                            subtitle: "Read-only offload · 0 SSD writes",
+                            title: store.L("NVMe 文本流式编码", "NVMe Text Stream"),
+                            subtitle: store.L("只读流式卸载 · 0 SSD 写入", "Read-only offload · 0 SSD writes"),
                             seconds: telemetry?.textEncodeSeconds ?? 0,
                             fraction: (telemetry?.textEncodeSeconds ?? 0) / total,
                             tint: theme.sage
                         )
                         pipelineStageRow(
                             index: "02",
-                            title: "DiT GPU + ANE",
-                            subtitle: telemetry?.backendLabel ?? "Zero-copy IOSurface",
+                            title: store.L("DiT GPU + ANE 去噪", "DiT GPU + ANE"),
+                            subtitle: telemetry?.backendLabel ?? store.L("零拷贝 IOSurface 并发", "Zero-copy IOSurface"),
                             seconds: telemetry?.ditSeconds ?? 0,
                             fraction: (telemetry?.ditSeconds ?? 0) / total,
                             tint: theme.slate
                         )
                         pipelineStageRow(
                             index: "03",
-                            title: "FP16 NHWC VAE",
-                            subtitle: "Fused RMSNorm decode",
+                            title: store.L("FP16 NHWC VAE 解码", "FP16 NHWC VAE"),
+                            subtitle: store.L("融合 RMSNorm 高速解码", "Fused RMSNorm decode"),
                             seconds: telemetry?.vaeSeconds ?? 0,
                             fraction: (telemetry?.vaeSeconds ?? 0) / total,
                             tint: theme.ochre
@@ -1365,10 +1405,10 @@ struct StudioInspectorView: View {
                 // Section 2: Per-Step Timing List
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
-                        SectionEyebrow(text: "Per-Step Timing", theme: theme)
+                        SectionEyebrow(text: store.L("逐帧步数耗时", "Per-Step Timing"), theme: theme)
                         Spacer()
                         if let t = telemetry, t.totalSteps > 0 {
-                            Text("\(t.computedSteps)/\(t.totalSteps) computed")
+                            Text(store.L("实算 \(t.computedSteps)/\(t.totalSteps) 步", "\(t.computedSteps)/\(t.totalSteps) computed"))
                                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(theme.inkSecondary)
@@ -1404,7 +1444,7 @@ struct StudioInspectorView: View {
                                     }
                                     .frame(height: 6)
 
-                                    Text(isCached ? "CACHE" : String(format: "%.2fs", sec))
+                                    Text(isCached ? store.L("缓存", "CACHE") : String(format: "%.2fs", sec))
                                         .font(.system(size: 10, weight: .medium, design: .monospaced))
                                         .monospacedDigit()
                                         .foregroundStyle(isCached ? theme.sage : theme.inkPrimary)
@@ -1413,7 +1453,7 @@ struct StudioInspectorView: View {
                             }
                         }
                     } else {
-                        Text("Step telemetry populates after synthesis.")
+                        Text(store.L("生成完成后将自动显示每一步耗时。", "Step telemetry populates after synthesis."))
                             .font(.system(size: 11))
                             .foregroundStyle(theme.inkTertiary)
                     }
@@ -1425,7 +1465,7 @@ struct StudioInspectorView: View {
 
                 // Section 3: Quick Silicon & Nash Equilibrium Pill
                 VStack(alignment: .leading, spacing: 9) {
-                    SectionEyebrow(text: "Silicon Snapshot", theme: theme)
+                    SectionEyebrow(text: store.L("芯片算力快照", "Silicon Snapshot"), theme: theme)
 
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -1445,18 +1485,33 @@ struct StudioInspectorView: View {
                         if let profile = store.calibratedProfile {
                             let qkvANE = Int(round(profile.bf16QKVANEFrac * 100))
                             let ffnANE = Int(round(profile.bf16FFNANEFrac * 100))
-                            HStack(spacing: 8) {
+                            Rectangle()
+                                .fill(theme.hairline)
+                                .frame(height: 1)
+                            HStack(spacing: 0) {
                                 miniHardwareMetric("QKV ANE", "\(qkvANE)%", theme.ochre)
+                                Rectangle()
+                                    .fill(theme.hairline)
+                                    .frame(width: 1, height: 24)
+                                    .padding(.horizontal, 8)
                                 miniHardwareMetric("FFN ANE", "\(ffnANE)%", theme.ochre)
+                                Rectangle()
+                                    .fill(theme.hairline)
+                                    .frame(width: 1, height: 24)
+                                    .padding(.horizontal, 8)
                                 miniHardwareMetric("GPU BF16", String(format: "%.1f TF", profile.gpuBF16TFLOPS), theme.slate)
                             }
+                            .padding(.vertical, 2)
+                            Rectangle()
+                                .fill(theme.hairline)
+                                .frame(height: 1)
                         }
 
                         Button {
                             store.selectedWorkspace = .silicon
                         } label: {
                             HStack(spacing: 5) {
-                                Text("Open Silicon Instrument")
+                                Text(store.L("查看完整芯片面板", "Open Silicon Instrument"))
                                     .font(.system(size: 11, weight: .medium))
                                 Spacer()
                                 Image(systemName: "arrow.up.right")
@@ -1531,20 +1586,16 @@ struct StudioInspectorView: View {
     }
 
     private func miniHardwareMetric(_ label: String, _ value: String, _ tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(label)
                 .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(theme.inkTertiary)
             Text(value)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(tint)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .background(theme.well)
-        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
     }
 }
 
@@ -1569,12 +1620,12 @@ struct GalleryView: View {
                             .font(.system(size: 11.5))
                             .foregroundStyle(theme.inkTertiary)
                         if isSnapshotRendering {
-                            Text(store.gallerySearchQuery.isEmpty ? "Filter prompts, seeds, resolutions..." : store.gallerySearchQuery)
+                            Text(store.gallerySearchQuery.isEmpty ? store.L("搜索提示词、种子或分辨率…", "Filter prompts, seeds, resolutions...") : store.gallerySearchQuery)
                                 .font(.system(size: 12))
                                 .foregroundStyle(store.gallerySearchQuery.isEmpty ? theme.inkTertiary : theme.inkPrimary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         } else {
-                            TextField("Filter prompts, seeds, resolutions...", text: $store.gallerySearchQuery)
+                            TextField(store.L("搜索提示词、种子或分辨率…", "Filter prompts, seeds, resolutions..."), text: $store.gallerySearchQuery)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 12))
                                 .foregroundStyle(theme.inkPrimary)
@@ -1592,7 +1643,7 @@ struct GalleryView: View {
 
                     PrecisionSegmentedControl(
                         items: [
-                            .init(value: "all", title: "All"),
+                            .init(value: "all", title: store.L("全部", "All")),
                             .init(value: "qwen-image-2.1-turbo", title: "Qwen-2.1"),
                             .init(value: "z-image-turbo", title: "Z-Image"),
                             .init(value: "flux1-schnell-turbo", title: "FLUX.1")
@@ -1603,7 +1654,7 @@ struct GalleryView: View {
 
                     Spacer()
 
-                    SecondaryInstrumentButton(title: "Outputs Folder", symbol: "folder", theme: theme) {
+                    SecondaryInstrumentButton(title: store.L("输出目录", "Outputs Folder"), symbol: "folder", theme: theme) {
                         store.openOutputsFolder()
                     }
                 }
@@ -1620,10 +1671,10 @@ struct GalleryView: View {
                         Image(systemName: "square.grid.2x2")
                             .font(.system(size: 24, weight: .light))
                             .foregroundStyle(theme.inkTertiary)
-                        Text("No Captures Found")
+                        Text(store.L("暂无本地作品", "No Captures Found"))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(theme.inkPrimary)
-                        Text("Generated PNGs and JSON telemetry manifests from outputs/ appear here automatically.")
+                        Text(store.L("outputs/ 目录下生成的 PNG 图像和 JSON 遥测记录会自动显示在这里。", "Generated PNGs and JSON telemetry manifests from outputs/ appear here automatically."))
                             .font(.system(size: 12))
                             .foregroundStyle(theme.inkSecondary)
                     }
@@ -1713,7 +1764,7 @@ struct GalleryView: View {
     private func galleryInspector(_ item: GalleryItem) -> some View {
         SnapshotSafeScrollContainer {
             VStack(alignment: .leading, spacing: 14) {
-                SectionEyebrow(text: "Capture Detail", theme: theme)
+                SectionEyebrow(text: store.L("作品详情", "Capture Detail"), theme: theme)
 
                 if let img = store.loadImage(for: item) {
                     Image(nsImage: img)
@@ -1733,7 +1784,7 @@ struct GalleryView: View {
                 // Actions
                 VStack(spacing: 7) {
                     PrimaryTerracottaButton(
-                        title: "Reuse in Studio",
+                        title: store.L("在工作台复用参数", "Reuse in Studio"),
                         symbol: "arrow.uturn.left",
                         theme: theme,
                         fullWidth: true
@@ -1742,12 +1793,12 @@ struct GalleryView: View {
                     }
 
                     HStack(spacing: 7) {
-                        SecondaryInstrumentButton(title: "Finder", symbol: "folder", theme: theme, fullWidth: true) {
+                        SecondaryInstrumentButton(title: store.L("访达", "Finder"), symbol: "folder", theme: theme, fullWidth: true) {
                             store.revealInFinder(item)
                         }
 
-                        SecondaryInstrumentButton(title: "Copy Prompt", symbol: "doc.on.doc", theme: theme, fullWidth: true) {
-                            store.copyText(item.prompt, label: "prompt")
+                        SecondaryInstrumentButton(title: store.L("复制提示词", "Copy Prompt"), symbol: "doc.on.doc", theme: theme, fullWidth: true) {
+                            store.copyText(item.prompt, label: store.L("提示词", "prompt"))
                         }
                     }
                 }
@@ -1755,7 +1806,7 @@ struct GalleryView: View {
                 Rectangle().fill(theme.hairline).frame(height: 1)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    SectionEyebrow(text: "Prompt", theme: theme)
+                    SectionEyebrow(text: store.L("提示词", "Prompt"), theme: theme)
                     Text(item.prompt)
                         .font(.system(size: 11.5))
                         .lineSpacing(3)
@@ -1772,16 +1823,16 @@ struct GalleryView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 7) {
-                    SectionEyebrow(text: "Telemetry Manifest", theme: theme)
+                    SectionEyebrow(text: store.L("遥测清单", "Telemetry Manifest"), theme: theme)
                     VStack(spacing: 6) {
-                        specRow("Model", item.modelDisplayName)
-                        specRow("Preset", item.presetID.capitalized)
-                        specRow("Resolution", item.resolutionLabel)
-                        specRow("Seed", String(item.seed))
-                        specRow("Total", String(format: "%.2fs", item.telemetry.totalSeconds))
+                        specRow(store.L("模型", "Model"), item.modelDisplayName)
+                        specRow(store.L("档位", "Preset"), localizedPresetName(item.presetID))
+                        specRow(store.L("分辨率", "Resolution"), item.resolutionLabel)
+                        specRow(store.L("种子", "Seed"), String(item.seed))
+                        specRow(store.L("总耗时", "Total"), String(format: "%.2fs", item.telemetry.totalSeconds))
                         specRow("DiT / VAE", String(format: "%.2fs / %.2fs", item.telemetry.ditSeconds, item.telemetry.vaeSeconds))
-                        specRow("Peak RAM", String(format: "%.2f GB", item.telemetry.peakMemoryGB))
-                        specRow("Backend", item.telemetry.backendLabel)
+                        specRow(store.L("峰值内存", "Peak RAM"), String(format: "%.2f GB", item.telemetry.peakMemoryGB))
+                        specRow(store.L("计算后端", "Backend"), item.telemetry.backendLabel)
                     }
                     .padding(11)
                     .background(theme.surface)
@@ -1795,6 +1846,14 @@ struct GalleryView: View {
             .padding(16)
         }
         .background(theme.sidebar.opacity(0.65))
+    }
+
+    private func localizedPresetName(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "fast", "turbo": return store.L("极速", "Fast")
+        case "exact": return store.L("无损", "Exact")
+        default: return store.L("均衡", "Balanced")
+        }
     }
 
     private func galleryModelShortTag(_ modelID: String) -> String {
@@ -1833,14 +1892,14 @@ struct SiliconView: View {
 
     var body: some View {
         SnapshotSafeScrollContainer {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: DS.Space.xl) {
                 heroSiliconHeader
                 unifiedMemoryCard
                 nashEquilibriumCard
             }
-            .frame(maxWidth: 980, alignment: .leading)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 14)
+            .frame(maxWidth: DS.Space.maxContentWidth, alignment: .leading)
+            .padding(.horizontal, DS.Space.pageX)
+            .padding(.vertical, DS.Space.pageY)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(theme.canvas)
@@ -1849,86 +1908,83 @@ struct SiliconView: View {
     // MARK: Hero Chip Specification Header
 
     private var heroSiliconHeader: some View {
-        HairlineCard(theme: theme, padding: 16) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        SectionEyebrow(text: "Apple Silicon Hardware Instrument", theme: theme)
+        HairlineCard(theme: theme) {
+            VStack(alignment: .leading, spacing: DS.Space.lg) {
+                HStack(alignment: .center, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        SectionEyebrow(text: store.L("Apple Silicon 硬件架构", "Apple Silicon Architecture"), theme: theme)
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(chip.deviceName)
-                                .font(.system(size: 26, weight: .semibold))
-                                .tracking(-0.5)
+                                .font(.system(size: 24, weight: .semibold))
+                                .tracking(-0.4)
                                 .foregroundStyle(theme.inkPrimary)
 
-                            Text(chip.architecture)
-                                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            Text("\(chip.architecture) · \(String(format: "%.0f GB", max(chip.memoryGB, store.memory.totalGB)))")
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                                 .foregroundStyle(theme.inkSecondary)
-                                .padding(.horizontal, 7)
+                                .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(theme.well)
-                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                         }
 
-                        HStack(spacing: 12) {
-                            chipSpecPill("Unified Memory", String(format: "%.0f GB", max(chip.memoryGB, store.memory.totalGB)))
-                            chipSpecPill("Tier", "M\(chip.generation > 0 ? String(chip.generation) : "?") \(chip.tier.capitalized)")
-                            chipSpecPill("ANE Pipeline", profile?.aneFormatDisplay ?? (chip.prefersMIL ? "CoreML 9 MIL" : "NNv7 SRAM-Chunked"))
+                        HStack(spacing: 14) {
+                            chipSpecPill(store.L("ANE 格式", "ANE Pipeline"), profile?.aneFormatDisplay ?? (chip.prefersMIL ? "CoreML 9 MIL" : "NNv7 SRAM-Chunked"))
                             if let cal = profile {
-                                chipSpecPill("Calibrated", String(format: "%.2fs probe", cal.calibrationSeconds))
+                                chipSpecPill(store.L("上次标定", "Calibrated"), String(format: "%.2fs", cal.calibrationSeconds))
                             }
                         }
-                        .padding(.top, 2)
                     }
 
                     Spacer()
 
-                    HStack(spacing: 8) {
-                        SecondaryInstrumentButton(
-                            title: "Refresh Telemetry",
-                            symbol: "arrow.clockwise",
-                            theme: theme
-                        ) {
-                            store.refreshAllNow()
-                        }
-
-                        PrimaryTerracottaButton(
-                            title: store.isCalibrating ? "Calibrating..." : "Calibrate Silicon (4s)",
-                            symbol: "dial.low",
-                            theme: theme,
-                            isBusy: store.isCalibrating
-                        ) {
-                            store.calibrateSilicon()
-                        }
+                    PrimaryTerracottaButton(
+                        title: store.isCalibrating ? store.L("标定中…", "Calibrating...") : store.L("芯片标定 (4s)", "Calibrate (4s)"),
+                        symbol: "dial.low",
+                        theme: theme,
+                        isBusy: store.isCalibrating
+                    ) {
+                        store.calibrateSilicon()
                     }
                 }
 
                 Rectangle().fill(theme.hairline).frame(height: 1)
 
-                // 4 Architectural Capability Tiles
-                HStack(spacing: 10) {
+                // 4 Borderless Capability Columns Separated by Hairlines (Zero Box-in-Box Clutter)
+                HStack(spacing: 0) {
                     capabilityTile(
-                        title: "Metal 4 GPU-NAX",
-                        detail: chip.hasGPUNAX ? "Per-core Tensor Ops" : "SIMD FP16/BF16 GPU (M5+ NAX)",
+                        title: "Metal 4 NAX",
+                        detail: chip.hasGPUNAX ? store.L("已启用张量核", "Active Tensor Ops") : store.L("SIMD GPU (M5+)", "SIMD GPU (M5+)"),
                         active: chip.hasGPUNAX
                     )
+                    verticalHairline
                     capabilityTile(
                         title: "CoreML 9 MIL",
-                        detail: chip.prefersMIL ? "Native INT8 ANE Program" : "NNv7 SRAM-Chunked Optimal",
+                        detail: chip.prefersMIL ? store.L("MIL 优先路径", "MIL Preferred") : store.L("NNv7 分块最优", "NNv7 Optimal"),
                         active: chip.prefersMIL
                     )
+                    verticalHairline
                     capabilityTile(
-                        title: "Zero-Copy IOSurface",
-                        detail: "Shared MTLBuffer ↔ ANE Pool",
+                        title: store.L("零拷贝 IOSurface", "Zero-Copy IOSurface"),
+                        detail: store.L("0.07 ms 跨引擎共享", "0.07 ms Handoff"),
                         active: true
                     )
+                    verticalHairline
                     capabilityTile(
-                        title: "Dual-ANE Ready",
-                        detail: chip.hasDualANE ? "Dual 16-Core Concurrent" : "16-Core Single Cluster (M6+ Dual)",
+                        title: store.L("双路 ANE", "Dual-ANE"),
+                        detail: chip.hasDualANE ? store.L("双集群并发", "Dual Cluster") : store.L("单 16 核 (M6+)", "16-Core (M6+)"),
                         active: chip.hasDualANE
                     )
                 }
             }
         }
+    }
+
+    private var verticalHairline: some View {
+        Rectangle()
+            .fill(theme.hairline)
+            .frame(width: 1, height: 32)
+            .padding(.horizontal, 12)
     }
 
     private func chipSpecPill(_ label: String, _ value: String) -> some View {
@@ -1944,7 +2000,7 @@ struct SiliconView: View {
     }
 
     private func capabilityTile(title: String, detail: String, active: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(active ? theme.sage : theme.inkTertiary.opacity(0.45))
@@ -1955,35 +2011,27 @@ struct SiliconView: View {
                     .lineLimit(1)
             }
             Text(detail)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundStyle(theme.inkTertiary)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .background(theme.well.opacity(active ? 0.72 : 0.45))
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(theme.hairline, lineWidth: 0.75)
-        )
     }
 
     // MARK: Live Unified Memory Breakdown Card
 
     private var unifiedMemoryCard: some View {
-        HairlineCard(theme: theme, padding: 16) {
-            VStack(alignment: .leading, spacing: 12) {
+        HairlineCard(theme: theme) {
+            VStack(alignment: .leading, spacing: DS.Space.lg) {
                 HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        SectionEyebrow(text: "Live Unified Memory · Mach VM", theme: theme)
+                    VStack(alignment: .leading, spacing: 4) {
+                        SectionEyebrow(text: store.L("统一内存 · Mach VM", "Unified Memory · Mach VM"), theme: theme)
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text(String(format: "%.2f GB", store.memory.usedGB))
                                 .font(.system(size: 22, weight: .semibold, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(theme.inkPrimary)
-                            Text(String(format: "used of %.0f GB physical", store.memory.totalGB))
+                            Text(String(format: store.L("/ %.0f GB 物理内存", "/ %.0f GB physical"), store.memory.totalGB))
                                 .font(.system(size: 12, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(theme.inkSecondary)
@@ -1995,14 +2043,14 @@ struct SiliconView: View {
                     HStack(spacing: 8) {
                         MicroBadge(
                             label: store.memory.isZeroSwap
-                                ? "Swap 0.00 GB · Zero-Swap"
-                                : String(format: "Swap %.2f / %.1f GB", store.memory.swapUsedGB, store.memory.swapTotalGB),
+                                ? store.L("0 Swap", "0 Swap")
+                                : String(format: store.L("交换 %.2f / %.1f GB", "Swap %.2f / %.1f GB"), store.memory.swapUsedGB, store.memory.swapTotalGB),
                             tint: store.memory.isZeroSwap ? theme.sage : theme.ochre,
                             theme: theme,
                             dot: true
                         )
                         MicroBadge(
-                            label: "Pressure: \(store.memory.pressure.rawValue)",
+                            label: store.L("压力：\(store.memory.pressure.title(in: store.language))", "Pressure: \(store.memory.pressure.rawValue)"),
                             tint: theme.pressureColor(store.memory.pressure),
                             theme: theme,
                             dot: true
@@ -2010,45 +2058,37 @@ struct SiliconView: View {
                     }
                 }
 
-                SegmentedMemoryTrack(memory: store.memory, theme: theme, height: 14)
+                SegmentedMemoryTrack(memory: store.memory, theme: theme, height: 10)
 
-                // 4-Column Tabular Breakdown
-                HStack(spacing: 12) {
+                // 4 Borderless Stat Columns Separated by Subtle Hairlines
+                HStack(spacing: 0) {
                     memoryStatColumn(
-                        label: "Active",
+                        label: store.L("活跃内存", "Active"),
                         gb: store.memory.activeGB,
                         total: store.memory.totalGB,
                         swatch: theme.slate
                     )
+                    verticalHairline
                     memoryStatColumn(
-                        label: "Wired (Metal / OS)",
+                        label: store.L("联动内存", "Wired"),
                         gb: store.memory.wiredGB,
                         total: store.memory.totalGB,
                         swatch: theme.ochre
                     )
+                    verticalHairline
                     memoryStatColumn(
-                        label: "Compressed",
+                        label: store.L("压缩内存", "Compressed"),
                         gb: store.memory.compressedGB,
                         total: store.memory.totalGB,
                         swatch: theme.terracotta
                     )
+                    verticalHairline
                     memoryStatColumn(
-                        label: "Available",
+                        label: store.L("可用内存", "Available"),
                         gb: store.memory.availableGB,
                         total: store.memory.totalGB,
                         swatch: theme.sage
                     )
-                }
-
-                HStack {
-                    Text("Mach Page Size: \(store.memory.pageSizeBytes / 1024) KB  ·  VM Swapouts: \(store.memory.swapouts)")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(theme.inkTertiary)
-                    Spacer()
-                    Text("Direct host_statistics64 + vm.swapusage (0 shell spawns)")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(theme.inkTertiary)
                 }
             }
         }
@@ -2056,19 +2096,19 @@ struct SiliconView: View {
 
     private func memoryStatColumn(label: String, gb: Double, total: Double, swatch: Color) -> some View {
         let pct = total > 0 ? (gb / total) * 100.0 : 0.0
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(swatch)
-                    .frame(width: 8, height: 8)
+                    .frame(width: 7, height: 7)
                 Text(label)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(theme.inkSecondary)
                     .lineLimit(1)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(String(format: "%.2f GB", gb))
-                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(theme.inkPrimary)
                 Text(String(format: "%.0f%%", pct))
@@ -2078,24 +2118,15 @@ struct SiliconView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .background(theme.well.opacity(0.62))
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     // MARK: GPU ↔ ANE Nash Equilibrium Visualization Card
 
     private var nashEquilibriumCard: some View {
-        HairlineCard(theme: theme, padding: 16) {
-            VStack(alignment: .leading, spacing: 12) {
+        HairlineCard(theme: theme) {
+            VStack(alignment: .leading, spacing: DS.Space.lg) {
                 HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        SectionEyebrow(text: "GPU ↔ ANE Nash Equilibrium", theme: theme)
-                        Text("Concurrent column-slice partitioning balancing Metal GPU and 16-Core Neural Engine completion time.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.inkSecondary)
-                    }
+                    SectionEyebrow(text: store.L("GPU ↔ ANE 纳什均衡切分", "GPU ↔ ANE Nash Equilibrium"), theme: theme)
 
                     Spacer()
 
@@ -2113,86 +2144,73 @@ struct SiliconView: View {
                 let qkvANE = profile?.qkvANEFraction(for: store.precisionMode) ?? 0.456
                 let ffnANE = profile?.ffnANEFraction(for: store.precisionMode) ?? 0.536
 
-                VStack(spacing: 12) {
+                VStack(spacing: 14) {
                     nashSplitMeter(
-                        title: "QKV Projection Partition",
-                        subtitle: "Attention input channels split across Metal GPU & CoreML ANE",
+                        title: store.L("QKV 投影切分", "QKV Projection"),
                         aneFraction: qkvANE
                     )
                     nashSplitMeter(
-                        title: "SwiGLU FFN Partition",
-                        subtitle: "Gate / Up / Down MLP hidden width split across Metal GPU & CoreML ANE",
+                        title: store.L("SwiGLU FFN 切分", "SwiGLU FFN"),
                         aneFraction: ffnANE
                     )
                 }
 
                 Rectangle().fill(theme.hairline).frame(height: 1)
 
-                // 5 Measured TFLOPS Tiles
-                HStack(spacing: 10) {
+                // 5 Borderless TFLOPS Columns Separated by Subtle Hairlines
+                HStack(spacing: 0) {
                     tflopsTile(
                         label: "GPU BF16",
                         value: profile.map { String(format: "%.2f", $0.gpuBF16TFLOPS) } ?? "--",
                         unit: "TFLOPS",
                         accent: theme.slate
                     )
+                    verticalHairline
                     tflopsTile(
                         label: "GPU Q8",
                         value: profile.map { String(format: "%.2f", $0.gpuQ8TFLOPS) } ?? "--",
                         unit: "TFLOPS",
                         accent: theme.slate
                     )
+                    verticalHairline
                     tflopsTile(
                         label: "ANE QKV",
                         value: profile.map { String(format: "%.2f", $0.aneQKVTFLOPS) } ?? "--",
                         unit: "TFLOPS",
                         accent: theme.ochre
                     )
+                    verticalHairline
                     tflopsTile(
                         label: "ANE FFN",
                         value: profile.map { String(format: "%.2f", $0.aneFFNTFLOPS) } ?? "--",
                         unit: "TFLOPS",
                         accent: theme.ochre
                     )
+                    verticalHairline
                     tflopsTile(
-                        label: "Dual-ANE Ratio",
+                        label: store.L("双路倍率", "Dual-ANE"),
                         value: profile.map { String(format: "%.2f×", $0.dualANESpeedup) } ?? "1.00×",
-                        unit: (profile?.enable512 ?? true) ? "512px ANE ON" : "512px GPU",
+                        unit: (profile?.enable512 ?? true) ? store.L("512px ANE", "512px ANE") : store.L("512px GPU", "512px GPU"),
                         accent: (profile?.dualANERecommended ?? false) ? theme.sage : theme.inkSecondary
                     )
-                }
-
-                HStack {
-                    Text("Profile Cache: ~/.cache/mlx-het-turbo/chip_profile.json")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(theme.inkTertiary)
-                    Spacer()
-                    HStack(spacing: 12) {
-                        legendItem("Metal GPU", theme.slate)
-                        legendItem("Apple Neural Engine", theme.ochre)
-                    }
                 }
             }
         }
     }
 
-    private func nashSplitMeter(title: String, subtitle: String, aneFraction: Double) -> some View {
+    private func nashSplitMeter(title: String, aneFraction: Double) -> some View {
         let gpuFrac = max(0.05, min(0.95, 1.0 - aneFraction))
         let aneFrac = 1.0 - gpuFrac
         let gpuPct = String(format: "%.1f%%", gpuFrac * 100.0)
         let anePct = String(format: "%.1f%%", aneFrac * 100.0)
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(theme.inkPrimary)
-                Text("— \(subtitle)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.inkTertiary)
-                    .lineLimit(1)
                 Spacer()
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Text("GPU \(gpuPct)")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
@@ -2212,10 +2230,10 @@ struct SiliconView: View {
 
                 HStack(spacing: gap) {
                     ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .fill(theme.slate)
-                        if gpuW > 90 {
-                            Text("METAL GPU · \(gpuPct)")
+                        if gpuW > 96 {
+                            Text("GPU · \(gpuPct)")
                                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(.white.opacity(0.95))
@@ -2225,9 +2243,9 @@ struct SiliconView: View {
                     .frame(width: gpuW)
 
                     ZStack(alignment: .trailing) {
-                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .fill(theme.ochre)
-                        if aneW > 90 {
+                        if aneW > 96 {
                             Text("ANE · \(anePct)")
                                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                 .monospacedDigit()
@@ -2238,21 +2256,21 @@ struct SiliconView: View {
                     .frame(width: aneW)
                 }
             }
-            .frame(height: 24)
+            .frame(height: 22)
         }
     }
 
     private func tflopsTile(label: String, value: String, unit: String, accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            RoundedRectangle(cornerRadius: 1)
-                .fill(accent)
-                .frame(width: 22, height: 2.5)
-
-            Text(label)
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(0.5)
-                .textCase(.uppercase)
-                .foregroundStyle(theme.inkSecondary)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(accent)
+                    .frame(width: 10, height: 2.5)
+                Text(label)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(theme.inkSecondary)
+                    .lineLimit(1)
+            }
 
             Text(value)
                 .font(.system(size: 20, weight: .semibold, design: .monospaced))
@@ -2264,24 +2282,6 @@ struct SiliconView: View {
                 .foregroundStyle(theme.inkTertiary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(theme.well.opacity(0.58))
-        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                .strokeBorder(theme.hairline, lineWidth: 0.75)
-        )
-    }
-
-    private func legendItem(_ title: String, _ tint: Color) -> some View {
-        HStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(tint)
-                .frame(width: 8, height: 8)
-            Text(title)
-                .font(.system(size: 10.5))
-                .foregroundStyle(theme.inkSecondary)
-        }
     }
 }
 
@@ -2335,14 +2335,14 @@ struct RuntimeView: View {
 
     var body: some View {
         SnapshotSafeScrollContainer {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: DS.Space.xl) {
                 engineServerCard
                 registeredModelsCard
                 integrationCardsRow
             }
-            .frame(maxWidth: 980, alignment: .leading)
-            .padding(.horizontal, 26)
-            .padding(.vertical, 18)
+            .frame(maxWidth: DS.Space.maxContentWidth, alignment: .leading)
+            .padding(.horizontal, DS.Space.pageX)
+            .padding(.vertical, DS.Space.pageY)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(theme.canvas)
@@ -2351,11 +2351,11 @@ struct RuntimeView: View {
     // MARK: Engine Server Card
 
     private var engineServerCard: some View {
-        HairlineCard(theme: theme, padding: 20) {
-            VStack(alignment: .leading, spacing: 14) {
+        HairlineCard(theme: theme) {
+            VStack(alignment: .leading, spacing: DS.Space.md) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
-                        SectionEyebrow(text: "Local Inference Engine", theme: theme)
+                        SectionEyebrow(text: store.L("本地推理服务", "Local Inference Engine"), theme: theme)
                         HStack(spacing: 10) {
                             Text("127.0.0.1:8088")
                                 .font(.system(size: 20, weight: .semibold, design: .monospaced))
@@ -2369,7 +2369,7 @@ struct RuntimeView: View {
                                 dot: true
                             )
                         }
-                        Text(store.serverStatus.detail)
+                        Text(store.localizedServerDetail)
                             .font(.system(size: 12))
                             .foregroundStyle(theme.inkSecondary)
                     }
@@ -2379,7 +2379,7 @@ struct RuntimeView: View {
                     HStack(spacing: 8) {
                         if store.isServerOnline {
                             SecondaryInstrumentButton(
-                                title: "Open Web Studio",
+                                title: store.L("打开网页端", "Open Web Studio"),
                                 symbol: "arrow.up.right",
                                 theme: theme
                             ) {
@@ -2387,7 +2387,7 @@ struct RuntimeView: View {
                             }
 
                             SecondaryInstrumentButton(
-                                title: store.isStoppingServer ? "Stopping..." : "Stop Server",
+                                title: store.isStoppingServer ? store.L("停止中…", "Stopping...") : store.L("停止服务", "Stop Server"),
                                 symbol: "stop.fill",
                                 theme: theme,
                                 disabled: store.isStoppingServer
@@ -2396,7 +2396,7 @@ struct RuntimeView: View {
                             }
                         } else {
                             PrimaryTerracottaButton(
-                                title: store.isStartingServer ? "Starting..." : "Start Server",
+                                title: store.isStartingServer ? store.L("启动中…", "Starting...") : store.L("启动服务", "Start Server"),
                                 symbol: "play.fill",
                                 theme: theme,
                                 isBusy: store.isStartingServer
@@ -2410,9 +2410,9 @@ struct RuntimeView: View {
                 Rectangle().fill(theme.hairline).frame(height: 1)
 
                 HStack(spacing: 18) {
-                    runtimeMeta("Workspace Root", store.repoRoot?.path ?? "Not Resolved")
+                    runtimeMeta(store.L("项目目录", "Workspace Root"), store.repoRoot?.path ?? store.L("未识别", "Not Resolved"))
                     Spacer()
-                    runtimeMeta("Executable", store.mcpCommandPath)
+                    runtimeMeta(store.L("执行路径", "Executable"), store.mcpCommandPath)
                 }
             }
         }
@@ -2434,18 +2434,18 @@ struct RuntimeView: View {
     // MARK: Registered Models Table Card
 
     private var registeredModelsCard: some View {
-        HairlineCard(theme: theme, padding: 20) {
-            VStack(alignment: .leading, spacing: 14) {
+        HairlineCard(theme: theme) {
+            VStack(alignment: .leading, spacing: DS.Space.md) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        SectionEyebrow(text: "Registered Models", theme: theme)
-                        Text("Auto-discovers local models/, custom folders, and ~/.cache/huggingface/hub without duplicate downloads.")
+                        SectionEyebrow(text: store.L("已注册模型", "Registered Models"), theme: theme)
+                        Text(store.L("自动扫描本地 models/、自定义目录与 ~/.cache/huggingface/hub，复用已有权重免重复下载。", "Auto-discovers local models/, custom folders, and ~/.cache/huggingface/hub without duplicate downloads."))
                             .font(.system(size: 12))
                             .foregroundStyle(theme.inkSecondary)
                     }
                     Spacer()
                     SecondaryInstrumentButton(
-                        title: "Models Folder...",
+                        title: store.L("模型目录…", "Models Folder..."),
                         symbol: "folder",
                         theme: theme
                     ) {
@@ -2453,7 +2453,7 @@ struct RuntimeView: View {
                     }
                     if store.serverStatus.activeModel != nil && store.isServerOnline {
                         SecondaryInstrumentButton(
-                            title: "Unload & Free RAM",
+                            title: store.L("卸载并释放内存", "Unload & Free RAM"),
                             symbol: "memorychip",
                             theme: theme,
                             disabled: store.isMutatingModel
@@ -2468,13 +2468,13 @@ struct RuntimeView: View {
                         Image(systemName: "folder.fill")
                             .font(.system(size: 10.5))
                             .foregroundStyle(theme.inkSecondary)
-                        Text("Custom models folder: \(customDir)")
+                        Text(store.L("自定义模型目录：\(customDir)", "Custom models folder: \(customDir)"))
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(theme.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer()
-                        Button("Reset") {
+                        Button(store.L("恢复默认", "Reset")) {
                             store.clearCustomModelsFolder()
                         }
                         .buttonStyle(.plain)
@@ -2492,15 +2492,15 @@ struct RuntimeView: View {
                 VStack(spacing: 0) {
                     // Header Row
                     HStack(spacing: 12) {
-                        Text("MODEL")
+                        Text(store.L("模型", "MODEL"))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("PARAMETERS")
+                        Text(store.L("参数规模", "PARAMETERS"))
                             .frame(width: 176, alignment: .leading)
-                        Text("DISK")
+                        Text(store.L("本地状态", "DISK"))
                             .frame(width: 100, alignment: .leading)
-                        Text("ANE CACHE")
+                        Text(store.L("ANE 缓存", "ANE CACHE"))
                             .frame(width: 104, alignment: .leading)
-                        Text("RESIDENCY")
+                        Text(store.L("驻留控制", "RESIDENCY"))
                             .frame(width: 100, alignment: .trailing)
                     }
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
@@ -2518,7 +2518,7 @@ struct RuntimeView: View {
                                 Text(model.name)
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundStyle(theme.inkPrimary)
-                                Text(model.tagline)
+                                Text(model.localizedTagline(in: store.language))
                                     .font(.system(size: 11))
                                     .foregroundStyle(theme.inkSecondary)
                                     .lineLimit(1)
@@ -2532,16 +2532,16 @@ struct RuntimeView: View {
                                 .frame(width: 176, alignment: .leading)
 
                             MicroBadge(
-                                label: model.diskStatusLabel,
+                                label: model.diskStatusLabel(in: store.language),
                                 tint: model.downloaded ? theme.sage : theme.inkTertiary,
                                 theme: theme,
                                 dot: model.downloaded
                             )
-                            .help(model.modelPath ?? "Checks models/, MLX_HET_TURBO_MODELS_DIR, and ~/.cache/huggingface/hub")
+                            .help(model.modelPath ?? store.L("自动查找 models/、MLX_HET_TURBO_MODELS_DIR 与 ~/.cache/huggingface/hub", "Checks models/, MLX_HET_TURBO_MODELS_DIR, and ~/.cache/huggingface/hub"))
                             .frame(width: 100, alignment: .leading)
 
                             MicroBadge(
-                                label: model.aneCacheStatus.rawValue,
+                                label: model.aneCacheStatus.title(in: store.language),
                                 tint: aneBadgeColor(model.aneCacheStatus),
                                 theme: theme
                             )
@@ -2551,7 +2551,7 @@ struct RuntimeView: View {
                                 Spacer()
                                 if model.active && store.isServerOnline {
                                     SecondaryInstrumentButton(
-                                        title: "Unload",
+                                        title: store.L("卸载", "Unload"),
                                         theme: theme,
                                         disabled: store.isMutatingModel
                                     ) {
@@ -2559,7 +2559,7 @@ struct RuntimeView: View {
                                     }
                                 } else {
                                     SecondaryInstrumentButton(
-                                        title: "Load",
+                                        title: store.L("加载", "Load"),
                                         theme: theme,
                                         disabled: !model.downloaded || !store.isServerOnline || store.isMutatingModel
                                     ) {
@@ -2594,19 +2594,19 @@ struct RuntimeView: View {
     // MARK: Developer Integration Cards (OpenAI API + Native stdio MCP)
 
     private var integrationCardsRow: some View {
-        HStack(alignment: .top, spacing: 16) {
-            HairlineCard(theme: theme, padding: 18) {
-                VStack(alignment: .leading, spacing: 11) {
+        HStack(alignment: .top, spacing: DS.Space.lg) {
+            HairlineCard(theme: theme) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            SectionEyebrow(text: "OpenAI Compatible API", theme: theme)
+                            SectionEyebrow(text: store.L("OpenAI 兼容接口", "OpenAI Compatible API"), theme: theme)
                             Text(store.openAIBaseURLString)
                                 .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(theme.inkPrimary)
                         }
                         Spacer()
-                        SecondaryInstrumentButton(title: "Copy URL", symbol: "doc.on.doc", theme: theme) {
-                            store.copyText(store.openAIBaseURLString, label: "OpenAI base URL")
+                        SecondaryInstrumentButton(title: store.L("复制地址", "Copy URL"), symbol: "doc.on.doc", theme: theme) {
+                            store.copyText(store.openAIBaseURLString, label: store.L("接口地址", "OpenAI base URL"))
                         }
                     }
 
@@ -2620,12 +2620,12 @@ struct RuntimeView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                     HStack {
-                        Text("Compatible with Open WebUI, Cherry Studio, and LobeChat.")
+                        Text(store.L("兼容 Open WebUI、Cherry Studio 与 LobeChat。", "Compatible with Open WebUI, Cherry Studio, and LobeChat."))
                             .font(.system(size: 10.5))
                             .foregroundStyle(theme.inkTertiary)
                         Spacer()
-                        Button("Copy curl") {
-                            store.copyText(store.openAICurlSnippet, label: "curl snippet")
+                        Button(store.L("复制 curl", "Copy curl")) {
+                            store.copyText(store.openAICurlSnippet, label: store.L("curl 命令", "curl snippet"))
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 11, weight: .medium))
@@ -2635,18 +2635,18 @@ struct RuntimeView: View {
             }
             .frame(maxWidth: .infinity)
 
-            HairlineCard(theme: theme, padding: 18) {
-                VStack(alignment: .leading, spacing: 11) {
+            HairlineCard(theme: theme) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            SectionEyebrow(text: "Native stdio MCP Server", theme: theme)
+                            SectionEyebrow(text: store.L("原生 stdio MCP 服务", "Native stdio MCP Server"), theme: theme)
                             Text("Claude Desktop / Cursor / Windsurf")
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(theme.inkPrimary)
                         }
                         Spacer()
-                        SecondaryInstrumentButton(title: "Copy JSON", symbol: "doc.on.doc", theme: theme) {
-                            store.copyText(store.mcpConfigJSON, label: "MCP config JSON")
+                        SecondaryInstrumentButton(title: store.L("复制 JSON", "Copy JSON"), symbol: "doc.on.doc", theme: theme) {
+                            store.copyText(store.mcpConfigJSON, label: store.L("MCP 配置 JSON", "MCP config JSON"))
                         }
                     }
 
@@ -2659,7 +2659,7 @@ struct RuntimeView: View {
                         .background(theme.well)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
-                    Text("Auto-resolved to your local virtual environment binary.")
+                    Text(store.L("已自动解析本机虚拟环境可执行路径。", "Auto-resolved to your local virtual environment binary."))
                         .font(.system(size: 10.5))
                         .foregroundStyle(theme.inkTertiary)
                 }

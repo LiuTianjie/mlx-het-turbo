@@ -7,6 +7,14 @@ enum MemoryPressureLevel: String, Sendable, Equatable {
     case normal = "Normal"
     case warning = "Warning"
     case critical = "Critical"
+
+    func title(in lang: AppLanguage) -> String {
+        switch self {
+        case .normal: return lang.tr("正常", "Normal")
+        case .warning: return lang.tr("偏高", "Warning")
+        case .critical: return lang.tr("紧张", "Critical")
+        }
+    }
 }
 
 struct MachMemorySnapshot: Sendable, Equatable {

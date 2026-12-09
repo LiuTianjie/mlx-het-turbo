@@ -11,6 +11,11 @@ final class EngineStore: ObservableObject {
     @Published var selectedWorkspace: WorkspaceSection = .studio
     @Published var showInspector: Bool = true
     @Published var appearance: AppearancePreference = .light
+    @Published var language: AppLanguage = .zhHans {
+        didSet {
+            UserDefaults.standard.set(language.rawValue, forKey: "MLXHetTurboLanguage")
+        }
+    }
     @Published var canvasZoomActual: Bool = false
     @Published var precisionMode: PrecisionMode = .bf16
 
@@ -76,6 +81,12 @@ final class EngineStore: ObservableObject {
 
     init(autoStartPolling: Bool = true) {
         self.imageCache.countLimit = 80
+        if let savedLang = UserDefaults.standard.string(forKey: "MLXHetTurboLanguage"),
+           let parsedLang = AppLanguage(rawValue: savedLang) {
+            self.language = parsedLang
+        } else {
+            self.language = .zhHans
+        }
         self.repoRoot = LocalRepoDiscovery.resolveRepoRoot()
         let savedModelsDir = UserDefaults.standard.string(forKey: "MLXHetTurboCustomModelsDir")
         self.customModelsDir = (savedModelsDir?.isEmpty == false) ? savedModelsDir : nil
@@ -91,6 +102,14 @@ final class EngineStore: ObservableObject {
     }
 
     // MARK: - Derived Properties
+
+    func L(_ zh: String, _ en: String) -> String {
+        language.tr(zh, en)
+    }
+
+    func toggleLanguage() {
+        language = language.isChinese ? .en : .zhHans
+    }
 
     var preferredColorScheme: ColorScheme? {
         switch appearance {
@@ -171,24 +190,47 @@ final class EngineStore: ObservableObject {
           -H "Content-Type: application/json" \\
           -d '{
             "model": "\(selectedModelID)",
-            "prompt": "Minimalist architectural photography, warm morning light on raw concrete",
+            "prompt": "Warm morning light on concrete gallery",
             "size": "\(selectedSize)x\(selectedSize)",
             "quality": "\(selectedPresetID)"
           }'
         """
     }
 
+    var localizedServerDetail: String {
+        let raw = serverStatus.detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard language.isChinese else { return raw }
+        if raw.isEmpty || raw == "Local server not running" {
+            return "本地推理服务未启动"
+        }
+        if raw.hasPrefix("Completed in ") {
+            let dur = raw.replacingOccurrences(of: "Completed in ", with: "")
+            return "最近一次生成完成，耗时 \(dur)"
+        }
+        if let range = raw.range(of: " ready (") {
+            let modelPart = String(raw[..<range.lowerBound])
+            let suffix = String(raw[range.upperBound...])
+                .replacingOccurrences(of: " warm-up)", with: "")
+                .replacingOccurrences(of: ")", with: "")
+            return "\(modelPart) 已就绪（预热 \(suffix)）"
+        }
+        if raw.lowercased() == "ready" {
+            return "推理管线已就绪"
+        }
+        return raw
+    }
+
     var engineStateLabel: String {
-        if isStartingServer { return "Starting Server" }
-        if isStoppingServer { return "Stopping Server" }
-        if !isServerOnline { return "Offline (Local Mode)" }
+        if isStartingServer { return L("正在启动服务", "Starting Server") }
+        if isStoppingServer { return L("正在停止服务", "Stopping Server") }
+        if !isServerOnline { return L("离线（本地模式）", "Offline (Local Mode)") }
         switch serverStatus.state.lowercased() {
-        case "ready": return "Engine Ready"
-        case "generating": return "Generating"
-        case "loading": return "Loading Weights"
-        case "warming": return "Warming Pipelines"
-        case "error": return "Engine Error"
-        default: return "Engine Idle"
+        case "ready": return L("引擎就绪", "Engine Ready")
+        case "generating": return L("正在生成", "Generating")
+        case "loading": return L("正在加载权重", "Loading Weights")
+        case "warming": return L("正在预热管线", "Warming Pipelines")
+        case "error": return L("引擎错误", "Engine Error")
+        default: return L("引擎空闲", "Engine Idle")
         }
     }
 
@@ -282,7 +324,7 @@ final class EngineStore: ObservableObject {
     func refreshAllNow() {
         Task {
             await pollOnce(forceAll: true)
-            showNotice("Telemetry refreshed", isError: false)
+            showNotice(L("硬件遥测已刷新", "Telemetry refreshed"), isError: false)
         }
     }
 
@@ -316,7 +358,7 @@ final class EngineStore: ObservableObject {
             if !isStartingServer {
                 self.serverStatus = ServerStatusResponse(
                     state: "offline",
-                    detail: "Local engine offline — reading cached silicon & outputs",
+                    detail: L("本地推理服务未运行 — 当前读取本地缓存与输出目录", "Local engine offline — reading cached silicon & outputs"),
                     activeModel: nil,
                     aneCacheReady: models.contains(where: { $0.aneCacheStatus.isReady })
                 )
@@ -390,13 +432,13 @@ final class EngineStore: ObservableObject {
     func generateImage() {
         let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            showNotice("Enter a prompt before generating.", isError: true)
+            showNotice(L("请先输入提示词后再生成。", "Enter a prompt before generating."), isError: true)
             return
         }
         guard !isGenerating else { return }
 
         if !isServerOnline {
-            showNotice("Engine server is offline. Click Start Server in Runtime to generate.", isError: true)
+            showNotice(L("本地引擎离线，请先在「运行环境」点击启动服务。", "Engine server is offline. Click Start Server in Runtime to generate."), isError: true)
             return
         }
 
@@ -439,10 +481,10 @@ final class EngineStore: ObservableObject {
                 self.galleryItems.insert(item, at: 0)
                 self.selectedGalleryItemID = item.id
                 let sec = String(format: "%.2fs", item.telemetry.totalSeconds)
-                showNotice("Generated \(item.resolutionLabel) in \(sec)", isError: false)
+                showNotice(L("已生成 \(item.resolutionLabel)，耗时 \(sec)", "Generated \(item.resolutionLabel) in \(sec)"), isError: false)
                 await pollOnce(forceAll: true)
             } catch {
-                showNotice("Generation failed: \(error.localizedDescription)", isError: true)
+                showNotice(L("生成失败：\(error.localizedDescription)", "Generation failed: \(error.localizedDescription)"), isError: true)
             }
         }
     }
@@ -450,7 +492,7 @@ final class EngineStore: ObservableObject {
     func calibrateSilicon() {
         guard !isCalibrating else { return }
         if !isServerOnline {
-            showNotice("Start the local engine server first to run live Silicon calibration.", isError: true)
+            showNotice(L("请先启动本地服务后再执行芯片实时标定。", "Start the local engine server first to run live Silicon calibration."), isError: true)
             return
         }
         isCalibrating = true
@@ -461,13 +503,13 @@ final class EngineStore: ObservableObject {
                 if let profile = resp.profile {
                     self.calibratedProfile = profile
                     let sec = String(format: "%.2fs", profile.calibrationSeconds)
-                    showNotice("Calibrated \(profile.deviceName) in \(sec)", isError: false)
+                    showNotice(L("已完成 \(profile.deviceName) 标定（\(sec)）", "Calibrated \(profile.deviceName) in \(sec)"), isError: false)
                 } else {
-                    showNotice("Calibration completed.", isError: false)
+                    showNotice(L("芯片标定完成。", "Calibration completed."), isError: false)
                 }
                 await pollOnce(forceAll: true)
             } catch {
-                showNotice("Calibration failed: \(error.localizedDescription)", isError: true)
+                showNotice(L("标定失败：\(error.localizedDescription)", "Calibration failed: \(error.localizedDescription)"), isError: true)
             }
         }
     }
@@ -475,7 +517,7 @@ final class EngineStore: ObservableObject {
     func loadModel(_ modelID: String) {
         guard !isMutatingModel else { return }
         if !isServerOnline {
-            showNotice("Start the local engine server before loading a model.", isError: true)
+            showNotice(L("请先启动本地服务再加载模型。", "Start the local engine server before loading a model."), isError: true)
             return
         }
         isMutatingModel = true
@@ -489,10 +531,10 @@ final class EngineStore: ObservableObject {
                 )
                 self.serverStatus = status
                 self.selectedModelID = modelID
-                showNotice("Loaded \(modelID)", isError: false)
+                showNotice(L("已加载 \(modelID)", "Loaded \(modelID)"), isError: false)
                 await pollOnce(forceAll: true)
             } catch {
-                showNotice("Failed to load model: \(error.localizedDescription)", isError: true)
+                showNotice(L("模型加载失败：\(error.localizedDescription)", "Failed to load model: \(error.localizedDescription)"), isError: true)
             }
         }
     }
@@ -506,18 +548,18 @@ final class EngineStore: ObservableObject {
             do {
                 let status: ServerStatusResponse = try await postEmpty("/api/models/unload", session: fastSession)
                 self.serverStatus = status
-                showNotice("Model unloaded and unified memory released", isError: false)
+                showNotice(L("已卸载模型并释放统一内存", "Model unloaded and unified memory released"), isError: false)
                 await pollOnce(forceAll: true)
             } catch {
-                showNotice("Unload failed: \(error.localizedDescription)", isError: true)
+                showNotice(L("卸载失败：\(error.localizedDescription)", "Unload failed: \(error.localizedDescription)"), isError: true)
             }
         }
     }
 
     func chooseCustomModelsFolder() {
         let panel = NSOpenPanel()
-        panel.title = "Select Models Folder"
-        panel.message = "Choose a folder containing downloaded mflux / Hugging Face model weights."
+        panel.title = L("选择模型权重目录", "Select Models Folder")
+        panel.message = L("请选择存放 mflux / Hugging Face 模型权重的文件夹。", "Choose a folder containing downloaded mflux / Hugging Face model weights.")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -525,20 +567,20 @@ final class EngineStore: ObservableObject {
         customModelsDir = url.path
         UserDefaults.standard.set(url.path, forKey: "MLXHetTurboCustomModelsDir")
         refreshLocalSnapshot()
-        showNotice("Models folder set to \(url.lastPathComponent). Restart server if running.", isError: false)
+        showNotice(L("已设置模型目录：\(url.lastPathComponent)（如服务运行中请重启生效）", "Models folder set to \(url.lastPathComponent). Restart server if running."), isError: false)
     }
 
     func clearCustomModelsFolder() {
         customModelsDir = nil
         UserDefaults.standard.removeObject(forKey: "MLXHetTurboCustomModelsDir")
         refreshLocalSnapshot()
-        showNotice("Cleared custom models folder (using local models/ and HF cache).", isError: false)
+        showNotice(L("已清除自定义目录（恢复扫描本地 models/ 与 HF 缓存）", "Cleared custom models folder (using local models/ and HF cache)."), isError: false)
     }
 
     func startServer() {
         guard !isStartingServer, !isServerOnline else { return }
         guard let repoRoot else {
-            showNotice("Repository root not found. Install into ~/mlx-het-turbo or set MLX_HET_TURBO_ROOT.", isError: true)
+            showNotice(L("未找到项目根目录，请安装至 ~/mlx-het-turbo 或设置 MLX_HET_TURBO_ROOT。", "Repository root not found. Install into ~/mlx-het-turbo or set MLX_HET_TURBO_ROOT."), isError: true)
             return
         }
 
@@ -548,7 +590,7 @@ final class EngineStore: ObservableObject {
             URL(fileURLWithPath: "/usr/local/bin/mlx-het-turbo")
         ]
         guard let cliURL = candidateBins.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            showNotice("mlx-het-turbo CLI not found. Run install.sh or create .venv first.", isError: true)
+            showNotice(L("未找到 mlx-het-turbo 可执行程序，请先运行 install.sh 初始化环境。", "mlx-het-turbo CLI not found. Run install.sh or create .venv first."), isError: true)
             return
         }
 
@@ -586,7 +628,7 @@ final class EngineStore: ObservableObject {
         do {
             try proc.run()
             self.spawnedServerProcess = proc
-            showNotice("Starting mlx-het-turbo server on 127.0.0.1:8088...", isError: false)
+            showNotice(L("正在 127.0.0.1:8088 启动本地推理服务…", "Starting mlx-het-turbo server on 127.0.0.1:8088..."), isError: false)
             Task {
                 for _ in 0..<25 {
                     try? await Task.sleep(for: .milliseconds(500))
@@ -597,7 +639,7 @@ final class EngineStore: ObservableObject {
             }
         } catch {
             self.isStartingServer = false
-            showNotice("Failed to launch server: \(error.localizedDescription)", isError: true)
+            showNotice(L("服务启动失败：\(error.localizedDescription)", "Failed to launch server: \(error.localizedDescription)"), isError: true)
         }
     }
 
@@ -615,7 +657,7 @@ final class EngineStore: ObservableObject {
             spawnedServerProcess = nil
             try? await Task.sleep(for: .milliseconds(450))
             await pollOnce(forceAll: true)
-            showNotice("Engine server stopped and memory released", isError: false)
+            showNotice(L("推理服务已停止并释放内存", "Engine server stopped and memory released"), isError: false)
         }
     }
 
@@ -638,7 +680,7 @@ final class EngineStore: ObservableObject {
         seedText = String(item.seed)
         activeStudioItem = item
         selectedWorkspace = .studio
-        showNotice("Loaded parameters from capture \(item.seed)", isError: false)
+        showNotice(L("已载入种子 \(item.seed) 的参数", "Loaded parameters from capture \(item.seed)"), isError: false)
     }
 
     func loadImage(for item: GalleryItem) -> NSImage? {
@@ -672,7 +714,7 @@ final class EngineStore: ObservableObject {
                 return
             }
         }
-        showNotice("Local file not found on disk", isError: true)
+        showNotice(L("磁盘上未找到本地文件", "Local file not found on disk"), isError: true)
     }
 
     func openOutputsFolder() {
@@ -683,7 +725,7 @@ final class EngineStore: ObservableObject {
 
     func saveArtwork(_ item: GalleryItem) {
         guard let img = loadImage(for: item) else {
-            showNotice("Image data unavailable", isError: true)
+            showNotice(L("图像数据不可用", "Image data unavailable"), isError: true)
             return
         }
         let panel = NSSavePanel()
@@ -697,7 +739,7 @@ final class EngineStore: ObservableObject {
             try? FileManager.default.removeItem(at: dest)
             do {
                 try FileManager.default.copyItem(at: srcURL, to: dest)
-                showNotice("Saved \(dest.lastPathComponent)", isError: false)
+                showNotice(L("已保存 \(dest.lastPathComponent)", "Saved \(dest.lastPathComponent)"), isError: false)
                 return
             } catch {
                 // Fall through to PNG representation
@@ -709,29 +751,29 @@ final class EngineStore: ObservableObject {
            let png = rep.representation(using: .png, properties: [:]) {
             do {
                 try png.write(to: dest)
-                showNotice("Saved \(dest.lastPathComponent)", isError: false)
+                showNotice(L("已保存 \(dest.lastPathComponent)", "Saved \(dest.lastPathComponent)"), isError: false)
             } catch {
-                showNotice("Failed to save PNG: \(error.localizedDescription)", isError: true)
+                showNotice(L("保存 PNG 失败：\(error.localizedDescription)", "Failed to save PNG: \(error.localizedDescription)"), isError: true)
             }
         }
     }
 
     func copyArtwork(_ item: GalleryItem) {
         guard let img = loadImage(for: item) else {
-            showNotice("Image data unavailable", isError: true)
+            showNotice(L("图像数据不可用", "Image data unavailable"), isError: true)
             return
         }
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.writeObjects([img])
-        showNotice("Copied image to clipboard", isError: false)
+        showNotice(L("已复制图像到剪贴板", "Copied image to clipboard"), isError: false)
     }
 
     func copyText(_ text: String, label: String) {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(text, forType: .string)
-        showNotice("Copied \(label)", isError: false)
+        showNotice(L("已复制\(label)", "Copied \(label)"), isError: false)
     }
 
     func showNotice(_ message: String, isError: Bool) {

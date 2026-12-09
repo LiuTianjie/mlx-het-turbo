@@ -55,11 +55,11 @@ struct MLXHetTurboDesktopApp: App {
                 .frame(minWidth: 980, minHeight: 660)
         }
         .defaultSize(width: 1240, height: 800)
-        .windowToolbarStyle(.unified(showsTitle: false))
+        .windowToolbarStyle(.unified)
         .commands {
-            CommandMenu("Workspace") {
+            CommandMenu(store.L("工作区", "Workspace")) {
                 ForEach(WorkspaceSection.allCases) { section in
-                    Button(section.title) {
+                    Button(section.title(in: store.language)) {
                         store.selectedWorkspace = section
                     }
                     .keyboardShortcut(KeyEquivalent(Character(section.shortcutDigit)), modifiers: .command)
@@ -67,44 +67,58 @@ struct MLXHetTurboDesktopApp: App {
 
                 Divider()
 
-                Menu("Appearance") {
+                Menu(store.L("外观", "Appearance")) {
                     ForEach(AppearancePreference.allCases) { pref in
                         Button {
                             store.appearance = pref
                         } label: {
                             if store.appearance == pref {
-                                Label(pref.title, systemImage: "checkmark")
+                                Label(pref.title(in: store.language), systemImage: "checkmark")
                             } else {
-                                Text(pref.title)
+                                Text(pref.title(in: store.language))
+                            }
+                        }
+                    }
+                }
+
+                Menu(store.L("语言 / Language", "Language / 语言")) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Button {
+                            store.language = lang
+                        } label: {
+                            if store.language == lang {
+                                Label(lang.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(lang.displayName)
                             }
                         }
                     }
                 }
             }
 
-            CommandMenu("Studio") {
-                Button("Generate Image") {
+            CommandMenu(store.L("工作台", "Studio")) {
+                Button(store.L("生成图像", "Generate Image")) {
                     store.selectedWorkspace = .studio
                     store.generateImage()
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(store.isBusyGenerating || store.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                Button(store.showInspector ? "Hide Inspector" : "Show Inspector") {
+                Button(store.showInspector ? store.L("隐藏检查器", "Hide Inspector") : store.L("显示检查器", "Show Inspector")) {
                     withAnimation(.easeInOut(duration: 0.16)) {
                         store.showInspector.toggle()
                     }
                 }
                 .keyboardShortcut("i", modifiers: .command)
 
-                Button("Randomize Seed") {
+                Button(store.L("随机种子", "Randomize Seed")) {
                     store.randomizeSeed()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
 
                 Divider()
 
-                Button("Refresh Telemetry") {
+                Button(store.L("刷新硬件遥测", "Refresh Telemetry")) {
                     store.refreshAllNow()
                 }
                 .keyboardShortcut("r", modifiers: .command)
