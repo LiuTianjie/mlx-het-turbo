@@ -4,7 +4,7 @@
 
 **Heterogeneous Apple Silicon GPU × Neural Engine inference engine (`M1–M6+`) — powering [Picavinci](https://liutianjie.github.io/mlx-het-turbo/), its native macOS creative studio for local image generation, local ROI retouch, cinema audio-video (`MiniMax-H3 33.1B`), and LLM prefill**
 
-[Website & Picavinci](https://liutianjie.github.io/mlx-het-turbo/) · [Download `.dmg` (v0.6.1)](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) · [English](README.md) · [简体中文](README.zh-CN.md) · [Benchmarks](#benchmarks) · [How It Works](#how-it-works) · [Paper (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [Blog](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max)
+[Website & Picavinci](https://liutianjie.github.io/mlx-het-turbo/) · [Download `.dmg` (v0.6.2)](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) · [English](README.md) · [简体中文](README.zh-CN.md) · [Benchmarks](#benchmarks) · [How It Works](#how-it-works) · [Paper (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [Blog](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max)
 
 [![Website](https://img.shields.io/badge/Website-Picavinci%20%C3%97%20mlx--het--turbo-0B0D11?style=flat-square)](https://liutianjie.github.io/mlx-het-turbo/)
 [![Release](https://img.shields.io/github/v/release/LiuTianjie/mlx-het-turbo?label=Picavinci&color=1F232A&style=flat-square)](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest)
@@ -138,7 +138,7 @@ Requires an **Apple Silicon Mac (`M1–M6+`)** with **16 GB+ Unified Memory**. X
 
 ### Option A — Download Picavinci Desktop App (Zero Terminal)
 
-1. Download **`Picavinci-v0.6.1-macOS-arm64.dmg`** from [GitHub Releases](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) (Developer ID signed & Apple notarized).
+1. Download **`Picavinci-v0.6.2-macOS-arm64.dmg`** from [GitHub Releases](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) (Developer ID signed & Apple notarized).
 2. Drag **`Picavinci.app`** to `/Applications` and open it.
 3. Click **One-Click Setup** to automatically configure `mlx-het-turbo`, run 4-second Auto-Nash silicon calibration for your exact chip, and compile CoreML ANE caches automatically on first model load.
 

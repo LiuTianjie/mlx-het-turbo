@@ -165,7 +165,7 @@ def create_app(project_root: Path, autoload_model: str | None = None) -> FastAPI
             engine.shutdown()
             pid_file.unlink(missing_ok=True)
 
-    app = FastAPI(title="mlx-het-turbo", version="0.6.1", lifespan=lifespan)
+    app = FastAPI(title="mlx-het-turbo", version="0.6.2", lifespan=lifespan)
     app.mount("/outputs", StaticFiles(directory=str(engine.outputs_root)), name="outputs")
     static_dir = Path(__file__).parent / "static"
 

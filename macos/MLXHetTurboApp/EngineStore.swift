@@ -152,6 +152,7 @@ final class EngineStore: ObservableObject {
     private var downloadProcesses: [String: Process] = [:]
     private var downloadTasks: [String: Task<Void, Never>] = [:]
     private var cancelledDownloadIDs: Set<String> = []
+    private var pendingDownloadModelID: String? = nil
     private let imageCache = NSCache<NSString, NSImage>()
     @Published var loadedThumbnails: [String: NSImage] = [:]
     private var pendingThumbnailIDs: Set<String> = []
@@ -258,14 +259,14 @@ final class EngineStore: ObservableObject {
         if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
             return ver
         }
-        return "0.6.1"
+        return "0.6.2"
     }
 
     var needsRuntimeBootstrap: Bool {
-        repoRoot == nil || resolveCLIBinary() == nil
+        repoRoot == nil || resolvePythonCLI() == nil
     }
 
-    /// Ensures macOS GUI child processes always inherit Homebrew/uv/local PATHs (Finder strips them!).
+    /// Ensures macOS GUI child processes always inherit Homebrew/uv/local PATHs + bundled ANE bridge & source!
     static func enrichedEnvironment(customModelsDir: String? = nil) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -290,6 +291,15 @@ final class EngineStore: ObservableObject {
         env["HF_HUB_DISABLE_XET"] = "1"
         if let customModelsDir, !customModelsDir.isEmpty {
             env["MLX_HET_TURBO_MODELS_DIR"] = customModelsDir
+        }
+        if let fwURL = Bundle.main.privateFrameworksURL?.appendingPathComponent("libhet_ane.dylib"),
+           FileManager.default.fileExists(atPath: fwURL.path) {
+            env["MLX_HET_ANE_DYLIB"] = fwURL.path
+            env["MLX_HET_PREBUILT_ANE_DYLIB"] = fwURL.path
+        }
+        if let resURL = Bundle.main.resourceURL?.appendingPathComponent("runtime_src"),
+           FileManager.default.fileExists(atPath: resURL.appendingPathComponent("pyproject.toml").path) {
+            env["MLX_HET_BUNDLED_SRC"] = resURL.path
         }
         return env
     }
@@ -943,15 +953,59 @@ final class EngineStore: ObservableObject {
         return candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
     }
 
+    /// Prefer invoking `.venv/bin/python -m mlx_het_turbo.cli` directly so paths with spaces never break POSIX `#!` shebangs.
+    private func resolvePythonCLI() -> (executable: URL, prefixArgs: [String])? {
+        if let repoRoot {
+            let venvPython = repoRoot.appendingPathComponent(".venv/bin/python")
+            if FileManager.default.isExecutableFile(atPath: venvPython.path) {
+                return (venvPython, ["-m", "mlx_het_turbo.cli"])
+            }
+        }
+        if let cli = resolveCLIBinary() {
+            return (cli, [])
+        }
+        return nil
+    }
+
+    /// Keep managed `~/.picavinci/runtime` Python backend in sync with the installed `Picavinci.app` version automatically.
+    private func syncBundledRuntimeSourceIfManaged() {
+        guard let repoRoot else { return }
+        let managed = LocalRepoDiscovery.managedRuntimeRoot().standardizedFileURL
+        guard repoRoot.standardizedFileURL.path == managed.path else { return }
+        guard let bundledSrc = Bundle.main.resourceURL?.appendingPathComponent("runtime_src"),
+              FileManager.default.fileExists(atPath: bundledSrc.appendingPathComponent("src/mlx_het_turbo").path) else {
+            return
+        }
+        let stampFile = repoRoot.appendingPathComponent(".picavinci_app_version")
+        let installedVer = (try? String(contentsOf: stampFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if installedVer == currentAppVersion { return }
+        let fm = FileManager.default
+        let dstPkg = repoRoot.appendingPathComponent("src/mlx_het_turbo")
+        try? fm.createDirectory(at: repoRoot.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try? fm.removeItem(at: dstPkg)
+        try? fm.copyItem(at: bundledSrc.appendingPathComponent("src/mlx_het_turbo"), to: dstPkg)
+        try? fm.removeItem(at: repoRoot.appendingPathComponent("pyproject.toml"))
+        try? fm.copyItem(at: bundledSrc.appendingPathComponent("pyproject.toml"), to: repoRoot.appendingPathComponent("pyproject.toml"))
+        try? currentAppVersion.write(to: stampFile, atomically: true, encoding: .utf8)
+    }
+
+    func openLogsFolder() {
+        let logDir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/MLXHetTurboApp", isDirectory: true)
+        try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(logDir)
+    }
+
     func isDownloadingModel(_ modelID: String) -> Bool {
         modelDownloads[modelID] != nil
     }
 
     func downloadModel(_ modelID: String) {
         guard modelDownloads[modelID] == nil else { return }
-        guard let cliURL = resolveCLIBinary() else {
+        guard let cli = resolvePythonCLI() else {
+            pendingDownloadModelID = modelID
             showNotice(
-                L("首次使用请先点击「一键配置环境」初始化本机推理引擎", "Click \"One-Click Setup\" first to initialize the local engine."),
+                L("正在自动初始化本地引擎，完成后将自动开始下载模型…", "Initializing local engine — model download will start automatically..."),
                 isError: false
             )
             bootstrapLocalRuntime()
@@ -971,14 +1025,15 @@ final class EngineStore: ObservableObject {
         )
 
         let proc = Process()
-        proc.executableURL = cliURL
+        proc.executableURL = cli.executable
         if let repoRoot {
             proc.currentDirectoryURL = repoRoot
         }
-        var args = ["download-model", "--model", modelID, "--json-progress"]
+        var args = cli.prefixArgs
         if let repoRoot {
-            args = ["--root", repoRoot.path] + args
+            args.append(contentsOf: ["--root", repoRoot.path])
         }
+        args.append(contentsOf: ["download-model", "--model", modelID, "--json-progress"])
         proc.arguments = args
         proc.environment = Self.enrichedEnvironment(customModelsDir: customModelsDir)
 
@@ -1240,7 +1295,11 @@ final class EngineStore: ObservableObject {
                 showNotice(L("\(short) 已加载就绪", "Loaded \(short)"), isError: false)
                 await pollOnce(forceAll: true)
             } catch {
-                showNotice(L("加载失败：\(error.localizedDescription)", "Failed to load model: \(error.localizedDescription)"), isError: true)
+                showNotice(
+                    L("加载失败：\(sanitizeErrorMessage(error.localizedDescription))", "Failed to load model: \(sanitizeErrorMessage(error.localizedDescription))"),
+                    isError: true
+                )
+                await pollOnce(forceAll: true)
             }
         }
     }
@@ -1292,25 +1351,34 @@ final class EngineStore: ObservableObject {
         bootstrapProgress = 0.06
         bootstrapStatusMessage = L("正在准备本机 Apple Silicon 异构运行环境…", "Preparing local Apple Silicon heterogeneous runtime...")
 
-        let targetDir = repoRoot ?? LocalRepoDiscovery.managedRuntimeRoot()
+        let targetDir: URL = {
+            if let existing = repoRoot, !existing.path.contains(" ") {
+                return existing
+            }
+            return LocalRepoDiscovery.managedRuntimeRoot()
+        }()
         let logDir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/MLXHetTurboApp")
         try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
         let logURL = logDir.appendingPathComponent("bootstrap.log")
         FileManager.default.createFile(atPath: logURL.path, contents: nil)
 
+        let bundledInstaller = Bundle.main.url(forResource: "install", withExtension: "sh")
         let localInstaller = targetDir.appendingPathComponent("scripts/install.sh")
-        let command: String
-        if FileManager.default.fileExists(atPath: localInstaller.path) {
-            command = "MLX_HET_TURBO_DIR=\"\(targetDir.path)\" bash \"\(localInstaller.path)\""
-        } else {
-            command = "mkdir -p \"\(targetDir.deletingLastPathComponent().path)\" && MLX_HET_TURBO_DIR=\"\(targetDir.path)\" curl -fsSL https://raw.githubusercontent.com/LiuTianjie/mlx-het-turbo/main/scripts/install.sh | MLX_HET_TURBO_DIR=\"\(targetDir.path)\" bash"
-        }
+        var env = Self.enrichedEnvironment(customModelsDir: customModelsDir)
+        env["MLX_HET_TURBO_DIR"] = targetDir.path
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/bash")
-        proc.arguments = ["-lc", command]
-        proc.environment = Self.enrichedEnvironment(customModelsDir: customModelsDir)
+        if let bundled = bundledInstaller, FileManager.default.fileExists(atPath: bundled.path) {
+            proc.arguments = [bundled.path]
+        } else if FileManager.default.fileExists(atPath: localInstaller.path) {
+            proc.arguments = [localInstaller.path]
+        } else {
+            let cmd = "mkdir -p \"\(targetDir.deletingLastPathComponent().path)\" && curl -fsSL --connect-timeout 20 --retry 2 https://raw.githubusercontent.com/LiuTianjie/mlx-het-turbo/main/scripts/install.sh | bash"
+            proc.arguments = ["-c", cmd]
+        }
+        proc.environment = env
 
         let pipe = Pipe()
         proc.standardOutput = pipe
@@ -1328,6 +1396,7 @@ final class EngineStore: ObservableObject {
         let handle = pipe.fileHandleForReading
         Task.detached { [weak self] in
             let logHandle = try? FileHandle(forWritingTo: logURL)
+            var lastMeaningfulError: String = ""
             do {
                 for try await rawLine in handle.bytes.lines {
                     let clean = rawLine
@@ -1338,11 +1407,14 @@ final class EngineStore: ObservableObject {
                     }
                     guard !clean.isEmpty else { continue }
                     let lower = clean.lowercased()
+                    if lower.contains("error") || lower.contains("failed") || lower.contains("could not resolve") || lower.contains("timed out") {
+                        lastMeaningfulError = clean
+                    }
                     await MainActor.run { [weak self] in
                         guard let self else { return }
-                        if lower.contains("cloning") || lower.contains("updating existing") {
+                        if lower.contains("installing bundled") || lower.contains("cloning") || lower.contains("updating existing") || lower.contains("fetching mlx-het-turbo") {
                             self.bootstrapProgress = max(self.bootstrapProgress, 0.16)
-                            self.bootstrapStatusMessage = self.L("正在拉取 mlx-het-turbo 核心运行库…", "Fetching mlx-het-turbo core runtime...")
+                            self.bootstrapStatusMessage = self.L("正在准备 mlx-het-turbo 核心运行库…", "Preparing mlx-het-turbo core runtime...")
                         } else if lower.contains("installing uv") {
                             self.bootstrapProgress = max(self.bootstrapProgress, 0.25)
                             self.bootstrapStatusMessage = self.L("正在安装高速包管理器 uv…", "Installing uv runtime manager...")
@@ -1352,9 +1424,9 @@ final class EngineStore: ObservableObject {
                         } else if lower.contains("installing mlx-het-turbo") {
                             self.bootstrapProgress = max(self.bootstrapProgress, 0.62)
                             self.bootstrapStatusMessage = self.L("正在安装 MLX、CoreMLTools 9 与音视频依赖…", "Installing MLX, CoreMLTools 9 & media stack...")
-                        } else if lower.contains("compiling native swift") {
+                        } else if lower.contains("pre-compiled signed swift") || lower.contains("compiling native swift") {
                             self.bootstrapProgress = max(self.bootstrapProgress, 0.80)
-                            self.bootstrapStatusMessage = self.L("正在编译零拷贝 Swift IOSurface ANE 桥接库…", "Compiling zero-copy Swift IOSurface ANE bridge...")
+                            self.bootstrapStatusMessage = self.L("正在装载零拷贝 Swift IOSurface ANE 桥接库…", "Configuring zero-copy Swift IOSurface ANE bridge...")
                         } else if lower.contains("auto-nash") || lower.contains("calibrat") {
                             self.bootstrapProgress = max(self.bootstrapProgress, 0.90)
                             self.bootstrapStatusMessage = self.L("正在为 \(self.effectiveChip.shortBadge) 运行 4 秒 Auto-Nash 芯片标定…", "Running 4s Auto-Nash calibration for \(self.effectiveChip.shortBadge)...")
@@ -1370,20 +1442,35 @@ final class EngineStore: ObservableObject {
             try? logHandle?.close()
             proc.waitUntilExit()
             let exitCode = proc.terminationStatus
+            let finalErr = lastMeaningfulError
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isBootstrappingRuntime = false
                 if exitCode == 0 {
                     self.repoRoot = LocalRepoDiscovery.resolveRepoRoot() ?? targetDir
+                    try? self.currentAppVersion.write(
+                        to: (self.repoRoot ?? targetDir).appendingPathComponent(".picavinci_app_version"),
+                        atomically: true,
+                        encoding: .utf8
+                    )
                     self.refreshLocalSnapshot()
                     self.showNotice(
                         self.L("本机异构引擎已自动适配并标定完成，正在启动服务…", "Apple Silicon runtime configured & calibrated — starting engine..."),
                         isError: false
                     )
+                    let queuedModel = self.pendingDownloadModelID
+                    self.pendingDownloadModelID = nil
                     self.startServer()
+                    if let queuedModel {
+                        self.downloadModel(queuedModel)
+                    }
                 } else {
+                    self.pendingDownloadModelID = nil
+                    let detail = finalErr.isEmpty
+                        ? self.L("请检查网络连接，可在「设置 → 开发者」打开安装日志", "Check network connection; open logs in Settings → Developer")
+                        : finalErr
                     self.showNotice(
-                        self.L("环境配置未完成（查看 ~/Library/Logs/MLXHetTurboApp/bootstrap.log）", "Setup failed — check ~/Library/Logs/MLXHetTurboApp/bootstrap.log"),
+                        self.L("环境初始化失败：\(detail)", "Setup failed: \(detail)"),
                         isError: true
                     )
                 }
@@ -1397,7 +1484,8 @@ final class EngineStore: ObservableObject {
             bootstrapLocalRuntime()
             return
         }
-        guard let repoRoot, let cliURL = resolveCLIBinary() else {
+        syncBundledRuntimeSourceIfManaged()
+        guard let repoRoot, let cli = resolvePythonCLI() else {
             bootstrapLocalRuntime()
             return
         }
@@ -1412,10 +1500,10 @@ final class EngineStore: ObservableObject {
         }
 
         let proc = Process()
-        proc.executableURL = cliURL
+        proc.executableURL = cli.executable
         proc.currentDirectoryURL = repoRoot
         // Start cleanly without forcing a heavy model into unified memory — let the user pick!
-        proc.arguments = [
+        proc.arguments = cli.prefixArgs + [
             "serve",
             "--host", "127.0.0.1",
             "--port", "8088",
@@ -2663,17 +2751,67 @@ final class EngineStore: ObservableObject {
 
     func showNotice(_ message: String, isError: Bool) {
         noticeTask?.cancel()
+        let cleaned = sanitizeErrorMessage(message)
+        guard !cleaned.isEmpty else { return }
         withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-            noticeMessage = message
+            noticeMessage = cleaned
             noticeIsError = isError
         }
         noticeTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3.2))
+            try? await Task.sleep(for: .seconds(isError ? 4.5 : 3.2))
             guard !Task.isCancelled else { return }
             withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
                 self?.noticeMessage = nil
             }
         }
+    }
+
+    private func sanitizeErrorMessage(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("{"), let data = text.data(using: .utf8),
+           let extracted = Self.extractAPIErrorMessage(from: data) {
+            text = extracted
+        }
+        let lower = text.lowercased()
+        if lower.contains("weightloader") || lower.contains("safetensors") || lower.contains("no such file") || lower.contains("filenotfounderror") {
+            return L("模型权重未下载完整，请重新点击下载以断点续传", "Model weights are incomplete — click Download to resume")
+        }
+        text = text.replacingOccurrences(of: "\\n", with: " ")
+        if let tbRange = text.range(of: "Traceback (most recent call last)") {
+            let prefix = String(text[..<tbRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            text = prefix.isEmpty ? L("引擎执行异常，请检查模型文件或重试", "Engine error — check model files and retry") : prefix
+        }
+        text = text
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.allSatisfy { $0 == "~" || $0 == "^" || $0 == "-" } }
+            .joined(separator: " ")
+        while text.contains("  ") {
+            text = text.replacingOccurrences(of: "  ", with: " ")
+        }
+        if text.count > 120 {
+            let idx = text.index(text.startIndex, offsetBy: 118)
+            text = String(text[..<idx]).trimmingCharacters(in: .whitespaces) + "…"
+        }
+        return text
+    }
+
+    private static func extractAPIErrorMessage(from data: Data) -> String? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        if let detailStr = obj["detail"] as? String, !detailStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return detailStr
+        }
+        if let detailObj = obj["detail"] as? [String: Any],
+           let msg = detailObj["message"] as? String,
+           !msg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return msg
+        }
+        if let msg = obj["message"] as? String, !msg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return msg
+        }
+        return nil
     }
 
     // MARK: - Preview Snapshot Hydration (Real Host Data Only)
@@ -2822,11 +2960,14 @@ final class EngineStore: ObservableObject {
             throw URLError(.badServerResponse)
         }
         guard (200...299).contains(http.statusCode) else {
-            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            let rawMsg = Self.extractAPIErrorMessage(from: data)
+                ?? String(data: data, encoding: .utf8)
+                ?? "HTTP \(http.statusCode)"
+            let cleanMsg = sanitizeErrorMessage(rawMsg)
             throw NSError(
                 domain: "MLXHetTurboHTTP",
                 code: http.statusCode,
-                userInfo: [NSLocalizedDescriptionKey: msg]
+                userInfo: [NSLocalizedDescriptionKey: cleanMsg]
             )
         }
     }

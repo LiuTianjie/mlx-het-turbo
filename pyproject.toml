@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mlx-het-turbo"
-version = "0.6.1"
+version = "0.6.2"
 authors = [{ name = "Tao Liu", email = "liu28719976@gmail.com" }]
 description = "Apple Silicon (M1–M6+) MLX Metal + CoreML ANE heterogeneous AI inference engine powering Picavinci, the native macOS creative studio."
 readme = "README.md"

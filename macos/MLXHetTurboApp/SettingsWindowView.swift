@@ -520,6 +520,31 @@ struct PicavinciSettingsContentView: View {
                 }
             }
             .padding(14)
+
+            Rectangle().fill(theme.hairline).frame(height: 0.75).padding(.horizontal, 14)
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.L("运行与安装日志", "Engine & Setup Logs"))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(theme.inkPrimary)
+                    Text("~/Library/Logs/MLXHetTurboApp")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(theme.inkTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer()
+                AtelierSecondaryButton(
+                    title: store.L("打开日志", "Open Logs"),
+                    symbol: "folder",
+                    theme: theme,
+                    compact: true
+                ) {
+                    store.openLogsFolder()
+                }
+            }
+            .padding(14)
         }
         .background(groupSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(

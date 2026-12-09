@@ -626,6 +626,7 @@ struct CornerToastView: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(theme.inkPrimary)
                 .lineLimit(2)
+                .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
 
             Button(action: onDismiss) {
@@ -640,8 +641,9 @@ struct CornerToastView: View {
         .padding(.leading, 13)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
-        .fixedSize(horizontal: true, vertical: false)
-        .picavinciGlass(in: Capsule(), theme: theme, elevated: true)
+        .frame(maxWidth: 460)
+        .picavinciGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), theme: theme, elevated: true)
+        .padding(.horizontal, 20)
         .transition(
             .asymmetric(
                 insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)),

@@ -12,7 +12,7 @@ MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 FRAMEWORKS_DIR="${CONTENTS_DIR}/Frameworks"
 
-APP_VERSION="${APP_VERSION:-0.6.1}"
+APP_VERSION="${APP_VERSION:-0.6.2}"
 SPARKLE_VERSION="${SPARKLE_VERSION:-2.10.1}"
 SPARKLE_CACHE_DIR="${REPO_ROOT}/.cache/sparkle/${SPARKLE_VERSION}"
 SPARKLE_FRAMEWORK_SRC="${SPARKLE_CACHE_DIR}/Sparkle.framework"
@@ -93,6 +93,42 @@ rm -rf "${ICONSET_DIR}"
 if [[ -d "${SCRIPT_DIR}/Resources" ]]; then
   cp -f "${SCRIPT_DIR}/Resources/PicavinciLogo.png" "${RESOURCES_DIR}/PicavinciLogo.png"
   cp -f "${SCRIPT_DIR}/Resources/YsabeauSC-Medium.ttf" "${RESOURCES_DIR}/YsabeauSC-Medium.ttf"
+fi
+
+# 2b. Bundle zero-Xcode install.sh, Python backend source (`runtime_src`), & pre-compiled ANE bridge (`libhet_ane.dylib`)
+if [[ -f "${REPO_ROOT}/scripts/install.sh" ]]; then
+  cp -f "${REPO_ROOT}/scripts/install.sh" "${RESOURCES_DIR}/install.sh"
+  chmod +x "${RESOURCES_DIR}/install.sh"
+fi
+
+RUNTIME_SRC_DST="${RESOURCES_DIR}/runtime_src"
+rm -rf "${RUNTIME_SRC_DST}"
+mkdir -p "${RUNTIME_SRC_DST}/src"
+cp -f "${REPO_ROOT}/pyproject.toml" "${RUNTIME_SRC_DST}/pyproject.toml"
+if [[ -f "${REPO_ROOT}/README.md" ]]; then
+  cp -f "${REPO_ROOT}/README.md" "${RUNTIME_SRC_DST}/README.md"
+fi
+rsync -a \
+  --exclude='__pycache__' \
+  --exclude='*.pyc' \
+  --exclude='*.pyo' \
+  --exclude='*.dylib' \
+  --exclude='*.so' \
+  --exclude='.DS_Store' \
+  "${REPO_ROOT}/src/mlx_het_turbo" "${RUNTIME_SRC_DST}/src/"
+
+ANE_SWIFT_SRC="${REPO_ROOT}/src/mlx_het_turbo/native/ane_ffn_bridge.swift"
+BUNDLED_ANE_DYLIB="${FRAMEWORKS_DIR}/libhet_ane.dylib"
+if [[ -f "${ANE_SWIFT_SRC}" ]]; then
+  echo "[${EXECUTABLE_NAME}] Pre-compiling bundled Swift IOSurface ANE bridge (${TARGET})..."
+  swiftc -O -emit-library \
+    -target "${TARGET}" \
+    -module-name het_ane \
+    -framework Foundation \
+    -framework CoreML \
+    -framework CoreVideo \
+    "${ANE_SWIFT_SRC}" \
+    -o "${BUNDLED_ANE_DYLIB}"
 fi
 
 # 3. Compile Swift 6 sources strictly (-warnings-as-errors, linked against embedded Sparkle 2)
@@ -192,6 +228,9 @@ if command -v codesign >/dev/null 2>&1; then
     codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${SPARKLE_V}/Autoupdate"
     codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${SPARKLE_V}/Updater.app"
     codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${FRAMEWORKS_DIR}/Sparkle.framework"
+    if [[ -f "${BUNDLED_ANE_DYLIB}" ]]; then
+      codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${BUNDLED_ANE_DYLIB}"
+    fi
     codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"
     codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
   else
@@ -200,6 +239,9 @@ if command -v codesign >/dev/null 2>&1; then
     codesign --force --sign - "${SPARKLE_V}/Autoupdate" >/dev/null 2>&1 || true
     codesign --force --sign - "${SPARKLE_V}/Updater.app" >/dev/null 2>&1 || true
     codesign --force --sign - "${FRAMEWORKS_DIR}/Sparkle.framework" >/dev/null 2>&1 || true
+    if [[ -f "${BUNDLED_ANE_DYLIB}" ]]; then
+      codesign --force --sign - "${BUNDLED_ANE_DYLIB}" >/dev/null 2>&1 || true
+    fi
     codesign --force --sign - "${APP_BUNDLE}" >/dev/null 2>&1 || true
   fi
 fi

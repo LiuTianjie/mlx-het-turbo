@@ -985,7 +985,7 @@ private struct ModelPortalCardView: View {
                                 title: store.L("下载", "Get"),
                                 symbol: "arrow.down",
                                 theme: theme,
-                                disabled: store.needsRuntimeBootstrap,
+                                disabled: store.isBootstrappingRuntime,
                                 compact: true,
                                 forceDark: true
                             ) {

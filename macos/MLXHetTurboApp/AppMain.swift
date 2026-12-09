@@ -121,24 +121,28 @@ struct MLXHetTurboDesktopApp: App {
                 Divider()
 
                 Button(store.L("撤销遮罩标注", "Undo Mask Stroke")) {
+                    guard !(NSApp.keyWindow?.firstResponder is NSTextView), !store.isTextInputFocused else { return }
                     store.undoMask()
                 }
                 .keyboardShortcut("z", modifiers: .command)
                 .disabled(store.studioMode != .edit || !store.canUndoMask || store.isTextInputFocused)
 
                 Button(store.L("重做遮罩标注", "Redo Mask Stroke")) {
+                    guard !(NSApp.keyWindow?.firstResponder is NSTextView), !store.isTextInputFocused else { return }
                     store.redoMask()
                 }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(store.studioMode != .edit || !store.canRedoMask || store.isTextInputFocused)
 
                 Button(store.L("缩小笔刷", "Decrease Brush Size")) {
+                    guard !(NSApp.keyWindow?.firstResponder is NSTextView), !store.isTextInputFocused else { return }
                     store.adjustBrushDiameter(delta: -8)
                 }
                 .keyboardShortcut("[", modifiers: [])
                 .disabled(store.studioMode != .edit || store.isTextInputFocused)
 
                 Button(store.L("放大笔刷", "Increase Brush Size")) {
+                    guard !(NSApp.keyWindow?.firstResponder is NSTextView), !store.isTextInputFocused else { return }
                     store.adjustBrushDiameter(delta: 8)
                 }
                 .keyboardShortcut("]", modifiers: [])
@@ -157,26 +161,6 @@ struct MLXHetTurboDesktopApp: App {
                     store.randomizeSeed()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-
-                Divider()
-
-                Button(store.L("移至废纸篓", "Move to Trash")) {
-                    if store.selectedWorkspace == .gallery {
-                        if store.isGallerySelectionMode && !store.selectedGalleryIDs.isEmpty {
-                            store.deleteSelectedGalleryItems()
-                        } else if let target = store.lightboxItem ?? store.activeFinderItem ?? store.selectedGalleryItem {
-                            store.deleteGalleryItem(target)
-                        }
-                    } else if store.selectedWorkspace == .studio, let active = store.activeStudioItem {
-                        store.deleteGalleryItem(active)
-                    }
-                }
-                .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(
-                    (store.selectedWorkspace == .gallery && store.lightboxItem == nil && store.activeFinderItem == nil && store.selectedGalleryItem == nil && store.selectedGalleryIDs.isEmpty)
-                    || (store.selectedWorkspace == .studio && store.activeStudioItem == nil)
-                    || (store.selectedWorkspace != .gallery && store.selectedWorkspace != .studio)
-                )
 
                 Divider()
 

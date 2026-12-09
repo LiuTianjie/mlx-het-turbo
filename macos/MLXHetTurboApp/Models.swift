@@ -1557,11 +1557,23 @@ enum LocalRepoDiscovery {
         let home = fm.homeDirectoryForCurrentUser
         candidates.append(home.appendingPathComponent("mlx-het-turbo"))
         candidates.append(managedRuntimeRoot())
+        candidates.append(home.appendingPathComponent("Library/Application Support/MLXHetTurbo/workspace", isDirectory: true))
         candidates.append(home.appendingPathComponent("Projects/mlx-het-turbo"))
         candidates.append(home.appendingPathComponent("Developer/mlx-het-turbo"))
         candidates.append(home.appendingPathComponent("code/mlx-het-turbo"))
         candidates.append(home.appendingPathComponent("Desktop/mlx-het-turbo"))
 
+        // Prefer a workspace that already has a valid .venv/bin/python installed
+        for dir in candidates {
+            let pyproject = dir.appendingPathComponent("pyproject.toml")
+            let pkgDir = dir.appendingPathComponent("src/mlx_het_turbo")
+            let venvPy = dir.appendingPathComponent(".venv/bin/python")
+            if fm.fileExists(atPath: pyproject.path)
+                && fm.fileExists(atPath: pkgDir.path)
+                && fm.isExecutableFile(atPath: venvPy.path) {
+                return dir.standardizedFileURL
+            }
+        }
         for dir in candidates {
             let pyproject = dir.appendingPathComponent("pyproject.toml")
             let pkgDir = dir.appendingPathComponent("src/mlx_het_turbo")
@@ -1572,10 +1584,10 @@ enum LocalRepoDiscovery {
         return nil
     }
 
-    /// Standard user-writable managed runtime workspace for standalone DMG users (no manual git clone needed).
+    /// Standard space-free user-writable managed runtime workspace for standalone DMG users (no manual git clone needed).
     static func managedRuntimeRoot() -> URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/MLXHetTurbo/workspace", isDirectory: true)
+            .appendingPathComponent(".picavinci/runtime", isDirectory: true)
     }
 
     static func chipProfileURL() -> URL {
@@ -1667,23 +1679,77 @@ enum LocalRepoDiscovery {
             .appendingPathComponent(".cache/huggingface/hub")
     }
 
+    private static func componentWeightsComplete(_ compDir: URL) -> Bool {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: compDir.path, isDirectory: &isDir), isDir.boolValue else {
+            return false
+        }
+        let indexURL = compDir.appendingPathComponent("model.safetensors.index.json")
+        if fm.fileExists(atPath: indexURL.path),
+           let data = try? Data(contentsOf: indexURL),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let weightMap = obj["weight_map"] as? [String: String],
+           !weightMap.isEmpty {
+            let shards = Set(weightMap.values)
+            for shard in shards {
+                let shardURL = compDir.appendingPathComponent(shard)
+                let resolved = shardURL.resolvingSymlinksInPath()
+                guard let attrs = try? fm.attributesOfItem(atPath: resolved.path),
+                      let sz = attrs[.size] as? NSNumber,
+                      sz.int64Value > 0 else {
+                    return false
+                }
+            }
+            return true
+        }
+        guard let entries = try? fm.contentsOfDirectory(at: compDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+            return false
+        }
+        var hasSafetensors = false
+        for entry in entries {
+            if entry.lastPathComponent.hasSuffix(".incomplete") {
+                return false
+            }
+            if entry.pathExtension == "safetensors" {
+                let resolved = entry.resolvingSymlinksInPath()
+                if let attrs = try? fm.attributesOfItem(atPath: resolved.path),
+                   let sz = attrs[.size] as? NSNumber,
+                   sz.int64Value > 0 {
+                    hasSafetensors = true
+                }
+            }
+        }
+        return hasSafetensors
+    }
+
     private static func looksLikeModelSnapshot(_ dir: URL) -> Bool {
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else {
             return false
         }
-        for marker in ["transformer", "model_index.json", "config.json", "vae"] {
-            if fm.fileExists(atPath: dir.appendingPathComponent(marker).path) {
-                return true
-            }
+        // 1. Split Comfy/MiniMax-H3 layout (`diffusion_models` + `vae` + `text_encoders`)
+        var dmIsDir: ObjCBool = false
+        if fm.fileExists(atPath: dir.appendingPathComponent("diffusion_models").path, isDirectory: &dmIsDir), dmIsDir.boolValue {
+            return componentWeightsComplete(dir.appendingPathComponent("diffusion_models"))
+                && componentWeightsComplete(dir.appendingPathComponent("vae"))
+                && componentWeightsComplete(dir.appendingPathComponent("text_encoders"))
         }
-        if let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-            if entries.contains(where: { $0.pathExtension == "safetensors" }) {
-                return true
-            }
+        // 2. Standard mflux / Diffusers layout (`transformer` + `vae` + `text_encoder[_2]`)
+        let diffusersMarkers = ["transformer", "vae", "text_encoder", "text_encoder_2", "tokenizer"]
+        let isDiffusers = diffusersMarkers.contains { marker in
+            var mDir: ObjCBool = false
+            return fm.fileExists(atPath: dir.appendingPathComponent(marker).path, isDirectory: &mDir) && mDir.boolValue
         }
-        return false
+        if isDiffusers {
+            let hasTE = componentWeightsComplete(dir.appendingPathComponent("text_encoder"))
+                || componentWeightsComplete(dir.appendingPathComponent("text_encoder_2"))
+            return componentWeightsComplete(dir.appendingPathComponent("transformer"))
+                && componentWeightsComplete(dir.appendingPathComponent("vae"))
+                && hasTE
+        }
+        return componentWeightsComplete(dir)
     }
 
     static func resolveModelLocation(
@@ -1695,7 +1761,7 @@ enum LocalRepoDiscovery {
         let fm = FileManager.default
         if let repoRoot {
             let localPath = repoRoot.appendingPathComponent("models").appendingPathComponent(localDir)
-            if fm.fileExists(atPath: localPath.path) {
+            if looksLikeModelSnapshot(localPath) {
                 return (localPath.path, "local")
             }
         }

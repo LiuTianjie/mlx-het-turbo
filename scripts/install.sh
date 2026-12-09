@@ -33,15 +33,25 @@ log "Detected $CHIP_BRAND ($ARCH_NAME, ${MEM_GB} GB unified memory)."
 # Ensure common user/Homebrew binary paths are discoverable
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
-# 2. Check Xcode Command Line Tools (`swiftc`) for the native IOSurface ANE bridge
-HAS_SWIFTC=0
-if command -v swiftc >/dev/null 2>&1; then
-  HAS_SWIFTC=1
-else
-  warn "swiftc (Xcode Command Line Tools) not found — installing MLX GPU engine now; run 'xcode-select --install' to unlock zero-copy ANE acceleration."
+# 2. Detect Xcode Command Line Tools safely WITHOUT triggering macOS GUI install prompts
+HAS_CLT=0
+if xcode-select -p >/dev/null 2>&1; then
+  HAS_CLT=1
 fi
 
-# 3. Resolve project root (use current repo if inside checkout, otherwise clone)
+HAS_SWIFTC=0
+SWIFTC_BIN="$(command -v swiftc 2>/dev/null || true)"
+if [ -n "$SWIFTC_BIN" ] && { [ "$HAS_CLT" = "1" ] || [ "$SWIFTC_BIN" != "/usr/bin/swiftc" ]; }; then
+  HAS_SWIFTC=1
+fi
+
+HAS_REAL_GIT=0
+GIT_BIN="$(command -v git 2>/dev/null || true)"
+if [ -n "$GIT_BIN" ] && { [ "$HAS_CLT" = "1" ] || [ "$GIT_BIN" != "/usr/bin/git" ]; }; then
+  HAS_REAL_GIT=1
+fi
+
+# 3. Resolve project root (use current repo if inside checkout, otherwise clone or tarball-fetch without git!)
 PROJECT_ROOT=""
 SCRIPT_PATH="${BASH_SOURCE[0]:-}"
 if [ -n "$SCRIPT_PATH" ] && [ -f "$SCRIPT_PATH" ]; then
@@ -54,15 +64,44 @@ if [ -z "$PROJECT_ROOT" ] && [ -f "$PWD/pyproject.toml" ] && grep -q 'name = "ml
   PROJECT_ROOT="$PWD"
 fi
 if [ -z "$PROJECT_ROOT" ]; then
-  if ! command -v git >/dev/null 2>&1; then
-    die "git is required to clone mlx-het-turbo."
+  BUNDLED_SRC="${MLX_HET_BUNDLED_SRC:-}"
+  if [ -z "$BUNDLED_SRC" ] && [ -d "/Applications/Picavinci.app/Contents/Resources/runtime_src" ]; then
+    BUNDLED_SRC="/Applications/Picavinci.app/Contents/Resources/runtime_src"
   fi
-  if [ -d "$INSTALL_DIR/.git" ]; then
+  if [ -n "$BUNDLED_SRC" ] && [ -f "$BUNDLED_SRC/pyproject.toml" ]; then
+    log "Installing bundled mlx-het-turbo runtime source into $INSTALL_DIR..."
+    mkdir -p "$INSTALL_DIR" "$INSTALL_DIR/models" "$INSTALL_DIR/outputs"
+    cp -f "$BUNDLED_SRC/pyproject.toml" "$INSTALL_DIR/pyproject.toml"
+    [ -f "$BUNDLED_SRC/README.md" ] && cp -f "$BUNDLED_SRC/README.md" "$INSTALL_DIR/README.md"
+    rm -rf "$INSTALL_DIR/src"
+    mkdir -p "$INSTALL_DIR/src"
+    cp -R "$BUNDLED_SRC/src/mlx_het_turbo" "$INSTALL_DIR/src/"
+  elif [ "$HAS_REAL_GIT" = "1" ] && [ -d "$INSTALL_DIR/.git" ]; then
     log "Updating existing checkout in $INSTALL_DIR..."
-    git -C "$INSTALL_DIR" pull --ff-only
-  else
+    git -C "$INSTALL_DIR" pull --ff-only || true
+  elif [ "$HAS_REAL_GIT" = "1" ] && [ ! -d "$INSTALL_DIR" ]; then
     log "Cloning mlx-het-turbo into $INSTALL_DIR..."
-    git clone "$REPO_URL" "$INSTALL_DIR"
+    git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
+  else
+    # Pure macOS curl + tar bootstrap — ZERO git & ZERO Xcode Command Line Tools required!
+    TARBALL_URL="${MLX_HET_TURBO_TARBALL:-https://github.com/LiuTianjie/mlx-het-turbo/archive/refs/heads/main.tar.gz}"
+    log "Fetching mlx-het-turbo source archive (no git/Xcode required)..."
+    TMP_EXTRACT="$(mktemp -d "${TMPDIR:-/tmp}/mlx-het-turbo-src.XXXXXX")"
+    curl -fsSL --connect-timeout 20 --retry 2 "$TARBALL_URL" | tar -xz -C "$TMP_EXTRACT"
+    EXTRACTED_SUB="$(find "$TMP_EXTRACT" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+    [ -n "$EXTRACTED_SUB" ] || die "Failed to extract mlx-het-turbo source archive."
+    mkdir -p "$INSTALL_DIR"
+    # Overlay source files while preserving any existing user models/ and outputs/
+    for item in "$EXTRACTED_SUB"/*; do
+      base="$(basename "$item")"
+      if [ "$base" = "models" ] || [ "$base" = "outputs" ]; then
+        mkdir -p "$INSTALL_DIR/$base"
+      else
+        rm -rf "$INSTALL_DIR/$base"
+        mv "$item" "$INSTALL_DIR/$base"
+      fi
+    done
+    rm -rf "$TMP_EXTRACT"
   fi
   PROJECT_ROOT="$INSTALL_DIR"
 fi
@@ -70,18 +109,19 @@ fi
 cd "$PROJECT_ROOT"
 log "Using project root: $PROJECT_ROOT"
 
-# 4. Ensure `uv` is installed
+# 4. Ensure `uv` is installed (zero Homebrew required!)
 if ! command -v uv >/dev/null 2>&1; then
   if command -v brew >/dev/null 2>&1; then
     log "Installing uv via Homebrew..."
-    brew install uv
-  else
-    log "Installing uv via official Astral installer..."
-    curl -LsSf https://astral.sh/uv/install.sh | sh
-    export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+    brew install uv || true
   fi
 fi
-command -v uv >/dev/null 2>&1 || die "Failed to locate uv after installation."
+if ! command -v uv >/dev/null 2>&1; then
+  log "Installing uv via official Astral installer..."
+  curl -LsSf --connect-timeout 20 --retry 2 https://astral.sh/uv/install.sh | sh
+  export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+fi
+command -v uv >/dev/null 2>&1 || die "Failed to install uv (check network access to astral.sh)."
 
 # 5. Resolve or install Python 3.13 (required for CoreML 9 MIL on M4/M5/M6)
 PY313_BIN=""
@@ -105,10 +145,20 @@ fi
 log "Installing mlx-het-turbo[ane] into .venv..."
 uv pip install --python .venv/bin/python -e ".[ane]"
 
-# 7. Compile native Swift IOSurface CoreML ANE bridge (when swiftc is available)
+# 7. Install bundled pre-compiled ANE bridge OR compile native Swift IOSurface CoreML ANE bridge
 SWIFT_SRC="$PROJECT_ROOT/src/mlx_het_turbo/native/ane_ffn_bridge.swift"
 DYLIB_OUT="$PROJECT_ROOT/src/mlx_het_turbo/native/libhet_ane.dylib"
-if [ "$HAS_SWIFTC" = "1" ] && [ -f "$SWIFT_SRC" ]; then
+PREBUILT_DYLIB="${MLX_HET_PREBUILT_ANE_DYLIB:-}"
+if [ -z "$PREBUILT_DYLIB" ] && [ -f "/Applications/Picavinci.app/Contents/Frameworks/libhet_ane.dylib" ]; then
+  PREBUILT_DYLIB="/Applications/Picavinci.app/Contents/Frameworks/libhet_ane.dylib"
+fi
+if [ -n "$PREBUILT_DYLIB" ] && [ -f "$PREBUILT_DYLIB" ]; then
+  log "Installing pre-compiled signed Swift IOSurface ANE bridge (zero Xcode required)..."
+  cp -f "$PREBUILT_DYLIB" "$DYLIB_OUT"
+  touch "$DYLIB_OUT"
+  .venv/bin/python -c "from mlx_het_turbo.optimizations.qwen21_ane_ffn import ensure_ane_bridge; ensure_ane_bridge()"
+  ok "Verified pre-compiled Swift ANE bridge: $DYLIB_OUT"
+elif [ "$HAS_SWIFTC" = "1" ] && [ -f "$SWIFT_SRC" ]; then
   log "Compiling native Swift IOSurface ANE bridge (libhet_ane.dylib)..."
   swiftc -O -emit-library \
     -module-name het_ane \
@@ -120,19 +170,19 @@ if [ "$HAS_SWIFTC" = "1" ] && [ -f "$SWIFT_SRC" ]; then
   .venv/bin/python -c "from mlx_het_turbo.optimizations.qwen21_ane_ffn import ensure_ane_bridge; ensure_ane_bridge()"
   ok "Compiled and verified Swift ANE bridge: $DYLIB_OUT"
 else
-  warn "Skipping Swift ANE bridge pre-compilation (will run on Metal GPU until Xcode CLT is installed)."
+  warn "Skipping Swift ANE bridge pre-compilation (will run on Metal GPU until Xcode CLT or Picavinci.app is installed)."
 fi
 
 # 8. One-time automatic Auto-Nash silicon calibration (~4s) so this Mac runs at peak performance immediately
 if [ ! -f "$HOME/.cache/mlx-het-turbo/chip_profile.json" ]; then
   log "Running 4-second Auto-Nash hardware calibration for $CHIP_BRAND..."
-  .venv/bin/mlx-het-turbo calibrate || warn "Auto-Nash calibration deferred to first model load."
+  .venv/bin/python -m mlx_het_turbo.cli calibrate || warn "Auto-Nash calibration deferred to first model load."
 fi
 
 # 9. Run diagnostics (`mlx-het-turbo doctor`)
 log "Running hardware & runtime diagnostics..."
-if .venv/bin/mlx-het-turbo doctor --help >/dev/null 2>&1; then
-  .venv/bin/mlx-het-turbo doctor
+if .venv/bin/python -m mlx_het_turbo.cli doctor --help >/dev/null 2>&1; then
+  .venv/bin/python -m mlx_het_turbo.cli doctor
 else
   .venv/bin/python -c "from mlx_het_turbo.core.chip import detect_chip_profile; print('Detected host:', detect_chip_profile().label)"
 fi

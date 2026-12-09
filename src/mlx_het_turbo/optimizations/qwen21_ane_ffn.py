@@ -193,35 +193,65 @@ def ensure_ane_bridge() -> ctypes.CDLL:
     if _BRIDGE_LIB is not None:
         return _BRIDGE_LIB
 
-    native_dir = _native_dir()
-    swift_src = native_dir / "ane_ffn_bridge.swift"
-    dylib_path = native_dir / "libhet_ane.dylib"
-    if not swift_src.exists():
-        raise FileNotFoundError(f"Swift ANE bridge source missing: {swift_src}")
+    env_dylib = os.environ.get("MLX_HET_ANE_DYLIB", "").strip()
+    if env_dylib and Path(env_dylib).is_file():
+        dylib_path = Path(env_dylib)
+    else:
+        native_dir = _native_dir()
+        swift_src = native_dir / "ane_ffn_bridge.swift"
+        dylib_path = native_dir / "libhet_ane.dylib"
+        app_bundled = Path("/Applications/Picavinci.app/Contents/Frameworks/libhet_ane.dylib")
 
-    needs_build = (not dylib_path.exists()) or (dylib_path.stat().st_mtime < swift_src.stat().st_mtime)
-    if needs_build:
-        if shutil.which("swiftc") is None:
-            raise RuntimeError("swiftc not found; install Xcode Command Line Tools (`xcode-select --install`).")
-        subprocess.run(
-            [
-                "swiftc",
-                "-O",
-                "-emit-library",
-                "-module-name",
-                "het_ane",
-                "-framework",
-                "Foundation",
-                "-framework",
-                "CoreML",
-                "-framework",
-                "CoreVideo",
-                str(swift_src),
-                "-o",
-                str(dylib_path),
-            ],
-            check=True,
-        )
+        if not dylib_path.exists() and app_bundled.is_file():
+            dylib_path = app_bundled
+        else:
+            if not swift_src.exists() and not dylib_path.exists():
+                raise FileNotFoundError(f"Swift ANE bridge source missing: {swift_src}")
+
+            has_clt = False
+            if shutil.which("swiftc") is not None:
+                try:
+                    has_clt = (
+                        subprocess.run(
+                            ["xcode-select", "-p"],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            check=False,
+                        ).returncode
+                        == 0
+                    )
+                except OSError:
+                    has_clt = False
+
+            needs_build = (not dylib_path.exists()) or (
+                has_clt and swift_src.exists() and dylib_path.stat().st_mtime < swift_src.stat().st_mtime
+            )
+            if needs_build:
+                if not has_clt:
+                    if app_bundled.is_file():
+                        dylib_path = app_bundled
+                    else:
+                        raise RuntimeError("swiftc not found; install Xcode Command Line Tools (`xcode-select --install`).")
+                else:
+                    subprocess.run(
+                        [
+                            "swiftc",
+                            "-O",
+                            "-emit-library",
+                            "-module-name",
+                            "het_ane",
+                            "-framework",
+                            "Foundation",
+                            "-framework",
+                            "CoreML",
+                            "-framework",
+                            "CoreVideo",
+                            str(swift_src),
+                            "-o",
+                            str(dylib_path),
+                        ],
+                        check=True,
+                    )
 
     lib = ctypes.CDLL(str(dylib_path))
     lib.ane_compile_model.argtypes = [ctypes.c_char_p, ctypes.c_char_p]

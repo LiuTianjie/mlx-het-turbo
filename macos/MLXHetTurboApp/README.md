@@ -1,6 +1,6 @@
 # Picavinci — Native macOS Creative Studio (`mlx-het-turbo`)
 
-**Picavinci** (`Picavinci.app`) is the flagship native Swift 6 macOS desktop studio built on top of the `mlx-het-turbo` heterogeneous Apple Silicon GPU × ANE inference engine (`v0.6.1`).
+**Picavinci** (`Picavinci.app`) is the flagship native Swift 6 macOS desktop studio built on top of the `mlx-het-turbo` heterogeneous Apple Silicon GPU × ANE inference engine (`v0.6.2`).
 
 Compiled directly against the macOS 14+ SDK (`SwiftUI`, `AppKit`, `AVKit`, `AVFoundation`, `CoreImage`, `CoreText`, `Darwin` Mach VM) via `swiftc -O -parse-as-library -swift-version 6 -warnings-as-errors`, with embedded **Sparkle 2** EdDSA auto-updates and 55 bespoke geometric optical SVG icons.
 
@@ -24,7 +24,7 @@ open "macos/MLXHetTurboApp/build/Picavinci.app"
 "macos/MLXHetTurboApp/build/Picavinci.app/Contents/MacOS/MLXHetTurboApp" --self-test
 
 # Sign with Developer ID, Apple-notarize, staple .app + .dmg, and sign Sparkle 2 appcast.xml
-APP_VERSION="0.6.1" \
+APP_VERSION="0.6.2" \
 CODESIGN_IDENTITY="Developer ID Application: ..." \
 NOTARY_PROFILE="mlx-het-turbo-notary" \
 bash macos/MLXHetTurboApp/notarize.sh

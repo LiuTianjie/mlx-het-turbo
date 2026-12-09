@@ -21,20 +21,69 @@ def _hf_hub_cache_dir() -> Path:
     return Path.home() / ".cache" / "huggingface" / "hub"
 
 
-def _looks_like_model_snapshot(path: Path) -> bool:
-    """Return True when `path` looks like a populated Hugging Face / mflux weight directory."""
-    if not path.is_dir():
+import json
+
+
+def _component_weights_complete(comp_dir: Path) -> bool:
+    """Verify a model component directory (`transformer`, `vae`, `text_encoder`, etc.) has all weight shards."""
+    if not comp_dir.is_dir():
         return False
-    for marker in ("transformer", "diffusion_models", "model_index.json", "config.json", "vae"):
-        if (path / marker).exists():
-            return True
-    try:
-        for child in path.iterdir():
-            if child.suffix == ".safetensors":
+    index_path = comp_dir / "model.safetensors.index.json"
+    if index_path.is_file():
+        try:
+            payload = json.loads(index_path.read_text(encoding="utf-8"))
+            weight_map = payload.get("weight_map")
+            if isinstance(weight_map, dict) and weight_map:
+                shards = {str(v).strip() for v in weight_map.values() if v}
+                if not shards:
+                    return False
+                for shard in shards:
+                    shard_path = comp_dir / shard
+                    if not shard_path.is_file() or shard_path.stat().st_size <= 0:
+                        return False
                 return True
+        except (OSError, ValueError, TypeError):
+            return False
+    try:
+        has_weights = False
+        for child in comp_dir.iterdir():
+            if child.name.endswith(".incomplete"):
+                return False
+            if child.suffix == ".safetensors" and child.is_file():
+                try:
+                    if child.stat().st_size > 0:
+                        has_weights = True
+                except OSError:
+                    continue
+        return has_weights
     except OSError:
         return False
-    return False
+
+
+def _looks_like_model_snapshot(path: Path) -> bool:
+    """Return True ONLY when `path` is a complete, loadable Hugging Face / mflux weight snapshot."""
+    if not path.is_dir():
+        return False
+    # 1. Split Comfy/MiniMax-H3 layout (`diffusion_models` + `vae` + `text_encoders`)
+    if (path / "diffusion_models").is_dir():
+        return (
+            _component_weights_complete(path / "diffusion_models")
+            and _component_weights_complete(path / "vae")
+            and _component_weights_complete(path / "text_encoders")
+        )
+    # 2. Standard mflux / Diffusers layout (`transformer` + `vae` + `text_encoder[_2]`)
+    has_diffusers_layout = any(
+        (path / d).is_dir() for d in ("transformer", "vae", "text_encoder", "text_encoder_2", "tokenizer")
+    )
+    if has_diffusers_layout:
+        has_te = _component_weights_complete(path / "text_encoder") or _component_weights_complete(path / "text_encoder_2")
+        return (
+            _component_weights_complete(path / "transformer")
+            and _component_weights_complete(path / "vae")
+            and has_te
+        )
+    # 3. Single flat safetensors directory fallback
+    return _component_weights_complete(path)
 
 
 def resolve_model_path(
@@ -42,7 +91,7 @@ def resolve_model_path(
     hf_repo: str,
     models_root: Path,
 ) -> tuple[Path | None, str]:
-    """Locate existing model weights without duplicating downloads.
+    """Locate existing complete model weights without duplicating downloads.
 
     Search order:
       1. `<models_root>/<local_dir>` (`"local"`)
@@ -53,7 +102,7 @@ def resolve_model_path(
     `"local"`, `"custom"`, `"hf_cache"`, or `"missing"`.
     """
     local_candidate = models_root / local_dir
-    if local_candidate.exists():
+    if local_candidate.is_dir() and _looks_like_model_snapshot(local_candidate):
         return local_candidate, "local"
 
     repo_leaf = hf_repo.split("/")[-1] if hf_repo else ""

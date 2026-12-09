@@ -917,7 +917,7 @@ def run_live_benchmark(
         cal = load_calibrated_profile(chip)
         submission = {
             "schema": "mlx-het-turbo.leaderboard.v1",
-            "toolkit_version": "0.6.1",
+            "toolkit_version": "0.6.2",
             "submitted_at": int(time.time()),
             "chip": asdict(chip),
             "calibrated_nash": asdict(cal) if cal is not None else None,

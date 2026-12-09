@@ -1012,17 +1012,22 @@ private struct GalleryFinderWorkspaceView: View {
                         .padding(4)
                         .background(.black.opacity(0.6), in: Circle())
                         .padding(4)
+                        .allowsHitTesting(false)
                 }
             }
+            .frame(width: item.isVideo ? 88 : 62, height: 62)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isSelected ? theme.accent : theme.hairline, lineWidth: isSelected ? 2.2 : 0.75)
+                    .strokeBorder(isSelected ? theme.accent : theme.hairline, lineWidth: isSelected ? 1.8 : 0.75)
+                    .allowsHitTesting(false)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .scaleEffect(isSelected ? 1.05 : 0.96)
             .opacity(isSelected ? 1.0 : 0.74)
         }
         .buttonStyle(.plain)
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .onAppear {
             if !isSnapshotRendering {
                 store.requestThumbnail(for: item)
