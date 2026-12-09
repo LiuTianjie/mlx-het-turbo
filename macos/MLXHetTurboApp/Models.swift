@@ -117,13 +117,15 @@ enum GallerySortOrder: String, CaseIterable, Identifiable, Sendable {
 enum StudioMode: String, CaseIterable, Identifiable, Sendable {
     case create
     case edit
+    case video
 
     var id: String { rawValue }
 
     func title(in lang: AppLanguage) -> String {
         switch self {
-        case .create: return lang.tr("文生图", "Create")
+        case .create: return lang.tr("文生图", "Image")
         case .edit: return lang.tr("标注编辑", "Edit")
+        case .video: return lang.tr("音画视频", "Video")
         }
     }
 }
@@ -540,7 +542,7 @@ struct DetectedChipInfo: Decodable, Sendable, Equatable {
         let gpuFamily = gen > 0 ? (12 + gen) : 0
         let totalMem = calibrated?.memoryGB ?? memoryGB
         let hasNAX = gen >= 5 || gpuFamily >= 17
-        let hasDual = gen >= 6 || gpuFamily >= 18
+        let hasDual = gen >= 6 || gpuFamily >= 18 || tier == "ultra"
         let prefersMIL = gen >= 4 || gpuFamily >= 16
 
         return DetectedChipInfo(
@@ -564,6 +566,12 @@ struct DetectedChipInfo: Decodable, Sendable, Equatable {
         return "\(genStr)\(tierStr)"
     }
 
+    var aneCores: Int {
+        if generation >= 6 && tier == "ultra" { return 64 }
+        if hasDualANE { return 32 }
+        return 16
+    }
+
     private static func parseGeneration(from name: String) -> Int {
         let lower = name.lowercased()
         for g in (1...9).reversed() {
@@ -581,16 +589,171 @@ struct DetectedChipInfo: Decodable, Sendable, Equatable {
     }
 }
 
+struct VideoHetPolicyDTO: Decodable, Sendable, Equatable {
+    let archName: String
+    let chipLabel: String
+    let useBF16GPU: Bool
+    let aneFormat: String
+    let tileSize: Int
+    let cAneFFN: Int
+    let cGpuFFN: Int
+    let cAneQKV: Int
+    let cGpuQKV: Int
+    let ffnSramChunks: Int
+    let aneWindowSize: Int
+    let streamTextEncoderFromSSD: Bool
+    let streamDitGPUFromSSD: Bool
+    let estimatedAneDiskGB: Double
+    let estimatedGPUWeightsGB: Double
+    let dualANEStream: Bool
+    let executionMode: String
+
+    enum CodingKeys: String, CodingKey {
+        case archName = "arch_name"
+        case chipLabel = "chip_label"
+        case useBF16GPU = "use_bf16_gpu"
+        case aneFormat = "ane_format"
+        case tileSize = "tile_size"
+        case cAneFFN = "c_ane_ffn"
+        case cGpuFFN = "c_gpu_ffn"
+        case cAneQKV = "c_ane_qkv"
+        case cGpuQKV = "c_gpu_qkv"
+        case ffnSramChunks = "ffn_sram_chunks"
+        case aneWindowSize = "ane_window_size"
+        case streamTextEncoderFromSSD = "stream_text_encoder_from_ssd"
+        case streamDitGPUFromSSD = "stream_dit_gpu_from_ssd"
+        case estimatedAneDiskGB = "estimated_ane_disk_gb"
+        case estimatedGPUWeightsGB = "estimated_gpu_weights_gb"
+        case dualANEStream = "dual_ane_stream"
+        case executionMode = "execution_mode"
+    }
+
+    init(
+        archName: String = "minimax-h3",
+        chipLabel: String = "",
+        useBF16GPU: Bool = false,
+        aneFormat: String = "nnv7_sram_chunked",
+        tileSize: Int = 2048,
+        cAneFFN: Int = 6144,
+        cGpuFFN: Int = 8192,
+        cAneQKV: Int = 7680,
+        cGpuQKV: Int = 13824,
+        ffnSramChunks: Int = 3,
+        aneWindowSize: Int = 3,
+        streamTextEncoderFromSSD: Bool = true,
+        streamDitGPUFromSSD: Bool = false,
+        estimatedAneDiskGB: Double = 7.06,
+        estimatedGPUWeightsGB: Double = 13.33,
+        dualANEStream: Bool = false,
+        executionMode: String = "GPU Fast-Q8 + 16c ANE Ring(w=3)"
+    ) {
+        self.archName = archName
+        self.chipLabel = chipLabel
+        self.useBF16GPU = useBF16GPU
+        self.aneFormat = aneFormat
+        self.tileSize = tileSize
+        self.cAneFFN = cAneFFN
+        self.cGpuFFN = cGpuFFN
+        self.cAneQKV = cAneQKV
+        self.cGpuQKV = cGpuQKV
+        self.ffnSramChunks = ffnSramChunks
+        self.aneWindowSize = aneWindowSize
+        self.streamTextEncoderFromSSD = streamTextEncoderFromSSD
+        self.streamDitGPUFromSSD = streamDitGPUFromSSD
+        self.estimatedAneDiskGB = estimatedAneDiskGB
+        self.estimatedGPUWeightsGB = estimatedGPUWeightsGB
+        self.dualANEStream = dualANEStream
+        self.executionMode = executionMode
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.archName = try c.decodeIfPresent(String.self, forKey: .archName) ?? "minimax-h3"
+        self.chipLabel = try c.decodeIfPresent(String.self, forKey: .chipLabel) ?? ""
+        self.useBF16GPU = try c.decodeIfPresent(Bool.self, forKey: .useBF16GPU) ?? false
+        self.aneFormat = try c.decodeIfPresent(String.self, forKey: .aneFormat) ?? "nnv7_sram_chunked"
+        self.tileSize = try c.decodeIfPresent(Int.self, forKey: .tileSize) ?? 2048
+        self.cAneFFN = try c.decodeIfPresent(Int.self, forKey: .cAneFFN) ?? 0
+        self.cGpuFFN = try c.decodeIfPresent(Int.self, forKey: .cGpuFFN) ?? 14336
+        self.cAneQKV = try c.decodeIfPresent(Int.self, forKey: .cAneQKV) ?? 0
+        self.cGpuQKV = try c.decodeIfPresent(Int.self, forKey: .cGpuQKV) ?? 21504
+        self.ffnSramChunks = try c.decodeIfPresent(Int.self, forKey: .ffnSramChunks) ?? 0
+        self.aneWindowSize = try c.decodeIfPresent(Int.self, forKey: .aneWindowSize) ?? 3
+        self.streamTextEncoderFromSSD = try c.decodeIfPresent(Bool.self, forKey: .streamTextEncoderFromSSD) ?? true
+        self.streamDitGPUFromSSD = try c.decodeIfPresent(Bool.self, forKey: .streamDitGPUFromSSD) ?? false
+        self.estimatedAneDiskGB = try c.decodeIfPresent(Double.self, forKey: .estimatedAneDiskGB) ?? 0
+        self.estimatedGPUWeightsGB = try c.decodeIfPresent(Double.self, forKey: .estimatedGPUWeightsGB) ?? 0
+        self.dualANEStream = try c.decodeIfPresent(Bool.self, forKey: .dualANEStream) ?? false
+        self.executionMode = try c.decodeIfPresent(String.self, forKey: .executionMode) ?? ""
+    }
+
+    var ffnANEFraction: Double {
+        let tot = cAneFFN + cGpuFFN
+        return tot > 0 ? Double(cAneFFN) / Double(tot) : 0.0
+    }
+
+    var qkvANEFraction: Double {
+        let tot = cAneQKV + cGpuQKV
+        return tot > 0 ? Double(cAneQKV) / Double(tot) : 0.0
+    }
+
+    static func synthesize(for chip: DetectedChipInfo) -> VideoHetPolicyDTO {
+        let isHighMem = chip.memoryGB >= 60.0
+        let useBF16 = isHighMem || (chip.hasGPUNAX && chip.memoryGB >= 48.0)
+        let dual = chip.hasDualANE
+        let ffnAne: Int
+        let qkvAne: Int
+        if chip.generation >= 5 && chip.tier == "ultra" {
+            ffnAne = chip.generation >= 6 ? 4096 : 2048
+            qkvAne = chip.generation >= 6 ? 4096 : 3072
+        } else if chip.generation >= 5 && chip.tier == "max" {
+            ffnAne = 4096
+            qkvAne = chip.generation >= 6 ? 5632 : 4096
+        } else if chip.generation == 4 && chip.tier == "base" {
+            ffnAne = 12288
+            qkvAne = 16384
+        } else {
+            ffnAne = 6144
+            qkvAne = 7680
+        }
+        let win = isHighMem ? 50 : (chip.memoryGB >= 24.0 ? 3 : 2)
+        let gpuTag = (chip.hasGPUNAX ? "GPU-NAX" : "GPU") + (useBF16 ? " BF16" : " Fast-Q8")
+        let aneTag = dual ? "\(chip.aneCores)c Dual-ANE" : "16c ANE"
+        let resTag = win >= 50 ? "Resident" : "Ring(w=\(win))"
+        return VideoHetPolicyDTO(
+            archName: "minimax-h3",
+            chipLabel: chip.deviceName,
+            useBF16GPU: useBF16,
+            aneFormat: chip.prefersMIL ? "mlprogram_sram_chunked" : "nnv7_sram_chunked",
+            tileSize: 2048,
+            cAneFFN: ffnAne,
+            cGpuFFN: 14336 - ffnAne,
+            cAneQKV: qkvAne,
+            cGpuQKV: 21504 - qkvAne,
+            ffnSramChunks: ffnAne / 2048,
+            aneWindowSize: win,
+            streamTextEncoderFromSSD: chip.memoryGB < 96.0,
+            streamDitGPUFromSSD: chip.memoryGB < 20.0 && chip.generation <= 3,
+            estimatedAneDiskGB: 7.06,
+            estimatedGPUWeightsGB: useBF16 ? 24.5 : 13.33,
+            dualANEStream: dual,
+            executionMode: "\(gpuTag) + \(aneTag) \(resTag)"
+        )
+    }
+}
+
 struct HardwareAPIResponse: Decodable, Sendable, Equatable {
     let chip: DetectedChipInfo?
     let chipLabel: String?
     let calibrated: CalibratedChipProfile?
+    let videoPolicy: VideoHetPolicyDTO?
     let status: ServerStatusResponse?
 
     enum CodingKeys: String, CodingKey {
         case chip
         case chipLabel = "chip_label"
         case calibrated
+        case videoPolicy = "video_policy"
         case status
     }
 }
@@ -683,6 +846,7 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
     let presets: [QualityPresetSpec]
     let optimizations: [String]
     let capabilities: [String]
+    let modality: String
     var aneCacheStatus: ANECacheStatus
 
     enum CodingKeys: String, CodingKey {
@@ -696,7 +860,7 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         case defaultHeight = "default_height"
         case supportedSizes = "supported_sizes"
         case defaultPreset = "default_preset"
-        case presets, optimizations, capabilities
+        case presets, optimizations, capabilities, modality
     }
 
     init(
@@ -720,6 +884,7 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         presets: [QualityPresetSpec] = [],
         optimizations: [String] = [],
         capabilities: [String] = ["txt2img"],
+        modality: String = "image",
         aneCacheStatus: ANECacheStatus = .notCompiled
     ) {
         self.id = id
@@ -738,6 +903,7 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         self.presets = presets
         self.optimizations = optimizations
         self.capabilities = capabilities
+        self.modality = modality
         self.aneCacheStatus = aneCacheStatus
     }
 
@@ -758,15 +924,25 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         self.defaultPreset = try c.decodeIfPresent(String.self, forKey: .defaultPreset) ?? "balanced"
         self.presets = try c.decodeIfPresent([QualityPresetSpec].self, forKey: .presets) ?? []
         self.optimizations = try c.decodeIfPresent([String].self, forKey: .optimizations) ?? []
-        let defaultCaps = (self.id == "qwen-image-2.1-turbo")
-            ? ["txt2img", "edit", "inpaint", "auto_mask", "multi_ref"]
-            : ["txt2img"]
+        let defaultCaps: [String]
+        if self.id == "qwen-image-2.1-turbo" {
+            defaultCaps = ["txt2img", "edit", "inpaint", "auto_mask", "multi_ref"]
+        } else if self.id == "minimax-h3-turbo" {
+            defaultCaps = ["txt2vid", "audio_video"]
+        } else {
+            defaultCaps = ["txt2img"]
+        }
         self.capabilities = try c.decodeIfPresent([String].self, forKey: .capabilities) ?? defaultCaps
+        self.modality = try c.decodeIfPresent(String.self, forKey: .modality) ?? (self.id == "minimax-h3-turbo" ? "video" : "image")
         self.aneCacheStatus = .notCompiled
     }
 
     var supportsEdit: Bool {
         capabilities.contains("edit")
+    }
+
+    var isVideoModel: Bool {
+        modality == "video" || capabilities.contains("txt2vid")
     }
 
     var diskStatusLabel: String { diskStatusLabel(in: .en) }
@@ -787,6 +963,8 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
             return "6B DiT — 4 步原生中英双语生图，适配 16 / 36 GB 内存。"
         case "qwen-image-2.1-turbo":
             return "7B DiT — 写实质感、建筑材质与精准中英文字体排版。"
+        case "minimax-h3-turbo":
+            return "33.1B 音画一体 DiT — 电影级 960×544 视频 + 32 kHz 立体声，官方 Sol-H3-VAE 无缝解码。"
         case "flux1-schnell-turbo":
             return "12B MMDiT — 2 步极速草图与 4 步高速整流生成。"
         default:
@@ -798,6 +976,7 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         switch id {
         case "z-image-turbo": return "Z-Image-Turbo"
         case "qwen-image-2.1-turbo": return "Qwen-Image-2.1"
+        case "minimax-h3-turbo": return "MiniMax-H3"
         case "flux1-schnell-turbo": return "FLUX.1-schnell"
         default: return name
         }
@@ -824,6 +1003,7 @@ struct GenerationTelemetry: Codable, Sendable, Equatable {
     let vaeEncodeSeconds: Double
     let prefixCacheSeconds: Double
     let prefixCacheHit: Bool
+    let audioVAESeconds: Double
 
     enum CodingKeys: String, CodingKey {
         case textEncodeSeconds = "text_encode_s"
@@ -838,6 +1018,7 @@ struct GenerationTelemetry: Codable, Sendable, Equatable {
         case vaeEncodeSeconds = "vae_encode_s"
         case prefixCacheSeconds = "prefix_cache_s"
         case prefixCacheHit = "prefix_cache_hit"
+        case audioVAESeconds = "audio_vae_s"
     }
 
     init(
@@ -852,7 +1033,8 @@ struct GenerationTelemetry: Codable, Sendable, Equatable {
         backend: String? = nil,
         vaeEncodeSeconds: Double = 0,
         prefixCacheSeconds: Double = 0,
-        prefixCacheHit: Bool = false
+        prefixCacheHit: Bool = false,
+        audioVAESeconds: Double = 0
     ) {
         self.textEncodeSeconds = textEncodeSeconds
         self.ditSeconds = ditSeconds
@@ -866,6 +1048,7 @@ struct GenerationTelemetry: Codable, Sendable, Equatable {
         self.vaeEncodeSeconds = vaeEncodeSeconds
         self.prefixCacheSeconds = prefixCacheSeconds
         self.prefixCacheHit = prefixCacheHit
+        self.audioVAESeconds = audioVAESeconds
     }
 
     init(from decoder: Decoder) throws {
@@ -882,6 +1065,7 @@ struct GenerationTelemetry: Codable, Sendable, Equatable {
         self.vaeEncodeSeconds = try c.decodeIfPresent(Double.self, forKey: .vaeEncodeSeconds) ?? 0
         self.prefixCacheSeconds = try c.decodeIfPresent(Double.self, forKey: .prefixCacheSeconds) ?? 0
         self.prefixCacheHit = try c.decodeIfPresent(Bool.self, forKey: .prefixCacheHit) ?? false
+        self.audioVAESeconds = try c.decodeIfPresent(Double.self, forKey: .audioVAESeconds) ?? 0
     }
 
     var backendLabel: String {
@@ -909,7 +1093,16 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
     let maskUsed: Bool?
     let strength: Double?
     let rewrittenPrompt: String?
+    let mediaType: String?
+    let posterFilename: String?
+    let posterURL: String?
+    let numFrames: Int?
+    let fps: Int?
+    let durationSeconds: Double?
+    let hasAudio: Bool?
+    let audioSampleRate: Int?
     var localFilePath: String?
+    var localPosterPath: String?
 
     enum CodingKeys: String, CodingKey {
         case id, filename, url
@@ -921,6 +1114,14 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         case maskUsed = "mask_used"
         case strength
         case rewrittenPrompt = "rewritten_prompt"
+        case mediaType = "media_type"
+        case posterFilename = "poster_filename"
+        case posterURL = "poster_url"
+        case numFrames = "num_frames"
+        case fps
+        case durationSeconds = "duration_s"
+        case hasAudio = "has_audio"
+        case audioSampleRate = "audio_sample_rate"
     }
 
     init(
@@ -940,7 +1141,16 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         maskUsed: Bool? = nil,
         strength: Double? = nil,
         rewrittenPrompt: String? = nil,
-        localFilePath: String? = nil
+        mediaType: String? = nil,
+        posterFilename: String? = nil,
+        posterURL: String? = nil,
+        numFrames: Int? = nil,
+        fps: Int? = nil,
+        durationSeconds: Double? = nil,
+        hasAudio: Bool? = nil,
+        audioSampleRate: Int? = nil,
+        localFilePath: String? = nil,
+        localPosterPath: String? = nil
     ) {
         self.id = id
         self.filename = filename
@@ -958,7 +1168,16 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         self.maskUsed = maskUsed
         self.strength = strength
         self.rewrittenPrompt = rewrittenPrompt
+        self.mediaType = mediaType
+        self.posterFilename = posterFilename
+        self.posterURL = posterURL
+        self.numFrames = numFrames
+        self.fps = fps
+        self.durationSeconds = durationSeconds
+        self.hasAudio = hasAudio
+        self.audioSampleRate = audioSampleRate
         self.localFilePath = localFilePath
+        self.localPosterPath = localPosterPath
     }
 
     init(from decoder: Decoder) throws {
@@ -979,7 +1198,21 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         self.maskUsed = try c.decodeIfPresent(Bool.self, forKey: .maskUsed)
         self.strength = try c.decodeIfPresent(Double.self, forKey: .strength)
         self.rewrittenPrompt = try c.decodeIfPresent(String.self, forKey: .rewrittenPrompt)
+        self.mediaType = try c.decodeIfPresent(String.self, forKey: .mediaType)
+        self.posterFilename = try c.decodeIfPresent(String.self, forKey: .posterFilename)
+        self.posterURL = try c.decodeIfPresent(String.self, forKey: .posterURL)
+        self.numFrames = try c.decodeIfPresent(Int.self, forKey: .numFrames)
+        self.fps = try c.decodeIfPresent(Int.self, forKey: .fps)
+        self.durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds)
+        self.hasAudio = try c.decodeIfPresent(Bool.self, forKey: .hasAudio)
+        self.audioSampleRate = try c.decodeIfPresent(Int.self, forKey: .audioSampleRate)
         self.localFilePath = nil
+        self.localPosterPath = nil
+    }
+
+    var isVideo: Bool {
+        if let mt = mediaType?.lowercased(), mt == "video" { return true }
+        return filename.lowercased().hasSuffix(".mp4")
     }
 
     var isEditResult: Bool {
@@ -991,6 +1224,7 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
         switch modelID {
         case "z-image-turbo": return "Z-Image-Turbo"
         case "qwen-image-2.1-turbo": return "Qwen-Image-2.1"
+        case "minimax-h3-turbo": return "MiniMax-H3"
         case "flux1-schnell-turbo": return "FLUX.1-schnell"
         default: return modelID
         }
@@ -1021,6 +1255,28 @@ struct GenerateRequestBody: Encodable, Sendable {
         case modelID = "model_id"
         case presetID = "preset_id"
         case width, height, seed
+    }
+}
+
+struct GenerateVideoRequestBody: Encodable, Sendable {
+    let prompt: String
+    let audioPrompt: String?
+    let modelID: String
+    let presetID: String
+    let width: Int
+    let height: Int
+    let numFrames: Int
+    let fps: Int
+    let seed: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case prompt
+        case audioPrompt = "audio_prompt"
+        case modelID = "model_id"
+        case presetID = "preset_id"
+        case width, height
+        case numFrames = "num_frames"
+        case fps, seed
     }
 }
 
@@ -1197,6 +1453,20 @@ enum LocalRepoDiscovery {
             cacheSubdir = "models/Qwen-Image-2.1-Turbo-ane-int8"
         case "z-image-turbo":
             cacheSubdir = "models/z-image-turbo-ane-int8"
+        case "minimax-h3-turbo":
+            let h3Root = repoRoot.appendingPathComponent("models/MiniMax-H3-int8")
+            if let subdirs = try? fm.contentsOfDirectory(at: h3Root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+                for sub in subdirs where sub.lastPathComponent.hasPrefix("MiniMax-H3-ane-int8") {
+                    let f0 = sub.appendingPathComponent("ffn_00.mlmodelc")
+                    if fm.fileExists(atPath: f0.path) {
+                        if fm.fileExists(atPath: f0.appendingPathComponent("model.mil").path) {
+                            return .mil
+                        }
+                        return .nnv7
+                    }
+                }
+            }
+            return .notCompiled
         case "flux1-schnell-turbo":
             return .gpuOnly
         default:
@@ -1351,8 +1621,51 @@ enum LocalRepoDiscovery {
             repoRoot: repoRoot,
             customModelsDir: customModelsDir
         )
+        let h3Loc = resolveModelLocation(
+            localDir: "MiniMax-H3-int8",
+            hfRepo: "Comfy-Org/MiniMax-H3",
+            repoRoot: repoRoot,
+            customModelsDir: customModelsDir
+        )
+        let h3Ready: Bool = {
+            guard let p = h3Loc.path else { return false }
+            let base = URL(fileURLWithPath: p)
+            let fm = FileManager.default
+            return fm.fileExists(atPath: base.appendingPathComponent("diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors").path)
+        }()
 
         return [
+            ModelRecord(
+                id: "minimax-h3-turbo",
+                name: "MiniMax-H3 Turbo",
+                tagline: "33.1B Cinema Audio-Video DiT — 960x544 24fps video + 32 kHz stereo audio with Sol-H3-VAE.",
+                hfRepo: "Comfy-Org/MiniMax-H3",
+                parameters: "33.1B AV DiT + Qwen3-VL-32B",
+                downloaded: h3Ready,
+                modelSource: h3Ready ? h3Loc.source : "missing",
+                modelPath: h3Ready ? h3Loc.path : nil,
+                active: activeModelID == "minimax-h3-turbo",
+                defaultWidth: 960,
+                defaultHeight: 544,
+                supportedSizes: [
+                    ModelSizeSpec(width: 832, height: 480),
+                    ModelSizeSpec(width: 960, height: 544),
+                    ModelSizeSpec(width: 1280, height: 704)
+                ],
+                defaultPreset: "fast",
+                presets: [
+                    QualityPresetSpec(id: "fast", label: "Turbo 4-Step", description: "Official 4step v1.3 + Sol-H3-VAE (100% Full Attn)", computeSteps: [0, 1, 2, 3], totalSteps: 4),
+                    QualityPresetSpec(id: "exact", label: "Authentic 8-Step", description: "Official 8step v1.2 + Sol-H3-VAE (100% Full Attn)", computeSteps: [0, 1, 2, 3, 4, 5, 6, 7], totalSteps: 8)
+                ],
+                optimizations: [
+                    "True Concurrent GPU+ANE QKV & SwiGLU (Dual-ANE 32c/64c on Ultra/M6)",
+                    "Bit-exact Fast-Q8 dequantize+BF16 GEMM (Metal 4 GPU-NAX on M5/M6)",
+                    "Zero-swap 50L NVMe FlashQwen3-VL-32B + 24L Sol-H3-VAE + 32 kHz BigVGAN"
+                ],
+                capabilities: ["txt2vid", "audio_video"],
+                modality: "video",
+                aneCacheStatus: detectANECacheStatus(for: "minimax-h3-turbo", repoRoot: repoRoot)
+            ),
             ModelRecord(
                 id: "z-image-turbo",
                 name: "Z-Image-Turbo",
@@ -1457,9 +1770,15 @@ enum LocalRepoDiscovery {
                   var item = try? decoder.decode(GalleryItem.self, from: data) else {
                 continue
             }
-            let imageURL = outputsDir.appendingPathComponent(item.filename)
-            if fm.fileExists(atPath: imageURL.path) {
-                item.localFilePath = imageURL.path
+            let mediaURL = outputsDir.appendingPathComponent(item.filename)
+            if fm.fileExists(atPath: mediaURL.path) {
+                item.localFilePath = mediaURL.path
+                if let pf = item.posterFilename {
+                    let pURL = outputsDir.appendingPathComponent(pf)
+                    if fm.fileExists(atPath: pURL.path) {
+                        item.localPosterPath = pURL.path
+                    }
+                }
                 results.append(item)
             }
         }

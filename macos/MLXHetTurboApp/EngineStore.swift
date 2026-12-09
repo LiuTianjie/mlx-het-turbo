@@ -39,6 +39,7 @@ final class EngineStore: ObservableObject {
     @Published var logicalCPUCount: Int = 0
     @Published var detectedChip: DetectedChipInfo?
     @Published var calibratedProfile: CalibratedChipProfile?
+    @Published var videoPolicy: VideoHetPolicyDTO?
 
     // Server Connection, Engine & Built-In Model Downloader State
     @Published var serverURL: URL = URL(string: "http://127.0.0.1:8088")!
@@ -57,9 +58,14 @@ final class EngineStore: ObservableObject {
     @Published var studioMode: StudioMode = .create
     @Published var promptText: String = ""
     @Published var editPromptText: String = ""
+    @Published var videoPromptText: String = ""
+    @Published var videoAudioPromptText: String = ""
     @Published var selectedModelID: String = "qwen-image-2.1-turbo"
     @Published var selectedSize: Int = 768
     @Published var selectedPresetID: String = "balanced"
+    @Published var selectedVideoSize: ModelSizeSpec = ModelSizeSpec(width: 960, height: 544)
+    @Published var selectedVideoFrames: Int = 73
+    @Published var selectedVideoPresetID: String = "fast"
     @Published var seedText: String = ""
     @Published var isGenerating: Bool = false
 
@@ -129,6 +135,13 @@ final class EngineStore: ObservableObject {
         return URLSession(configuration: cfg)
     }()
 
+    private let longVideoSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 1800.0
+        cfg.timeoutIntervalForResource = 1800.0
+        return URLSession(configuration: cfg)
+    }()
+
     init(autoStartPolling: Bool = true) {
         self.imageCache.countLimit = 100
 
@@ -175,7 +188,7 @@ final class EngineStore: ObservableObject {
         if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
             return ver
         }
-        return "0.4.0"
+        return "0.5.0"
     }
 
     func L(_ zh: String, _ en: String) -> String {
@@ -203,6 +216,13 @@ final class EngineStore: ObservableObject {
             memoryGB: memory.totalGB > 0 ? memory.totalGB : 36.0,
             calibrated: calibratedProfile
         )
+    }
+
+    var effectiveVideoPolicy: VideoHetPolicyDTO {
+        if let videoPolicy {
+            return videoPolicy
+        }
+        return VideoHetPolicyDTO.synthesize(for: effectiveChip)
     }
 
     var activeModelRecord: ModelRecord? {
@@ -337,7 +357,11 @@ final class EngineStore: ObservableObject {
     }
 
     var activeStudioPromptText: String {
-        studioMode == .edit ? editPromptText : promptText
+        switch studioMode {
+        case .create: return promptText
+        case .edit: return editPromptText
+        case .video: return videoPromptText
+        }
     }
 
     var canTriggerPrimaryStudioAction: Bool {
@@ -508,6 +532,9 @@ final class EngineStore: ObservableObject {
             if let cal = resp.calibrated {
                 self.calibratedProfile = cal
             }
+            if let vp = resp.videoPolicy {
+                self.videoPolicy = vp
+            }
         } catch {
             // Keep local profile fallback
         }
@@ -523,6 +550,12 @@ final class EngineStore: ObservableObject {
                     let candidate = repoRoot.appendingPathComponent("outputs").appendingPathComponent(item.filename)
                     if fm.fileExists(atPath: candidate.path) {
                         copy.localFilePath = candidate.path
+                    }
+                    if let pf = item.posterFilename {
+                        let pCand = repoRoot.appendingPathComponent("outputs").appendingPathComponent(pf)
+                        if fm.fileExists(atPath: pCand.path) {
+                            copy.localPosterPath = pCand.path
+                        }
                     }
                 }
                 return copy
@@ -1077,10 +1110,75 @@ final class EngineStore: ObservableObject {
     // MARK: - Studio Annotation & Image Editing Actions
 
     func performPrimaryStudioAction() {
-        if studioMode == .edit {
-            runEditImage()
-        } else {
+        switch studioMode {
+        case .create:
             generateImage()
+        case .edit:
+            runEditImage()
+        case .video:
+            generateVideo()
+        }
+    }
+
+    func generateVideo() {
+        let trimmed = videoPromptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isGenerating else { return }
+
+        if !isServerOnline {
+            showNotice(L("推理服务未启动，请先启动本地引擎", "Engine offline — start the local engine first"), isError: true)
+            return
+        }
+
+        let parsedSeed: Int? = {
+            let s = seedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !s.isEmpty, let val = Int(s), val >= 0 else { return nil }
+            return val
+        }()
+        let trimmedAudio = videoAudioPromptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reqBody = GenerateVideoRequestBody(
+            prompt: trimmed,
+            audioPrompt: trimmedAudio.isEmpty ? nil : trimmedAudio,
+            modelID: "minimax-h3-turbo",
+            presetID: selectedVideoPresetID,
+            width: selectedVideoSize.width,
+            height: selectedVideoSize.height,
+            numFrames: selectedVideoFrames,
+            fps: 24,
+            seed: parsedSeed
+        )
+
+        isGenerating = true
+        showNotice(L("开始生成 MiniMax-H3 音画视频（全程 100% Full Attention）…", "Generating MiniMax-H3 audio-video clip (100% Full Attention)..."), isError: false)
+        Task {
+            defer { self.isGenerating = false }
+            do {
+                var item: GalleryItem = try await postJSON("/api/generate/video", body: reqBody, session: longVideoSession)
+                if let repoRoot {
+                    let outDir = repoRoot.appendingPathComponent("outputs")
+                    let mp4Cand = outDir.appendingPathComponent(item.filename)
+                    if FileManager.default.fileExists(atPath: mp4Cand.path) {
+                        item.localFilePath = mp4Cand.path
+                    }
+                    if let pf = item.posterFilename {
+                        let pCand = outDir.appendingPathComponent(pf)
+                        if FileManager.default.fileExists(atPath: pCand.path) {
+                            item.localPosterPath = pCand.path
+                        }
+                    }
+                }
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                    self.activeStudioItem = item
+                    self.seedText = String(item.seed)
+                    self.galleryItems.removeAll(where: { $0.id == item.id })
+                    self.galleryItems.insert(item, at: 0)
+                    self.selectedGalleryItemID = item.id
+                }
+                let sec = String(format: "%.1fs", item.telemetry.totalSeconds)
+                showNotice(L("音画视频生成完成 · \(sec)", "Audio-Video complete in \(sec)"), isError: false)
+                await pollOnce(forceAll: true)
+            } catch {
+                showNotice(L("视频生成失败：\(error.localizedDescription)", "Video generation failed: \(error.localizedDescription)"), isError: true)
+            }
         }
     }
 
@@ -1091,8 +1189,29 @@ final class EngineStore: ObservableObject {
         }
         if mode == .edit {
             ensureEditCapableModelSelected()
-            if editSourceImage == nil, let active = activeStudioItem {
+            if editSourceImage == nil, let active = activeStudioItem, !active.isVideo {
                 loadGalleryItemAsEditSource(active, clearPrompt: false)
+            }
+        } else if mode == .video {
+            selectedModelID = "minimax-h3-turbo"
+            if let latestVid = galleryItems.first(where: { $0.isVideo }) {
+                activeStudioItem = latestVid
+                if videoPromptText.isEmpty {
+                    videoPromptText = latestVid.prompt
+                }
+            }
+        } else {
+            if selectedModelID == "minimax-h3-turbo" {
+                if let imgModel = models.first(where: { !$0.isVideoModel && $0.downloaded })
+                    ?? models.first(where: { !$0.isVideoModel }) {
+                    selectedModelID = imgModel.id
+                } else {
+                    selectedModelID = "qwen-image-2.1-turbo"
+                }
+            }
+            if let active = activeStudioItem, active.isVideo,
+               let latestImg = galleryItems.first(where: { !$0.isVideo }) {
+                activeStudioItem = latestImg
             }
         }
     }
@@ -1589,10 +1708,22 @@ final class EngineStore: ObservableObject {
 
     func reuseInStudio(_ item: GalleryItem) {
         withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-            promptText = item.prompt
-            selectedModelID = item.modelID
-            selectedSize = snapSupportedSize(item.width)
-            selectedPresetID = normalizedPreset(item.presetID)
+            if item.isVideo {
+                studioMode = .video
+                videoPromptText = item.prompt
+                selectedModelID = "minimax-h3-turbo"
+                selectedVideoSize = ModelSizeSpec(width: item.width, height: item.height)
+                if let nf = item.numFrames {
+                    selectedVideoFrames = nf
+                }
+                selectedVideoPresetID = (item.presetID == "exact") ? "exact" : "fast"
+            } else {
+                studioMode = .create
+                promptText = item.prompt
+                selectedModelID = item.modelID
+                selectedSize = snapSupportedSize(item.width)
+                selectedPresetID = normalizedPreset(item.presetID)
+            }
             seedText = String(item.seed)
             activeStudioItem = item
             selectedWorkspace = .studio
@@ -1651,14 +1782,20 @@ final class EngineStore: ObservableObject {
             imageCache.removeObject(forKey: item.id as NSString)
             var fileURLs: [URL] = []
             if let localPath = item.localFilePath {
-                let pngURL = URL(fileURLWithPath: localPath)
-                fileURLs.append(pngURL)
-                let jsonURL = pngURL.deletingLastPathComponent().appendingPathComponent("\(item.id).json")
+                let mediaURL = URL(fileURLWithPath: localPath)
+                fileURLs.append(mediaURL)
+                let jsonURL = mediaURL.deletingLastPathComponent().appendingPathComponent("\(item.id).json")
                 fileURLs.append(jsonURL)
+                if let pf = item.posterFilename {
+                    fileURLs.append(mediaURL.deletingLastPathComponent().appendingPathComponent(pf))
+                }
             } else if let repoRoot {
                 let outDir = repoRoot.appendingPathComponent("outputs")
                 fileURLs.append(outDir.appendingPathComponent(item.filename))
                 fileURLs.append(outDir.appendingPathComponent("\(item.id).json"))
+                if let pf = item.posterFilename {
+                    fileURLs.append(outDir.appendingPathComponent(pf))
+                }
             }
 
             for url in fileURLs where fm.fileExists(atPath: url.path) {
@@ -1704,10 +1841,44 @@ final class EngineStore: ObservableObject {
         }
     }
 
+    func videoFileURL(for item: GalleryItem) -> URL? {
+        guard item.isVideo else { return nil }
+        let fm = FileManager.default
+        if let path = item.localFilePath, fm.fileExists(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        if let repoRoot {
+            let cand = repoRoot.appendingPathComponent("outputs").appendingPathComponent(item.filename)
+            if fm.fileExists(atPath: cand.path) {
+                return cand
+            }
+        }
+        return URL(string: item.url, relativeTo: serverURL)?.absoluteURL
+    }
+
     func loadImage(for item: GalleryItem) -> NSImage? {
         let key = item.id as NSString
         if let cached = imageCache.object(forKey: key) {
             return cached
+        }
+        if item.isVideo {
+            if let pPath = item.localPosterPath, let img = NSImage(contentsOfFile: pPath) {
+                imageCache.setObject(img, forKey: key)
+                return img
+            }
+            if let repoRoot, let pf = item.posterFilename {
+                let pURL = repoRoot.appendingPathComponent("outputs").appendingPathComponent(pf)
+                if let img = NSImage(contentsOfFile: pURL.path) {
+                    imageCache.setObject(img, forKey: key)
+                    return img
+                }
+            }
+            if let vidURL = videoFileURL(for: item), vidURL.isFileURL,
+               let frame0 = VideoPosterExtractor.extractFirstFrame(from: vidURL) {
+                imageCache.setObject(frame0, forKey: key)
+                return frame0
+            }
+            return nil
         }
         if let path = item.localFilePath, let img = NSImage(contentsOfFile: path) {
             imageCache.setObject(img, forKey: key)
@@ -1745,6 +1916,25 @@ final class EngineStore: ObservableObject {
     }
 
     func saveArtwork(_ item: GalleryItem) {
+        if item.isVideo {
+            guard let srcURL = videoFileURL(for: item), srcURL.isFileURL else {
+                showNotice(L("视频文件不可用", "Video file unavailable"), isError: true)
+                return
+            }
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.mpeg4Movie]
+            panel.nameFieldStringValue = item.filename
+            panel.canCreateDirectories = true
+            guard panel.runModal() == .OK, let dest = panel.url else { return }
+            try? FileManager.default.removeItem(at: dest)
+            do {
+                try FileManager.default.copyItem(at: srcURL, to: dest)
+                showNotice(L("已导出 \(dest.lastPathComponent)", "Saved \(dest.lastPathComponent)"), isError: false)
+            } catch {
+                showNotice(L("导出失败：\(error.localizedDescription)", "Failed to save MP4: \(error.localizedDescription)"), isError: true)
+            }
+            return
+        }
         guard let img = loadImage(for: item) else {
             showNotice(L("图像数据不可用", "Image data unavailable"), isError: true)
             return

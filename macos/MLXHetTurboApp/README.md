@@ -1,8 +1,8 @@
 # MLX Het Turbo — Native macOS Desktop App
 
-A full-window, zero-dependency SwiftUI desktop studio and Apple Silicon telemetry instrument for `mlx-het-turbo` v0.4.0.
+A full-window, zero-dependency SwiftUI desktop studio and Apple Silicon telemetry instrument for `mlx-het-turbo` v0.5.0 — covering Image Generation, Mask-Guided Editing, and Cinema Audio-Video (`MiniMax-H3 33.1B`).
 
-Built directly against macOS 14+ SDK (`SwiftUI`, `AppKit`, `Darwin` Mach VM, `CoreGraphics`) via `swiftc -swift-version 6 -warnings-as-errors` — no Xcode project or external Swift packages required.
+Built directly against macOS 14+ SDK (`SwiftUI`, `AppKit`, `AVKit`, `AVFoundation`, `Darwin` Mach VM, `CoreGraphics`) via `swiftc -swift-version 6 -warnings-as-errors` — no Xcode project or external Swift packages required.
 
 ## Workspaces
 
@@ -38,7 +38,9 @@ bash macos/MLXHetTurboApp/build.sh --clean
 
 - `SystemTelemetry.swift` — Pure Darwin Mach `host_statistics64` + `host_page_size` + `sysctlbyname` reader (zero subprocess spawns).
 - `Models.swift` — Backend API contracts plus offline discovery of `~/.cache/mlx-het-turbo/chip_profile.json`, `models/*`, and `outputs/*.json`.
-- `EngineStore.swift` — `@MainActor` state store managing HTTP polling against `127.0.0.1:8088`, engine process startup/shutdown, caching, and Studio/Gallery actions.
+- `VideoPlayerView.swift` — Native `AVKit` cinema audio-video player with `32 kHz` playback and frame-0 poster extraction (`AVAssetImageGenerator`).
+- `EditAnnotationView.swift` — Interactive brush, bounding-box, eraser, and smart auto-mask canvas.
+- `EngineStore.swift` — `@MainActor` state store managing HTTP polling against `127.0.0.1:8088`, engine process startup/shutdown, caching, and Image / Edit / Video Studio & Gallery actions.
 - `Views.swift` — Adaptive Light (Warm Alabaster) & Dark (Obsidian Graphite) design system and all four workspaces inside `NavigationSplitView` + `.windowToolbarStyle(.unified)`.
 - `AppMain.swift` — `@main` launcher with native macOS menu commands, `--self-test`, and `--export-previews`.
 - `make_icon.swift` — CoreGraphics vector icon generator compiled into `AppIcon.icns` via `iconutil`.

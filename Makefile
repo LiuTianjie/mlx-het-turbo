@@ -1,4 +1,4 @@
-.PHONY: install doctor calibrate app app-notarize serve serve-qwen serve-zimage stop menubar export-ane export-ane-qwen export-ane-zimage bench bench-summary bench-ablation bench-ane bench-prefill test clean
+.PHONY: install doctor calibrate app app-notarize serve serve-qwen serve-zimage serve-minimax stop menubar export-ane export-ane-qwen export-ane-zimage bench bench-summary bench-ablation bench-ane bench-prefill test clean
 
 VENV := .venv/bin
 MODEL ?= z-image-turbo
@@ -34,6 +34,9 @@ serve-qwen:
 
 serve-zimage:
 	$(VENV)/mlx-het-turbo serve --host 127.0.0.1 --port 8088 --model z-image-turbo
+
+serve-minimax:
+	$(VENV)/mlx-het-turbo serve --host 127.0.0.1 --port 8088 --model minimax-h3-turbo
 
 stop:
 	$(VENV)/mlx-het-turbo stop --host 127.0.0.1 --port 8088

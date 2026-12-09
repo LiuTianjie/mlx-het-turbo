@@ -1348,7 +1348,7 @@ struct StudioView: View {
                 itemPaddingH: 10
             )
 
-            if store.studioMode == .create, let item = store.activeStudioItem {
+            if (store.studioMode == .create || store.studioMode == .video), let item = store.activeStudioItem {
                 Rectangle()
                     .fill(theme.hairline)
                     .frame(width: 1, height: 15)
@@ -1365,6 +1365,16 @@ struct StudioView: View {
                         .font(.system(size: 11.5, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(theme.inkSecondary)
+
+                    if item.isVideo, let dur = item.durationSeconds, dur > 0 {
+                        Text("·")
+                            .foregroundStyle(theme.inkTertiary)
+
+                        Text(String(format: "%.1fs%@", dur, (item.hasAudio ?? false) ? " · 32kHz" : ""))
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.sage)
+                    }
 
                     if item.telemetry.totalSeconds > 0 {
                         Text("·")
@@ -1437,7 +1447,7 @@ struct StudioView: View {
             Spacer()
 
             HStack(spacing: 4) {
-                if store.studioMode == .create, let item = store.activeStudioItem {
+                if store.studioMode == .create, let item = store.activeStudioItem, !item.isVideo {
                     AtelierIconButton(
                         symbol: "paintbrush.pointed",
                         tooltip: store.L("标注编辑此图 (⌘E)", "Annotate & Edit (⌘E)"),
@@ -1447,7 +1457,7 @@ struct StudioView: View {
                     }
                 }
 
-                if store.studioMode == .create {
+                if store.studioMode == .create, !(store.activeStudioItem?.isVideo ?? false) {
                     AtelierIconButton(
                         symbol: store.canvasZoomActual
                             ? "arrow.down.right.and.arrow.up.left"
@@ -1465,20 +1475,24 @@ struct StudioView: View {
                     }
                 }
 
-                AtelierIconButton(
-                    symbol: "doc.on.doc",
-                    tooltip: store.L("复制图像", "Copy Image"),
-                    theme: theme,
-                    disabled: store.activeStudioItem == nil
-                ) {
-                    if let item = store.activeStudioItem {
-                        store.copyArtwork(item)
+                if !(store.activeStudioItem?.isVideo ?? false) {
+                    AtelierIconButton(
+                        symbol: "doc.on.doc",
+                        tooltip: store.L("复制图像", "Copy Image"),
+                        theme: theme,
+                        disabled: store.activeStudioItem == nil
+                    ) {
+                        if let item = store.activeStudioItem {
+                            store.copyArtwork(item)
+                        }
                     }
                 }
 
                 AtelierIconButton(
                     symbol: "square.and.arrow.down",
-                    tooltip: store.L("导出 PNG…", "Export PNG..."),
+                    tooltip: (store.activeStudioItem?.isVideo ?? false)
+                        ? store.L("导出 MP4…", "Export MP4...")
+                        : store.L("导出 PNG…", "Export PNG..."),
                     theme: theme,
                     disabled: store.activeStudioItem == nil
                 ) {
@@ -1525,7 +1539,24 @@ struct StudioView: View {
                 editStageCanvas(geo: geo)
             } else {
                 ZStack {
-                    if let item = store.activeStudioItem, let nsImage = store.loadImage(for: item) {
+                    if let item = store.activeStudioItem, item.isVideo {
+                        let maxW = max(240, geo.size.width - 64)
+                        let maxH = max(180, geo.size.height - 28)
+                        let aspect = CGFloat(max(item.width, 1)) / CGFloat(max(item.height, 1))
+                        let fitted = fittedSize(maxWidth: maxW, maxHeight: maxH, aspect: aspect)
+
+                        AtelierVideoPlayerView(
+                            videoURL: store.videoFileURL(for: item),
+                            posterImage: store.loadImage(for: item),
+                            durationSeconds: item.durationSeconds ?? 3.0,
+                            hasAudio: item.hasAudio ?? true,
+                            width: fitted.width,
+                            height: fitted.height,
+                            theme: theme
+                        )
+                        .id(item.id)
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                    } else if let item = store.activeStudioItem, let nsImage = store.loadImage(for: item) {
                         let maxW = max(180, geo.size.width - 64)
                         let maxH = max(180, geo.size.height - 28)
                         let aspect = CGFloat(max(item.width, 1)) / CGFloat(max(item.height, 1))
@@ -1715,17 +1746,25 @@ struct StudioView: View {
                 Circle()
                     .fill(theme.bezelTray)
                     .frame(width: 56, height: 56)
-                Image(systemName: "camera.aperture")
+                Image(systemName: store.studioMode == .video ? "film" : "camera.aperture")
                     .font(.system(size: 24, weight: .light))
-                    .foregroundStyle(theme.inkSecondary)
+                    .foregroundStyle(store.studioMode == .video ? theme.terracotta : theme.inkSecondary)
             }
 
-            Text(store.L("输入灵感，开始创作", "Ready to Create"))
+            Text(
+                store.studioMode == .video
+                    ? store.L("输入电影镜头，合成音画视频", "Ready for Cinema Audio-Video")
+                    : store.L("输入灵感，开始创作", "Ready to Create")
+            )
                 .font(.system(size: 16, weight: .semibold))
                 .tracking(-0.2)
                 .foregroundStyle(theme.inkPrimary)
 
-            Text(store.L("支持中英双语画面描述，使用本机 Apple Silicon 异构引擎实时渲染。", "Describe your scene in Chinese or English to synthesize locally on Apple Silicon."))
+            Text(
+                store.studioMode == .video
+                    ? store.L("MiniMax-H3 33.1B 原生同步生成 24fps 电影视频与 32 kHz 立体声音景，Sol-H3-VAE 无缝解码。", "MiniMax-H3 33.1B synthesizes 24fps cinema video + 32 kHz stereo soundscape locally via Sol-H3-VAE.")
+                    : store.L("支持中英双语画面描述，使用本机 Apple Silicon 异构引擎实时渲染。", "Describe your scene in Chinese or English to synthesize locally on Apple Silicon.")
+            )
                 .font(.system(size: 12.5))
                 .foregroundStyle(theme.inkSecondary)
                 .multilineTextAlignment(.center)
@@ -1756,14 +1795,23 @@ struct StudioView: View {
             VStack(alignment: .leading, spacing: 11) {
                 if store.studioMode == .edit {
                     editComposerContextStrip
+                } else if store.studioMode == .video {
+                    videoComposerContextStrip
                 }
 
                 Group {
                     if isSnapshotRendering {
-                        let textVal = store.studioMode == .edit ? store.editPromptText : store.promptText
-                        let placeholder = store.studioMode == .edit
-                            ? store.L("用自然语言描述修改内容（例如：把光影改成暖金黄昏，或把标注区域换成黑色皮夹克）…", "Describe your edit in natural language (e.g., golden hour sunset, or replace masked region with a leather jacket)...")
-                            : store.L("描述画面主体、光影氛围、镜头焦段或文字排版…", "Describe subject, lighting, lens, materials, or typography...")
+                        let textVal = store.activeStudioPromptText
+                        let placeholder: String = {
+                            switch store.studioMode {
+                            case .edit:
+                                return store.L("用自然语言描述修改内容（例如：把光影改成暖金黄昏，或把标注区域换成黑色皮夹克）…", "Describe your edit in natural language (e.g., golden hour sunset, or replace masked region with a leather jacket)...")
+                            case .video:
+                                return store.L("描述电影景别、运镜、主体动作、35mm 光影与雨雾氛围…", "Describe camera tracking, subject motion, 35mm lighting, and atmosphere...")
+                            case .create:
+                                return store.L("描述画面主体、光影氛围、镜头焦段或文字排版…", "Describe subject, lighting, lens, materials, or typography...")
+                            }
+                        }()
                         Text(textVal.isEmpty ? placeholder : textVal)
                             .font(.system(size: 13.5))
                             .lineSpacing(3.5)
@@ -1774,6 +1822,18 @@ struct StudioView: View {
                         TextField(
                             store.L("用自然语言描述修改内容（例如：把光影改成暖金黄昏，或把标注区域换成黑色皮夹克）…", "Describe your edit in natural language (e.g., golden hour sunset, or replace masked region with a leather jacket)..."),
                             text: $store.editPromptText,
+                            axis: .vertical
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13.5))
+                        .lineSpacing(3.5)
+                        .lineLimit(2...5)
+                        .foregroundStyle(theme.inkPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 42, alignment: .topLeading)
+                    } else if store.studioMode == .video {
+                        TextField(
+                            store.L("描述电影景别、运镜、主体动作、35mm 光影与雨雾氛围…", "Describe camera tracking, subject motion, 35mm lighting, and atmosphere..."),
+                            text: $store.videoPromptText,
                             axis: .vertical
                         )
                         .textFieldStyle(.plain)
@@ -1798,15 +1858,40 @@ struct StudioView: View {
                 }
                 .padding(.horizontal, 4)
 
+                if store.studioMode == .video && !isSnapshotRendering {
+                    HStack(spacing: 7) {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(theme.sage)
+                        TextField(
+                            store.L("环境音与音效描述（可选 · 32 kHz 立体声同步合成，例：细雨打在塑料伞面、脚步踏过水洼）", "Optional soundscape / foley (32 kHz stereo sync, e.g., soft rain on vinyl umbrella, footsteps in puddles)"),
+                            text: $store.videoAudioPromptText
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.inkSecondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(theme.well.opacity(0.75))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
-                        if store.studioMode == .edit {
-                            editModelBadgeControl
+                        if store.studioMode == .video {
+                            videoSizePickerControl
+                            videoDurationPickerControl
+                            videoPresetPickerControl
                         } else {
-                            modelPickerControl
+                            if store.studioMode == .edit {
+                                editModelBadgeControl
+                            } else {
+                                modelPickerControl
+                            }
+                            sizePickerControl
+                            presetPickerControl
                         }
-                        sizePickerControl
-                        presetPickerControl
                         seedPillControl
                         Spacer(minLength: 6)
                         generateCTAButton
@@ -1814,16 +1899,25 @@ struct StudioView: View {
 
                     VStack(spacing: 8) {
                         HStack(spacing: 8) {
-                            if store.studioMode == .edit {
-                                editModelBadgeControl
+                            if store.studioMode == .video {
+                                videoSizePickerControl
+                                videoDurationPickerControl
                             } else {
-                                modelPickerControl
+                                if store.studioMode == .edit {
+                                    editModelBadgeControl
+                                } else {
+                                    modelPickerControl
+                                }
+                                sizePickerControl
                             }
-                            sizePickerControl
                             Spacer()
                         }
                         HStack(spacing: 8) {
-                            presetPickerControl
+                            if store.studioMode == .video {
+                                videoPresetPickerControl
+                            } else {
+                                presetPickerControl
+                            }
                             seedPillControl
                             Spacer()
                             generateCTAButton
@@ -2100,6 +2194,69 @@ struct StudioView: View {
         .padding(.horizontal, 4)
     }
 
+    private var videoComposerContextStrip: some View {
+        let pol = store.effectiveVideoPolicy
+        return HStack(spacing: 8) {
+            HStack(spacing: 5) {
+                Circle().fill(theme.sage).frame(width: 6, height: 6)
+                Text("MiniMax-H3 · 33.1B AV")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(theme.inkPrimary)
+            }
+            Text("·")
+                .foregroundStyle(theme.inkTertiary)
+            Text(pol.executionMode)
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(theme.inkSecondary)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Text("Sol-H3-VAE · 32 kHz")
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(theme.sage)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var videoSizePickerControl: some View {
+        SlidingSegmentedControl(
+            items: [
+                .init(value: ModelSizeSpec(width: 832, height: 480), title: "480p"),
+                .init(value: ModelSizeSpec(width: 960, height: 544), title: "544p"),
+                .init(value: ModelSizeSpec(width: 1280, height: 704), title: "704p")
+            ],
+            selection: $store.selectedVideoSize,
+            theme: theme,
+            monospaced: true,
+            itemPaddingH: 8.5
+        )
+    }
+
+    private var videoDurationPickerControl: some View {
+        SlidingSegmentedControl(
+            items: [
+                .init(value: 56, title: "2.3s"),
+                .init(value: 73, title: "3.0s"),
+                .init(value: 124, title: "5.2s")
+            ],
+            selection: $store.selectedVideoFrames,
+            theme: theme,
+            monospaced: true,
+            itemPaddingH: 8.5
+        )
+    }
+
+    private var videoPresetPickerControl: some View {
+        SlidingSegmentedControl(
+            items: [
+                .init(value: "fast", title: store.L("4步极速", "4-Step")),
+                .init(value: "exact", title: store.L("8步原味", "8-Step"))
+            ],
+            selection: $store.selectedVideoPresetID,
+            theme: theme,
+            itemPaddingH: 8.5
+        )
+    }
+
     private var editModelBadgeControl: some View {
         HStack(spacing: 6) {
             Circle()
@@ -2139,12 +2296,18 @@ struct StudioView: View {
             if store.studioMode == .edit {
                 return store.hasActiveMask ? store.L("局部重绘", "Inpaint") : store.L("编辑生成", "Edit")
             }
+            if store.studioMode == .video {
+                return store.L("生成视频", "Render")
+            }
             return store.L("生成", "Generate")
         }()
 
         let idleSymbol: String = {
             if store.studioMode == .edit {
                 return store.hasActiveMask ? "paintbrush.pointed.fill" : "wand.and.stars"
+            }
+            if store.studioMode == .video {
+                return "film.stack"
             }
             return "sparkles"
         }()
@@ -2753,6 +2916,7 @@ struct GalleryView: View {
         SlidingSegmentedControl(
             items: [
                 .init(value: "all", title: store.L("全部", "All")),
+                .init(value: "minimax-h3-turbo", title: "MiniMax-H3"),
                 .init(value: "qwen-image-2.1-turbo", title: "Qwen 2.1"),
                 .init(value: "z-image-turbo", title: "Z-Image"),
                 .init(value: "flux1-schnell-turbo", title: "FLUX.1")
@@ -2887,7 +3051,17 @@ struct GalleryView: View {
 
             SnapshotSafeScrollContainer {
                 VStack(alignment: .leading, spacing: 18) {
-                    if let img = store.loadImage(for: item) {
+                    if item.isVideo {
+                        AtelierVideoPlayerView(
+                            videoURL: store.videoFileURL(for: item),
+                            posterImage: store.loadImage(for: item),
+                            durationSeconds: item.durationSeconds ?? 3.0,
+                            hasAudio: item.hasAudio ?? true,
+                            width: 268,
+                            height: 152,
+                            theme: theme
+                        )
+                    } else if let img = store.loadImage(for: item) {
                         Image(nsImage: img)
                             .resizable()
                             .interpolation(.high)
@@ -2901,19 +3075,21 @@ struct GalleryView: View {
                     }
 
                     HStack(spacing: 8) {
-                        AtelierPrimaryButton(
-                            title: store.L("标注编辑", "Edit"),
-                            symbol: "paintbrush.pointed",
-                            theme: theme,
-                            fullWidth: true,
-                            height: 34
-                        ) {
-                            store.enterEditMode(with: item)
+                        if !item.isVideo {
+                            AtelierPrimaryButton(
+                                title: store.L("标注编辑", "Edit"),
+                                symbol: "paintbrush.pointed",
+                                theme: theme,
+                                fullWidth: true,
+                                height: 34
+                            ) {
+                                store.enterEditMode(with: item)
+                            }
                         }
 
                         AtelierSecondaryButton(
-                            title: store.L("复用参数", "Reuse"),
-                            symbol: "arrow.uturn.backward",
+                            title: item.isVideo ? store.L("在工作台打开", "Open in Studio") : store.L("复用参数", "Reuse"),
+                            symbol: item.isVideo ? "play.rectangle" : "arrow.uturn.backward",
                             theme: theme,
                             fullWidth: true
                         ) {
@@ -3045,9 +3221,30 @@ struct GalleryArtworkCard: View {
                                     .scaleEffect(isHovered && !isSelectionMode ? 1.025 : 1.0)
                                     .animation(.spring(response: 0.32, dampingFraction: 0.82), value: isHovered)
                             } else {
-                                Image(systemName: "photo")
+                                Image(systemName: item.isVideo ? "film" : "photo")
                                     .font(.system(size: 22, weight: .light))
                                     .foregroundStyle(theme.inkTertiary)
+                            }
+                            if item.isVideo {
+                                VStack {
+                                    HStack {
+                                        Spacer()
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "play.fill")
+                                                .font(.system(size: 8.5, weight: .bold))
+                                            Text(String(format: "%.1fs", item.durationSeconds ?? 3.0))
+                                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                                .monospacedDigit()
+                                        }
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 6.5)
+                                        .padding(.vertical, 3)
+                                        .background(Color(hex: 0x141413).opacity(0.76))
+                                        .clipShape(Capsule())
+                                        .padding(7)
+                                    }
+                                    Spacer()
+                                }
                             }
                         }
                     }
@@ -3127,15 +3324,17 @@ struct GalleryArtworkCard: View {
                 .allowsHitTesting(false)
             } else if isHovered {
                 HStack(spacing: 4) {
+                    if !item.isVideo {
+                        quickOverlayButton(
+                            symbol: "paintbrush.pointed",
+                            tooltip: language.tr("标注编辑", "Annotate & Edit"),
+                            destructive: false,
+                            action: onEdit
+                        )
+                    }
                     quickOverlayButton(
-                        symbol: "paintbrush.pointed",
-                        tooltip: language.tr("标注编辑", "Annotate & Edit"),
-                        destructive: false,
-                        action: onEdit
-                    )
-                    quickOverlayButton(
-                        symbol: "arrow.uturn.backward",
-                        tooltip: language.tr("复用参数", "Reuse in Studio"),
+                        symbol: item.isVideo ? "play.fill" : "arrow.uturn.backward",
+                        tooltip: item.isVideo ? language.tr("在工作台播放", "Play in Studio") : language.tr("复用参数", "Reuse in Studio"),
                         destructive: false,
                         action: onReuse
                     )
@@ -3194,6 +3393,7 @@ struct GalleryArtworkCard: View {
     private func shortModelName(_ id: String) -> String {
         switch id {
         case "qwen-image-2.1-turbo": return "Qwen 2.1"
+        case "minimax-h3-turbo": return "MiniMax-H3"
         case "z-image-turbo": return "Z-Image"
         case "flux1-schnell-turbo": return "FLUX.1"
         default: return id
@@ -3220,6 +3420,7 @@ struct SiliconView: View {
                 siliconHeroHeader
                 unifiedMemoryPanel
                 computePartitionPanel
+                videoComputePartitionPanel
             }
             .frame(maxWidth: DS.Space.maxDocumentWidth, alignment: .leading)
             .padding(.horizontal, DS.Space.xxl)
@@ -3427,6 +3628,76 @@ struct SiliconView: View {
                     )
                 }
             }
+        }
+    }
+
+    private var videoComputePartitionPanel: some View {
+        let pol = store.effectiveVideoPolicy
+        return AtelierPanel(theme: theme) {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(store.L("音画视频引擎自动优化策略（MiniMax-H3 33.1B）", "Cinema Video Auto-Nash Policy (MiniMax-H3 33.1B)"))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(theme.inkPrimary)
+                        Text(store.L("跨 M1–M6 Ultra 自动切换 BF16 / Fast-Q8、32/64 核 Dual-ANE 双路并发与常驻窗口。", "Automatically scales precision, Dual-ANE streams (M5 Ultra / M6+), and residency across M1–M6+ Ultra."))
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.inkSecondary)
+                    }
+                    Spacer()
+                    Text(pol.executionMode)
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(theme.sage)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(theme.sage.opacity(0.12))
+                        .clipShape(Capsule())
+                }
+
+                VStack(spacing: 14) {
+                    partitionTrack(
+                        title: store.L("视频 QKV 头切分 (21504 ch)", "Video QKV Head Shard (21504 ch)"),
+                        aneFraction: pol.qkvANEFraction
+                    )
+                    partitionTrack(
+                        title: store.L("视频 SwiGLU FFN 通道切分 (14336 ch)", "Video SwiGLU FFN Channel Shard (14336 ch)"),
+                        aneFraction: pol.ffnANEFraction
+                    )
+                }
+
+                Rectangle().fill(theme.hairline).frame(height: 1)
+
+                LazyVGrid(columns: metricGridColumns, alignment: .leading, spacing: 14) {
+                    videoPolicyTile(
+                        label: store.L("GPU 算子精度", "GPU Precision"),
+                        value: pol.useBF16GPU ? (chip.hasGPUNAX ? "NAX BF16" : "Dense BF16") : "Fast-Q8→BF16"
+                    )
+                    videoPolicyTile(
+                        label: store.L("ANE 并发拓扑", "ANE Topology"),
+                        value: pol.dualANEStream ? "\(chip.aneCores)c Dual-Stream" : "16c Single-Stream"
+                    )
+                    videoPolicyTile(
+                        label: store.L("50层 ANE 驻留", "50L ANE Window"),
+                        value: pol.aneWindowSize >= 50 ? store.L("全量常驻 (50L)", "Resident (50L)") : "Ring (w=\(pol.aneWindowSize))"
+                    )
+                    videoPolicyTile(
+                        label: store.L("文本编码器", "Qwen3-VL-32B"),
+                        value: pol.streamTextEncoderFromSSD ? store.L("NVMe 零换页流式", "NVMe Stream") : store.L("统一内存常驻", "RAM Resident")
+                    )
+                }
+            }
+        }
+    }
+
+    private func videoPolicyTile(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(theme.inkSecondary)
+            Text(value)
+                .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(theme.inkPrimary)
+                .lineLimit(1)
         }
     }
 

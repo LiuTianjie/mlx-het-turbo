@@ -21,10 +21,43 @@ from typing import Any
 TOOLS = [
     {
         "name": "list_image_models",
-        "description": "List available local Apple Silicon image generation models (Qwen-Image-2.1-Turbo, Z-Image-Turbo, FLUX.1-schnell-Turbo) and engine status.",
+        "description": "List available local Apple Silicon image & audio-video models (Qwen-Image-2.1-Turbo, MiniMax-H3-Turbo, Z-Image-Turbo, FLUX.1-schnell-Turbo) and engine status.",
         "inputSchema": {
             "type": "object",
             "properties": {},
+        },
+    },
+    {
+        "name": "generate_local_video",
+        "description": "Generate a cinema-grade synchronized video + 32 kHz stereo audio MP4 locally on Apple Silicon using MiniMax-H3-Turbo (Sol-H3-VAE + Zero-Swap GPU/ANE).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "description": "Detailed visual scene prompt (or MiniMax-H3 multimodal prompt).",
+                },
+                "audio_prompt": {
+                    "type": "string",
+                    "description": "Optional ambient soundscape / foley description synchronized at 32 kHz stereo.",
+                },
+                "model_id": {
+                    "type": "string",
+                    "enum": ["minimax-h3-turbo"],
+                    "default": "minimax-h3-turbo",
+                },
+                "preset_id": {
+                    "type": "string",
+                    "enum": ["fast", "exact"],
+                    "default": "fast",
+                    "description": "fast = 4-step v1.3 (~5.8m on M3 Max); exact = 8-step v1.2 (~10.7m).",
+                },
+                "width": {"type": "integer", "default": 960},
+                "height": {"type": "integer", "default": 544},
+                "num_frames": {"type": "integer", "default": 73, "description": "Snapped to 17*n+5 (56=2.3s, 73=3.0s, 124=5.2s)."},
+                "seed": {"type": "integer", "default": -1},
+            },
+            "required": ["prompt"],
         },
     },
     {
@@ -184,7 +217,7 @@ def serve_mcp_stdio(server_url: str = "http://127.0.0.1:8088", outputs_dir: str 
                 "result": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "mlx-het-turbo", "version": "0.4.0"},
+                    "serverInfo": {"name": "mlx-het-turbo", "version": "0.5.0"},
                 },
             })
         elif method == "notifications/initialized":
@@ -200,6 +233,21 @@ def serve_mcp_stdio(server_url: str = "http://127.0.0.1:8088", outputs_dir: str 
                     text = json.dumps(res, ensure_ascii=False, indent=2)
                 elif tool_name == "generate_local_image":
                     res = _http_json(f"{base}/api/generate", payload=args)
+                    res["local_path"] = f"{outputs_dir.rstrip('/')}/{res['filename']}"
+                    text = json.dumps(res, ensure_ascii=False, indent=2)
+                elif tool_name == "generate_local_video":
+                    payload_v = {
+                        "prompt": args["prompt"],
+                        "model_id": args.get("model_id", "minimax-h3-turbo"),
+                        "preset_id": args.get("preset_id", "fast"),
+                        "width": int(args.get("width", 960)),
+                        "height": int(args.get("height", 544)),
+                        "num_frames": int(args.get("num_frames", 73)),
+                        "seed": int(args.get("seed", -1)),
+                    }
+                    if args.get("audio_prompt"):
+                        payload_v["audio_prompt"] = str(args["audio_prompt"])
+                    res = _http_json(f"{base}/api/generate/video", payload=payload_v, timeout=1800.0)
                     res["local_path"] = f"{outputs_dir.rstrip('/')}/{res['filename']}"
                     text = json.dumps(res, ensure_ascii=False, indent=2)
                 elif tool_name == "edit_local_image":

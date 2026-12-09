@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>mlx-het-turbo — Apple Silicon 本地生图工作台</title>
+  <title>mlx-het-turbo — Apple Silicon 本地生图与音画视频工作台</title>
   <style>
     :root {
       --bg: #F7F6F3;
@@ -686,6 +686,28 @@
     body.edit-mode .edit-only { display: block; }
     body.edit-mode .edit-only-flex { display: flex; }
     .edit-only-flex { display: none; }
+    .video-only { display: none; }
+    body.video-mode .video-only { display: block; }
+    .canvas-frame video {
+      max-width: 100%;
+      max-height: 540px;
+      border-radius: 5px;
+      background: #0A0A09;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+    }
+    .thumb-vid-pill {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      padding: 2px 5px;
+      border-radius: 3px;
+      background: rgba(20, 20, 19, 0.82);
+      color: #F7F6F3;
+      letter-spacing: 0.02em;
+      pointer-events: none;
+    }
 
     .upload-zone {
       border: 1px dashed var(--border-strong);
@@ -1031,6 +1053,7 @@
       <div class="mode-switch" role="tablist">
         <button type="button" class="mode-tab active" id="tabGenerate">文生图</button>
         <button type="button" class="mode-tab" id="tabEdit">标注编辑</button>
+        <button type="button" class="mode-tab" id="tabVideo">音画视频</button>
       </div>
 
       <div>
@@ -1074,6 +1097,26 @@
         </div>
         <textarea id="promptInput"></textarea>
         <div class="starter-row" id="starterRow"></div>
+      </div>
+
+      <div class="video-only" id="videoAudioBox">
+        <div class="section-label">
+          <span id="lblAudioPrompt">环境音与音效（可选）</span>
+          <span id="lblAudioHint">32 kHz 立体声同步合成</span>
+        </div>
+        <textarea id="audioPromptInput" style="min-height:66px;" placeholder="例：柔和细雨敲打透明塑料伞与青石板，轻缓脚步踩过水洼，远处偶有木质风铃声..."></textarea>
+      </div>
+
+      <div class="video-only" id="videoDurationBox">
+        <div class="section-label">
+          <span id="lblDuration">视频时长与帧数</span>
+          <span id="lblFpsHint">24 fps · 17n+5 零填充对齐</span>
+        </div>
+        <select id="durationSelect" style="width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface-subtle);color:var(--ink);font-family:var(--font-mono);font-size:12.5px;">
+          <option value="56">2.3 秒 · 56 帧 (24 fps)</option>
+          <option value="73" selected>3.0 秒 · 73 帧 (24 fps · 推荐)</option>
+          <option value="124">5.2 秒 · 124 帧 (24 fps)</option>
+        </select>
       </div>
 
       <div class="edit-only" id="editParamsBox">
@@ -1287,6 +1330,19 @@
               "齐次尺度等变 (α=1/32) 纯 NHWC FP16 VAE（512² 0.35s · 768² 0.77s · 1024² 1.44s）",
             ],
           },
+          "minimax-h3-turbo": {
+            tagline: "33.1B 电影级音画一体 DiT — 960×544 24fps 视频 + 32 kHz 立体声，官方 Sol-H3-VAE 零接缝解码。",
+            presets: {
+              fast: { label: "极速 4 步", desc: "官方 4step v1.3 768p + Sol-H3-VAE + 100% Full Attention（M3 Max ~5 分 50 秒，原汁原味电影质感）。" },
+              exact: { label: "原味 8 步", desc: "官方 8step v1.2 768p + Sol-H3-VAE + 100% Full Attention（极致微观细节与布料/雨滴纹理）。" },
+            },
+            optimizations: [
+              "真并发零拷贝 GPU + ANE 通道切分 QKV & SwiGLU（M5 Ultra / M6 自动开启 32c/64c Dual-ANE）",
+              "100% 比特无损 Fast-Q8（dequantize+BF16 GEMM，M5/M6 自动命中 Metal 4 GPU-NAX）",
+              "50 层 NVMe 顺序流式 FlashQwen3-VL-32B 文本编码（0 GB 常驻内存残留）",
+              "官方 24 层 Sol-H3-VAE 全片单次无接缝解码（4.1× 提速）+ 原生 MLX BigVGAN 32 kHz 立体声",
+            ],
+          },
           "z-image-turbo": {
             tagline: "6B DiT — 6 秒级中英双语生图，原生 4 至 9 步自然胶片质感。",
             presets: {
@@ -1390,8 +1446,29 @@
       }
     ];
 
+    const VIDEO_STARTERS = [
+      {
+        labelZh: "京都雨夜电影镜头",
+        labelEn: "Kyoto Rain Alley",
+        prompt: "A cinematic 35mm medium tracking shot along a rain-slicked Kyoto cobblestone alley at blue hour twilight. Warm amber glow spills from paper lanterns hanging outside traditional wooden machiya storefronts, reflecting vividly in wet puddles. A young woman in a tailored dark trench coat holding a clear vinyl umbrella walks calmly away from the camera, gentle raindrops rippling across the umbrella and splashing into puddles, shallow depth of field, natural film grain, realistic atmospheric mist.",
+        audio: "Steady soft evening rain pattering distinctly on a plastic umbrella and stone cobblestones, rhythmic footsteps splashing gently through wet puddles, distant muted wooden wind chimes and quiet neighborhood evening ambience."
+      },
+      {
+        labelZh: "雪山蒸汽列车",
+        labelEn: "Alpine Steam Train",
+        prompt: "A sweeping cinematic aerial tracking shot of a vintage dark-green steam locomotive crossing a tall stone arch viaduct over a misty pine valley at golden sunrise. Thick white steam billows into the crisp mountain air, warm sunlight illuminating snow-dusted peaks and golden rails, 35mm anamorphic lens, rich film texture.",
+        audio: "Rhythmic iron chugging of a vintage steam locomotive, gentle rhythmic steel wheels clacking on tracks, soft mountain wind whistling through pine trees."
+      },
+      {
+        labelZh: "深夜拉面屋暖光",
+        labelEn: "Tokyo Ramen Stall",
+        prompt: "A 35mm close-up cinematic shot inside a cozy wooden Tokyo alleyway ramen stall on a rainy night. Rising curls of fragrant steam lift off a ceramic bowl of tonkotsu ramen as warm tungsten pendant lights glow against rain-beaded glass windows outside, shallow depth of field, natural film grain.",
+        audio: "Gentle simmering broth bubbling softly in a metal pot, subtle ceramic clinking, steady muffled rain drumming against window glass and distant city hum."
+      }
+    ];
+
     let lang = localStorage.getItem("mlx_het_turbo_lang") || "zh";
-    let mode = "generate"; // "generate" | "edit"
+    let mode = "generate"; // "generate" | "edit" | "video"
     let modelsData = [];
     let selectedModelId = null;
     let selectedPresetId = null;
@@ -1438,8 +1515,8 @@
       el("ecoOpenAI").textContent = [
         `Base URL:  ${origin}/v1`,
         `API Key:   local-no-key-needed`,
-        `Models:    qwen-image-2.1-turbo (txt2img+edit), z-image-turbo`,
-        `Endpoints: GET /v1/models  |  POST /v1/images/generations  |  POST /v1/images/edits`,
+        `Models:    qwen-image-2.1-turbo (txt2img+edit), minimax-h3-turbo (audio+video), z-image-turbo`,
+        `Endpoints: GET /v1/models  |  POST /v1/images/generations  |  POST /v1/images/edits  |  POST /v1/videos/generations`,
       ].join("\n");
 
       el("ecoMcp").textContent = JSON.stringify({
@@ -1465,9 +1542,14 @@
       el("btnZh").classList.toggle("active", lang === "zh");
       el("btnEn").classList.toggle("active", lang === "en");
 
-      el("brandSub").textContent = L.brandSub;
+      el("brandSub").textContent = lang === "zh" ? "Apple Silicon 本地生图与音画视频异构引擎" : "Apple Silicon Image & Audio-Video Engine";
       el("tabGenerate").textContent = lang === "zh" ? "文生图" : "Generate";
-      el("tabEdit").textContent = lang === "zh" ? "标注编辑" : "Annotate & Edit";
+      el("tabEdit").textContent = lang === "zh" ? "标注编辑" : "Edit";
+      el("tabVideo").textContent = lang === "zh" ? "音画视频" : "Video";
+      el("lblAudioPrompt").textContent = lang === "zh" ? "环境音与音效（可选）" : "SOUNDSCAPE / AUDIO (OPTIONAL)";
+      el("lblAudioHint").textContent = lang === "zh" ? "32 kHz 立体声同步合成" : "32 kHz Stereo Sync";
+      el("lblDuration").textContent = lang === "zh" ? "视频时长与帧数" : "DURATION & FRAMES";
+      el("lblFpsHint").textContent = lang === "zh" ? "24 fps · 17n+5 零填充对齐" : "24 fps · Zero-Pad Aligned";
       el("lblEditSource").textContent = lang === "zh" ? "源图片与参考图" : "SOURCE & REFERENCES";
       el("btnAddRef").textContent = lang === "zh" ? "+ 参考图" : "+ Ref";
       el("btnClearSource").textContent = lang === "zh" ? "清除" : "Clear";
@@ -1493,13 +1575,19 @@
       el("btnShutdown").textContent = lang === "zh" ? "安全退出" : "Quit";
       el("lblPrompt").textContent = mode === "edit"
         ? (lang === "zh" ? "编辑指令" : "EDIT INSTRUCTION")
-        : L.lblPrompt;
+        : mode === "video"
+          ? (lang === "zh" ? "镜头与画面描述" : "VIDEO SCENE PROMPT")
+          : L.lblPrompt;
       el("lblPromptHint").textContent = mode === "edit"
         ? (lang === "zh" ? "涂抹即局部锁死，不涂即全图编辑" : "Paint mask to lock outside pixels")
-        : L.lblPromptHint;
+        : mode === "video"
+          ? (lang === "zh" ? "支持中英文电影镜头描述" : "Cinema shot, motion & lighting")
+          : L.lblPromptHint;
       el("promptInput").placeholder = mode === "edit"
         ? (lang === "zh" ? "描述你想如何修改图像（或先在右侧画布涂抹/框选区域，再描述该区域要改成什么）..." : "Describe how to edit the image (paint or box a region on the canvas for zero-drift local inpainting)...")
-        : L.promptPlaceholder;
+        : mode === "video"
+          ? (lang === "zh" ? "描述电影景别、运镜、主体动作、光影与氛围（建议英文或中英混合，自动补全音画多模态格式）..." : "Describe camera movement, subject action, 35mm lighting, atmosphere, and subtle motion...")
+          : L.promptPlaceholder;
       el("lblPreset").textContent = L.lblPreset;
       el("lblSize").textContent = L.lblSize;
       el("lblSeedHint").textContent = L.lblSeedHint;
@@ -1530,13 +1618,18 @@
     function renderStarters() {
       const row = el("starterRow");
       row.innerHTML = "";
-      const list = mode === "edit" ? EDIT_STARTERS : STARTERS;
+      const list = mode === "edit" ? EDIT_STARTERS : (mode === "video" ? VIDEO_STARTERS : STARTERS);
       list.forEach((s) => {
         const b = document.createElement("button");
         b.className = "starter-btn";
         b.type = "button";
         b.textContent = lang === "zh" ? s.labelZh : s.labelEn;
-        b.onclick = () => { el("promptInput").value = s.prompt; };
+        b.onclick = () => {
+          el("promptInput").value = s.prompt;
+          if (mode === "video" && s.audio && el("audioPromptInput")) {
+            el("audioPromptInput").value = s.audio;
+          }
+        };
         row.appendChild(b);
       });
     }
@@ -1548,22 +1641,37 @@
       modelsData.forEach((m) => {
         const loc = L.models[m.id];
         const caps = m.capabilities || ["txt2img"];
+        const isVideoModel = m.modality === "video" || caps.includes("txt2vid");
         const canEdit = caps.includes("edit");
-        const disabledInEdit = mode === "edit" && !canEdit;
+        const disabledInMode =
+          (mode === "edit" && !canEdit) ||
+          (mode === "video" && !isVideoModel) ||
+          (mode === "generate" && isVideoModel);
         const card = document.createElement("button");
         card.type = "button";
-        card.className = "model-card" + (m.id === selectedModelId ? " selected" : "") + ((!m.downloaded || disabledInEdit) ? " unavailable" : "");
-        const badgeText = m.active ? L.badgeResident : (m.downloaded ? m.parameters : L.badgeMissing);
-        const editTag = canEdit ? `<span class="model-badge" style="background:var(--amber-bg);color:var(--amber-ink);border-color:transparent;">${lang === "zh" ? "支持标注编辑" : "EDIT"}</span>` : "";
+        card.className = "model-card" + (m.id === selectedModelId ? " selected" : "") + ((!m.downloaded || disabledInMode) ? " unavailable" : "");
+        const badgeText = m.active ? L.badgeResident : (m.downloaded ? (isVideoModel ? "33.1B AV" : m.parameters) : L.badgeMissing);
+        const capTag = isVideoModel
+          ? `<span class="model-badge" style="background:var(--green-bg);color:var(--green-ink);border-color:transparent;">${lang === "zh" ? "音画视频" : "VIDEO"}</span>`
+          : (canEdit ? `<span class="model-badge" style="background:var(--amber-bg);color:var(--amber-ink);border-color:transparent;">${lang === "zh" ? "支持标注编辑" : "EDIT"}</span>` : "");
+        const polLine = (isVideoModel && m.recommended_policy && m.recommended_policy.execution_mode)
+          ? `<div style="margin-top:4px;font-family:var(--font-mono);font-size:10.5px;color:var(--ink-muted);">⚡ ${m.recommended_policy.execution_mode}</div>`
+          : "";
         card.innerHTML = `
           <div class="model-top">
             <span class="model-name">${m.name}</span>
-            <span style="display:inline-flex;gap:4px;align-items:center;">${editTag}<span class="model-badge ${m.active ? "active" : ""}">${badgeText}</span></span>
+            <span style="display:inline-flex;gap:4px;align-items:center;">${capTag}<span class="model-badge ${m.active ? "active" : ""}">${badgeText}</span></span>
           </div>
-          <div class="model-desc">${loc ? loc.tagline : m.tagline}</div>
+          <div class="model-desc">${loc ? loc.tagline : m.tagline}</div>${polLine}
         `;
         card.onclick = async () => {
-          if (!m.downloaded || disabledInEdit || isBusy) return;
+          if (!m.downloaded || isBusy) return;
+          if (isVideoModel && mode !== "video") {
+            setMode("video");
+          } else if (!isVideoModel && mode === "video") {
+            setMode("generate");
+          }
+          if (mode === "edit" && !canEdit) return;
           selectedModelId = m.id;
           selectedPresetId = m.default_preset;
           renderModels();
@@ -1689,30 +1797,42 @@
     function showRecord(rec) {
       lastRecord = rec;
       const frame = el("canvasFrame");
-      frame.innerHTML = `<img id="stageResultImg" src="${rec.url}" alt="Generated render" />`;
+      const isVid = rec.media_type === "video" || (rec.filename && rec.filename.endsWith(".mp4"));
+      if (isVid) {
+        const posterAttr = rec.poster_url ? ` poster="${rec.poster_url}"` : "";
+        frame.innerHTML = `<video id="stageResultVideo" src="${rec.url}"${posterAttr} controls autoplay loop playsinline></video>`;
+      } else {
+        frame.innerHTML = `<img id="stageResultImg" src="${rec.url}" alt="Generated render" />`;
+      }
       const tm = rec.telemetry || {};
-      el("mTotal").textContent = tm.total_s != null ? `${tm.total_s.toFixed(2)}s` : "--";
-      el("mText").textContent = tm.text_encode_s != null ? `${tm.text_encode_s.toFixed(2)}s` : "--";
-      el("mDit").textContent = tm.dit_s != null ? `${tm.dit_s.toFixed(2)}s (${tm.computed_steps}/${tm.total_steps})` : "--";
-      el("mVae").textContent = tm.vae_s != null ? `${tm.vae_s.toFixed(2)}s` : "--";
+      el("mTotal").textContent = tm.total_s != null ? `${tm.total_s.toFixed(1)}s` : "--";
+      el("mText").textContent = tm.text_encode_s != null ? `${tm.text_encode_s.toFixed(1)}s` : "--";
+      el("mDit").textContent = tm.dit_s != null ? `${tm.dit_s.toFixed(1)}s (${tm.computed_steps}/${tm.total_steps})` : "--";
+      el("mVae").textContent = tm.vae_s != null
+        ? (tm.audio_vae_s ? `${tm.vae_s.toFixed(1)}s + ${tm.audio_vae_s.toFixed(1)}s` : `${tm.vae_s.toFixed(2)}s`)
+        : "--";
       el("mMem").textContent = tm.peak_memory_gb != null ? `${tm.peak_memory_gb.toFixed(2)} GB` : "--";
       const backendTag = tm.backend ? ` · ${tm.backend}` : "";
-      const modeTag = rec.mode && rec.mode !== "txt2img" ? ` · ${rec.mode}` : "";
+      const durTag = isVid && rec.duration_s ? ` · ${rec.duration_s}s (${rec.num_frames || ""}f @ ${rec.fps || 24}fps${rec.has_audio ? " · 32kHz" : ""})` : "";
+      const modeTag = (!isVid && rec.mode && rec.mode !== "txt2img") ? ` · ${rec.mode}` : "";
       const cacheTag = tm.prefix_cache_hit ? " · Prefix-KV HIT" : "";
-      el("stageDetail").textContent = `${rec.model_id} · ${rec.width}×${rec.height} · preset=${rec.preset_id} · seed=${rec.seed}${modeTag}${cacheTag}${backendTag}`;
+      el("stageDetail").textContent = `${rec.model_id} · ${rec.width}×${rec.height}${durTag} · preset=${rec.preset_id} · seed=${rec.seed}${modeTag}${cacheTag}${backendTag}`;
       const dl = el("downloadLink");
       dl.href = rec.url;
       dl.download = rec.filename;
+      dl.textContent = isVid ? (lang === "zh" ? "下载视频 MP4" : "Download MP4") : t().download;
       dl.style.display = "inline-block";
-      el("btnSendToEdit").style.display = "inline-block";
-      el("btnCompare").style.display = (rec.mode && rec.mode !== "txt2img" && lastEditBeforeUrl) ? "inline-block" : "none";
+      el("btnSendToEdit").style.display = isVid ? "none" : "inline-block";
+      el("btnCompare").style.display = (!isVid && rec.mode && rec.mode !== "txt2img" && lastEditBeforeUrl) ? "inline-block" : "none";
     }
 
     function setMode(nextMode) {
       mode = nextMode;
       document.body.classList.toggle("edit-mode", mode === "edit");
+      document.body.classList.toggle("video-mode", mode === "video");
       el("tabGenerate").classList.toggle("active", mode === "generate");
       el("tabEdit").classList.toggle("active", mode === "edit");
+      el("tabVideo").classList.toggle("active", mode === "video");
       if (mode === "edit") {
         const cur = modelsData.find((m) => m.id === selectedModelId);
         if (!cur || !(cur.capabilities || []).includes("edit")) {
@@ -1724,10 +1844,28 @@
         }
         if (editSource) {
           mountAnnotationCanvas();
-        } else if (lastRecord) {
+        } else if (lastRecord && lastRecord.media_type !== "video") {
           loadRecordAsEditSource(lastRecord);
         }
+      } else if (mode === "video") {
+        const cur = modelsData.find((m) => m.id === selectedModelId);
+        if (!cur || cur.modality !== "video") {
+          const vidModel = modelsData.find((m) => m.modality === "video" && m.downloaded) || modelsData.find((m) => m.modality === "video");
+          if (vidModel) {
+            selectedModelId = vidModel.id;
+            selectedPresetId = vidModel.default_preset;
+          }
+        }
+        if (lastRecord) showRecord(lastRecord);
       } else {
+        const cur = modelsData.find((m) => m.id === selectedModelId);
+        if (!cur || cur.modality === "video") {
+          const imgModel = modelsData.find((m) => m.modality !== "video" && m.downloaded) || modelsData.find((m) => m.modality !== "video");
+          if (imgModel) {
+            selectedModelId = imgModel.id;
+            selectedPresetId = imgModel.default_preset;
+          }
+        }
         if (lastRecord) {
           showRecord(lastRecord);
         }
@@ -2107,22 +2245,31 @@
         strip.innerHTML = "";
         el("galleryCount").textContent = t().rendersUnit(data.items.length);
         data.items.forEach((item) => {
+          const isVid = item.media_type === "video" || (item.filename && item.filename.endsWith(".mp4"));
           const card = document.createElement("div");
           card.className = "thumb";
+          card.style.position = "relative";
+          const thumbSrc = isVid ? (item.poster_url || "") : item.url;
+          const mediaHtml = thumbSrc
+            ? `<img src="${thumbSrc}" loading="lazy" />`
+            : `<video src="${item.url}" muted preload="metadata" style="width:100%;height:100%;object-fit:cover;"></video>`;
+          const vidPill = isVid
+            ? `<span class="thumb-vid-pill">▶ ${item.duration_s ? item.duration_s + "s" : "MP4"}</span>`
+            : "";
           card.innerHTML = `
-            <img src="${item.url}" loading="lazy" />
+            ${mediaHtml}${vidPill}
             <div class="thumb-meta">
               <span>${item.width}×${item.height}</span>
               <span>${item.telemetry?.total_s ? item.telemetry.total_s.toFixed(1) + "s" : ""}</span>
             </div>
           `;
           card.onclick = () => {
-            if (mode === "edit") {
+            if (mode === "edit" && !isVid) {
               loadRecordAsEditSource(item);
               if (item.prompt) el("promptInput").value = item.prompt;
             } else {
               showRecord(item);
-              el("promptInput").value = item.prompt;
+              if (item.prompt) el("promptInput").value = item.prompt;
             }
           };
           strip.appendChild(card);
@@ -2202,17 +2349,26 @@
       updateBusyUI();
       el("progressFill").style.width = "8%";
       try {
-        const res = await fetch("/api/generate", {
+        const isVideoMode = mode === "video";
+        const endpoint = isVideoMode ? "/api/generate/video" : "/api/generate";
+        const payload = {
+          prompt,
+          model_id: selectedModelId,
+          preset_id: selectedPresetId,
+          width: w,
+          height: h,
+          seed: Number.isNaN(seed) ? -1 : seed,
+        };
+        if (isVideoMode) {
+          payload.num_frames = parseInt(el("durationSelect").value, 10) || 73;
+          payload.fps = 24;
+          const aud = (el("audioPromptInput")?.value || "").trim();
+          if (aud) payload.audio_prompt = aud;
+        }
+        const res = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            prompt,
-            model_id: selectedModelId,
-            preset_id: selectedPresetId,
-            width: w,
-            height: h,
-            seed: Number.isNaN(seed) ? -1 : seed,
-          }),
+          body: JSON.stringify(payload),
         });
         if (!res.ok) {
           const payload = await res.json().catch(() => null);
@@ -2246,6 +2402,8 @@
         el("generateBtnText").textContent = hasMaskStrokes
           ? (lang === "zh" ? "执行局部标注编辑" : "Run Masked Edit")
           : (lang === "zh" ? "执行图像编辑" : "Run Image Edit");
+      } else if (mode === "video") {
+        el("generateBtnText").textContent = lang === "zh" ? "生成音画视频" : "Generate Video";
       } else {
         el("generateBtnText").textContent = L.btnGenerate;
       }
@@ -2420,6 +2578,7 @@
     });
     el("tabGenerate").onclick = () => setMode("generate");
     el("tabEdit").onclick = () => setMode("edit");
+    el("tabVideo").onclick = () => setMode("video");
 
     el("btnSendToEdit").onclick = () => {
       if (!lastRecord) return;

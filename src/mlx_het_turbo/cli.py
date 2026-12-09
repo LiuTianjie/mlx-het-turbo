@@ -65,6 +65,33 @@ def main() -> None:
     p_exp.add_argument("--workers", type=int, default=4, help="Parallel export workers (default: 4)")
     p_exp.add_argument("--force", action="store_true", help="Re-export and overwrite existing .mlmodelc files")
 
+    p_vexp = sub.add_parser("export-video-ane", help="Export static 2048-tile INT8 CoreML ANE shards for Wan2.2, HunyuanVideo-1.5, or MiniMax-H3")
+    p_vexp.add_argument("--model", required=True, choices=["wan22", "hunyuan15", "minimax-h3"])
+    p_vexp.add_argument("--model-dir", type=Path, default=None, help="Override checkpoint directory under models/")
+    p_vexp.add_argument("--ane-cache", type=Path, default=None)
+    p_vexp.add_argument("--no-lora", action="store_true", help="Do not fold 4-step turbo LoRA (Hunyuan1.5 / MiniMax-H3)")
+    p_vexp.add_argument("--lora-path", type=Path, default=None, help="Optional explicit Turbo LoRA safetensors path")
+    p_vexp.add_argument("--workers", type=int, default=4, help="Parallel compile workers for MiniMax-H3 (default: 4)")
+    p_vexp.add_argument("--force", action="store_true")
+
+    p_vgen = sub.add_parser("generate-video", help="Generate video with Zero-Swap Heterogeneous GPU+ANE (Wan2.2 / HunyuanVideo-1.5 / MiniMax-H3)")
+    p_vgen.add_argument("--model", required=True, choices=["wan22", "hunyuan15", "minimax-h3"])
+    p_vgen.add_argument("--model-dir", type=Path, default=None)
+    p_vgen.add_argument("--prompt", required=True)
+    p_vgen.add_argument("--image", type=Path, default=None, help="Optional reference image for Wan2.2 I2V")
+    p_vgen.add_argument("--width", type=int, default=832)
+    p_vgen.add_argument("--height", type=int, default=480)
+    p_vgen.add_argument("--num-frames", type=int, default=49)
+    p_vgen.add_argument("--steps", type=int, default=None)
+    p_vgen.add_argument("--guide-scale", type=float, default=5.0)
+    p_vgen.add_argument("--seed", type=int, default=42)
+    p_vgen.add_argument("--attn-mode", default="full", choices=["full", "hybrid_sparse", "block_topk", "temporal_window"])
+    p_vgen.add_argument("--no-het", action="store_true", help="Disable ANE (pure Metal GPU baseline)")
+    p_vgen.add_argument("--no-lora", action="store_true")
+    p_vgen.add_argument("--lora-path", type=Path, default=None, help="Optional explicit Turbo LoRA safetensors path")
+    p_vgen.add_argument("--video-vae-path", type=Path, default=None, help="Optional explicit Video VAE safetensors path (e.g. Sol-H3-VAE)")
+    p_vgen.add_argument("--output", type=Path, default=None)
+
     p_pull = sub.add_parser("pull-ane", help="Download precompiled CoreML ANE .mlmodelc cache from a Hugging Face Hub repo")
     p_pull.add_argument("--repo", required=True, help="Hugging Face dataset/model repo ID containing precompiled .mlmodelc cache")
     p_pull.add_argument("--model", default="zimage", choices=["zimage", "qwen21"], help="Target local ANE cache directory")
@@ -74,7 +101,7 @@ def main() -> None:
     p_dl.add_argument(
         "--model",
         required=True,
-        choices=["qwen-image-2.1-turbo", "z-image-turbo", "flux1-schnell-turbo"],
+        choices=["qwen-image-2.1-turbo", "minimax-h3-turbo", "z-image-turbo", "flux1-schnell-turbo"],
         help="Registered model ID to download",
     )
     p_dl.add_argument("--json-progress", action="store_true", help="Emit NDJSON progress events to stdout")
@@ -193,6 +220,104 @@ def main() -> None:
 
             out = export_zimage_ane_cache(root / "models", workers=args.workers, force=args.force)
             print(f"Z-Image ANE cache ready at: {out}")
+    elif args.command == "export-video-ane":
+        if args.model == "wan22":
+            from mlx_het_turbo.optimizations.wan22_het import export_wan22_ane_cache
+
+            mdir = args.model_dir or (root / "models" / "Wan2.2-TI2V-5B-mlx-q8")
+            out, pol = export_wan22_ane_cache(mdir, args.ane_cache, force=args.force)
+            print(f"Wan2.2 ANE cache ready at: {out} ({pol.chip_label})")
+        elif args.model == "hunyuan15":
+            from mlx_het_turbo.optimizations.hunyuan15_het import export_hunyuan15_ane_cache
+
+            mroot = args.model_dir or (root / "models" / "HunyuanVideo-1.5-fp8")
+            sf = mroot / "split_files"
+            dit_p = sf / "diffusion_models" / "hunyuanvideo1.5_480p_t2v_cfg_distilled_fp8_scaled.safetensors"
+            lora_p = None if args.no_lora else (sf / "loras" / "hunyuanvideo1.5_t2v_480p_lightx2v_4step_lora_rank_32_bf16.safetensors")
+            out, pol = export_hunyuan15_ane_cache(dit_p, args.ane_cache, lora_path=lora_p, force=args.force)
+            print(f"HunyuanVideo-1.5 ANE cache ready at: {out} ({pol.chip_label})")
+        elif args.model == "minimax-h3":
+            from mlx_het_turbo.optimizations.minimax_h3_het import (
+                _resolve_default_lora_path,
+                export_minimax_h3_ane_cache,
+            )
+
+            mroot = args.model_dir or (root / "models" / "MiniMax-H3-int8")
+            dit_p = mroot / "diffusion_models" / "minimax_h3_fl2va_pruned_int8_convrot.safetensors"
+            lora_p = None if args.no_lora else (args.lora_path or _resolve_default_lora_path(mroot))
+            def _h3_cb(done: int, total: int, msg: str) -> None:
+                if done % 5 == 0 or done == total:
+                    print(f"[MiniMax-H3 ANE Export] {done:02d}/{total} ({msg})", flush=True)
+
+            out, pol = export_minimax_h3_ane_cache(
+                dit_p, args.ane_cache, lora_path=lora_p, workers=args.workers, force=args.force, progress_cb=_h3_cb
+            )
+            print(f"MiniMax-H3 ANE cache ready at: {out} ({pol.chip_label})")
+    elif args.command == "generate-video":
+        out_p = args.output or (root / "outputs" / f"{args.model}_{int(time.time())}.mp4")
+        if args.model == "wan22":
+            from mlx_het_turbo.optimizations.wan22_het import generate_wan22_video
+
+            mdir = args.model_dir or (root / "models" / "Wan2.2-TI2V-5B-mlx-q8")
+            res = generate_wan22_video(
+                mdir,
+                args.prompt,
+                output_path=out_p,
+                image=args.image,
+                width=args.width,
+                height=args.height,
+                num_frames=args.num_frames,
+                steps=(args.steps if args.steps is not None else 20),
+                guide_scale=args.guide_scale,
+                seed=args.seed,
+                use_het=not args.no_het,
+                attn_mode=args.attn_mode,
+            )
+            print(f"Saved: {res.output_path} | total={res.total_sec}s dit={res.dit_sec}s swapouts={res.swapouts_delta}")
+        elif args.model == "hunyuan15":
+            from mlx_het_turbo.optimizations.hunyuan15_het import generate_hunyuan15_video
+
+            mroot = args.model_dir or (root / "models" / "HunyuanVideo-1.5-fp8")
+            res = generate_hunyuan15_video(
+                mroot,
+                args.prompt,
+                output_path=out_p,
+                width=args.width,
+                height=args.height,
+                num_frames=args.num_frames,
+                steps=(args.steps if args.steps is not None else 4),
+                seed=args.seed,
+                use_lora=not args.no_lora,
+                lora_path=args.lora_path,
+                video_vae_path=args.video_vae_path,
+                use_het=not args.no_het,
+                attn_mode=args.attn_mode,
+            )
+            print(f"Saved: {res.output_path} | total={res.total_sec}s dit={res.dit_sec}s swapouts={res.swapouts_delta}")
+        elif args.model == "minimax-h3":
+            from mlx_het_turbo.optimizations.minimax_h3_het import generate_minimax_h3_video
+
+            mroot = args.model_dir or (root / "models" / "MiniMax-H3-int8")
+            aligned_f = max(5, int(args.num_frames))
+            while aligned_f % 17 != 5:
+                aligned_f += 1
+            lat_t = 2 if aligned_f <= 5 else ((aligned_f - 5) // 17) * 5 + 2
+            res = generate_minimax_h3_video(
+                mroot,
+                args.prompt,
+                output_path=out_p,
+                width=args.width,
+                height=args.height,
+                latent_t=lat_t,
+                steps=(args.steps if args.steps is not None else 8),
+                seed=args.seed,
+                use_lora=not args.no_lora,
+                lora_path=args.lora_path,
+                video_vae_path=args.video_vae_path,
+                use_het=not args.no_het,
+                attn_mode=args.attn_mode,
+            )
+            print(f"Saved: {res.output_path} | total={res.total_sec}s dit={res.dit_sec}s swapouts={res.swapouts_delta}")
     elif args.command == "pull-ane":
         from huggingface_hub import snapshot_download
 
@@ -305,7 +430,13 @@ def _run_doctor(root: Path) -> None:
     print(f"  MLX / CoreML  : MLX {mx.__version__} | coremltools {ct_ver} [{mil_status}]")
     print(f"  Swift Bridge  : {bridge_status}")
     print(f"  ANE Format    : {pref_fmt}")
-    print(f"  Auto-Policy   : stream_te={stream_te} | bf16_dit={use_bf16} | ane_window={ane_win}")
+    from mlx_het_turbo.core.video_het import MINIMAX_H3_SPEC, select_video_het_policy
+    v_pol = select_video_het_policy(MINIMAX_H3_SPEC, chip=chip, calibrated=cal)
+    print(f"  Auto-Policy   : Image(stream_te={stream_te}, bf16={use_bf16}, win={ane_win})")
+    print(
+        f"  Video-Policy  : {v_pol.execution_mode} | "
+        f"FFN(ANE {v_pol.c_ane_ffn}/GPU {v_pol.c_gpu_ffn}) QKV(ANE {v_pol.c_ane_qkv}/GPU {v_pol.c_gpu_qkv})"
+    )
     print("-" * 84)
     from mlx_het_turbo.adapters.base import resolve_model_dir
 
@@ -316,10 +447,13 @@ def _run_doctor(root: Path) -> None:
             print(f"    [OK] {spec.id:<24} ({spec.parameters}) -> {resolved} [{source}]")
         else:
             print(f"    [--] {spec.id:<24} ({spec.parameters}) -> models/{spec.local_dir} (or HF cache: {spec.hf_repo})")
+    h3_caches = sorted((models_root / "MiniMax-H3-int8").glob("MiniMax-H3-ane-int8*")) if (models_root / "MiniMax-H3-int8").is_dir() else []
+    h3_ready = any((c / "manifest.json").is_file() and (c / "ffn_49.mlmodelc").is_dir() for c in h3_caches)
     print("  Compiled ANE Caches:")
     for label, ready, sub in (
         ("Z-Image-Turbo", is_zimage_ane_cache_ready(models_root), "z-image-turbo-ane-int8"),
         ("Qwen-Image-2.1", is_ane_cache_ready(models_root), "Qwen-Image-2.1-Turbo-ane-int8"),
+        ("MiniMax-H3 (50L)", h3_ready, f"MiniMax-H3-int8 ({len(h3_caches)} LoRA cache(s))"),
     ):
         fmt_note = ""
         mf = models_root / sub / "manifest.json"

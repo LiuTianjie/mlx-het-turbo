@@ -30,17 +30,22 @@ def test_studio_and_api_routes(tmp_path: Path):
         models = res_models.json()["models"]
         ids = [m["id"] for m in models]
         assert "qwen-image-2.1-turbo" in ids
+        assert "minimax-h3-turbo" in ids
         assert "z-image-turbo" in ids
         assert "flux1-schnell-turbo" in ids
         q21 = next(m for m in models if m["id"] == "qwen-image-2.1-turbo")
         assert "edit" in q21["capabilities"]
         assert "inpaint" in q21["capabilities"]
         assert "auto_mask" in q21["capabilities"]
+        h3 = next(m for m in models if m["id"] == "minimax-h3-turbo")
+        assert h3["modality"] == "video"
+        assert "txt2vid" in h3["capabilities"] and "audio_video" in h3["capabilities"]
+        assert len(h3["supported_durations"]) >= 3
 
         res_hw = client.get("/api/hardware")
         assert res_hw.status_code == 200
         hw_body = res_hw.json()
-        assert "chip" in hw_body and "chip_label" in hw_body
+        assert "chip" in hw_body and "chip_label" in hw_body and "video_policy" in hw_body
 
         res_gallery = client.get("/api/gallery")
         assert res_gallery.status_code == 200
@@ -73,10 +78,28 @@ def test_studio_and_api_routes(tmp_path: Path):
         res_bad_id = client.post("/api/gallery/delete", json={"ids": ["../outside"]})
         assert res_bad_id.status_code == 400
 
+        # Also verify video gallery item (.mp4 + .poster.jpg + .json) lifecycle
+        (outputs / "vid_1.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+        (outputs / "vid_1.poster.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        (outputs / "vid_1.json").write_text(
+            json.dumps({
+                "id": "vid_1",
+                "media_type": "video",
+                "filename": "vid_1.mp4",
+                "poster_filename": "vid_1.poster.jpg",
+                "model_id": "minimax-h3-turbo",
+                "prompt": "Kyoto rain",
+            }),
+            encoding="utf-8",
+        )
+        assert len(client.get("/api/gallery").json()["items"]) == 1
+        assert client.delete("/api/gallery/vid_1").status_code == 200
+        assert not (outputs / "vid_1.mp4").exists() and not (outputs / "vid_1.poster.jpg").exists()
+
         res_oai_models = client.get("/v1/models")
         assert res_oai_models.status_code == 200
         assert res_oai_models.json()["object"] == "list"
-        assert len(res_oai_models.json()["data"]) == 3
+        assert len(res_oai_models.json()["data"]) == 4
 
         res_unload = client.post("/api/models/unload")
         assert res_unload.status_code == 200
@@ -119,6 +142,7 @@ def test_mcp_stdio_handshake_and_tools(monkeypatch):
     tool_names = [t["name"] for t in responses[1]["result"]["tools"]]
     assert tool_names == [
         "list_image_models",
+        "generate_local_video",
         "generate_local_image",
         "edit_local_image",
         "get_hardware_telemetry",

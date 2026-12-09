@@ -71,6 +71,31 @@ class GenerateRequest(BaseModel):
     width: int | None = Field(default=None, ge=256, le=1536)
     height: int | None = Field(default=None, ge=256, le=1536)
     seed: int | None = Field(default=None, ge=-1)
+    num_frames: int | None = Field(default=None, ge=5, le=200)
+    fps: int | None = Field(default=None, ge=8, le=60)
+    audio_prompt: str | None = Field(default=None, max_length=2000)
+
+
+class GenerateVideoRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=4000)
+    audio_prompt: str | None = Field(default=None, max_length=2000)
+    model_id: str = "minimax-h3-turbo"
+    preset_id: str | None = None
+    width: int = Field(default=960, ge=256, le=1536)
+    height: int = Field(default=544, ge=256, le=1536)
+    num_frames: int = Field(default=73, ge=5, le=200)
+    fps: int = Field(default=24, ge=8, le=60)
+    seed: int | None = Field(default=None, ge=-1)
+
+
+class OpenAIVideoRequest(BaseModel):
+    model: str = "minimax-h3-turbo"
+    prompt: str = Field(..., min_length=1, max_length=4000)
+    audio_prompt: str | None = Field(default=None, max_length=2000)
+    size: str = "960x544"
+    seconds: float = Field(default=3.0, ge=1.0, le=8.0)
+    quality: str = "fast"
+    seed: int | None = Field(default=None, ge=-1)
 
 
 class OpenAIImageRequest(BaseModel):
@@ -136,7 +161,7 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
             engine.shutdown()
             pid_file.unlink(missing_ok=True)
 
-    app = FastAPI(title="mlx-het-turbo", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="mlx-het-turbo", version="0.5.0", lifespan=lifespan)
     app.mount("/outputs", StaticFiles(directory=str(engine.outputs_root)), name="outputs")
     static_dir = Path(__file__).parent / "static"
 
@@ -153,13 +178,16 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
         from dataclasses import asdict
         from mlx_het_turbo.core.chip import detect_chip_profile
         from mlx_het_turbo.core.tuner import load_calibrated_profile
+        from mlx_het_turbo.core.video_het import MINIMAX_H3_SPEC, select_video_het_policy
 
         chip = detect_chip_profile()
         calibrated = load_calibrated_profile(chip)
+        video_policy = select_video_het_policy(MINIMAX_H3_SPEC, chip=chip, calibrated=calibrated)
         return {
             "chip": asdict(chip),
             "chip_label": chip.label,
             "calibrated": asdict(calibrated) if calibrated is not None else None,
+            "video_policy": video_policy.to_dict(),
             "status": engine.get_status(),
         }
 
@@ -213,6 +241,29 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
                 height=req.height,
                 preset_id=req.preset_id,
                 seed=req.seed,
+                num_frames=req.num_frames,
+                fps=req.fps,
+                audio_prompt=req.audio_prompt,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail={"message": f"{type(exc).__name__}: {exc}", "traceback": engine._last_traceback},
+            ) from exc
+
+    @app.post("/api/generate/video")
+    def generate_video(req: GenerateVideoRequest):
+        try:
+            return engine.generate(
+                prompt=req.prompt,
+                model_id=req.model_id,
+                width=req.width,
+                height=req.height,
+                preset_id=req.preset_id,
+                seed=req.seed,
+                num_frames=req.num_frames,
+                fps=req.fps,
+                audio_prompt=req.audio_prompt,
             )
         except Exception as exc:
             raise HTTPException(
@@ -448,5 +499,44 @@ def create_app(project_root: Path, autoload_model: str | None = "qwen-image-2.1-
                 })
 
         return {"created": int(time.time()), "data": data}
+
+    @app.post("/v1/videos/generations")
+    def openai_videos_generations(req: OpenAIVideoRequest):
+        """OpenAI-compatible synchronized audio-video generation endpoint (MiniMax-H3)."""
+        try:
+            w_str, h_str = req.size.lower().split("x", 1)
+            width, height = int(w_str), int(h_str)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid size format: {req.size}") from exc
+
+        preset_map = {"low": "fast", "fast": "fast", "standard": "fast", "hd": "exact", "exact": "exact"}
+        preset_id = preset_map.get(req.quality.lower(), "fast")
+        num_frames = max(22, int(round(req.seconds * 24.0)))
+        rec = engine.generate(
+            prompt=req.prompt,
+            model_id=req.model,
+            width=width,
+            height=height,
+            preset_id=preset_id,
+            seed=req.seed,
+            num_frames=num_frames,
+            fps=24,
+            audio_prompt=req.audio_prompt,
+        )
+        return {
+            "created": int(time.time()),
+            "data": [
+                {
+                    "id": rec["id"],
+                    "url": rec["url"],
+                    "poster_url": rec.get("poster_url"),
+                    "duration_s": rec.get("duration_s"),
+                    "num_frames": rec.get("num_frames"),
+                    "fps": rec.get("fps", 24),
+                    "has_audio": rec.get("has_audio", True),
+                    "telemetry": rec.get("telemetry"),
+                }
+            ],
+        }
 
     return app

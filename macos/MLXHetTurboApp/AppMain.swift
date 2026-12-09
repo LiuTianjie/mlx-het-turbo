@@ -81,7 +81,11 @@ struct MLXHetTurboDesktopApp: App {
             }
 
             CommandMenu(store.L("创作", "Create")) {
-                Button(store.studioMode == .edit ? store.L("执行编辑生成", "Run Image Edit") : store.L("生成图像", "Generate Image")) {
+                Button(
+                    store.studioMode == .video
+                        ? store.L("生成音画视频", "Generate Cinema Video")
+                        : (store.studioMode == .edit ? store.L("执行编辑生成", "Run Image Edit") : store.L("生成图像", "Generate Image"))
+                ) {
                     withAnimation(DS.Motion.tabSpring) {
                         store.selectedWorkspace = .studio
                     }
@@ -97,6 +101,14 @@ struct MLXHetTurboDesktopApp: App {
                     store.switchStudioMode(store.studioMode == .edit ? .create : .edit)
                 }
                 .keyboardShortcut("e", modifiers: .command)
+
+                Button(store.studioMode == .video ? store.L("切回文生图模式", "Switch to Image Mode") : store.L("进入音画视频模式", "Enter Cinema Video Mode")) {
+                    withAnimation(DS.Motion.tabSpring) {
+                        store.selectedWorkspace = .studio
+                    }
+                    store.switchStudioMode(store.studioMode == .video ? .create : .video)
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
 
                 Button(store.L("导入本地图片编辑…", "Import Image for Editing...")) {
                     store.importEditSourceFromDisk()
@@ -203,8 +215,10 @@ enum SelfTestRunner {
         let calProfile = LocalRepoDiscovery.readCalibratedProfile()
         let models = LocalRepoDiscovery.scanLocalModels(repoRoot: repoRoot, activeModelID: nil)
         let gallery = LocalRepoDiscovery.scanLocalGallery(repoRoot: repoRoot, limit: 20)
-        guard models.count == 3 else {
-            fputs("[FAIL] Expected 3 registered local models, found \(models.count).\n", stderr)
+        guard models.count == 4,
+              let h3Model = models.first(where: { $0.id == "minimax-h3-turbo" }),
+              h3Model.isVideoModel else {
+            fputs("[FAIL] Expected 4 registered local models including minimax-h3-turbo (video), found \(models.count).\n", stderr)
             return false
         }
         print("[PASS] Local Discovery: repo=\(repoRoot?.path ?? "none"), calibratedProfile=\(calProfile != nil), models=\(models.count), galleryItems=\(gallery.count)")
@@ -403,6 +417,44 @@ enum SelfTestRunner {
             print("[PASS] Edit API & Mask Compositor: snake_case payload, upright orientation, invert verified")
         } catch {
             fputs("[FAIL] Edit self-test error: \(error)\n", stderr)
+            return false
+        }
+
+        // 6. Cinema Audio-Video API Contract & M3-M6+ Ultra Auto-Scaling Verification
+        do {
+            let videoReq = GenerateVideoRequestBody(
+                prompt: "A quiet rainy alley in Kyoto at twilight",
+                audioPrompt: "Gentle rain on stone tiles and distant temple bell",
+                modelID: "minimax-h3-turbo",
+                presetID: "fast",
+                width: 960,
+                height: 544,
+                numFrames: 73,
+                fps: 24,
+                seed: 42
+            )
+            let encodedVideo = try JSONEncoder().encode(videoReq)
+            let videoObj = try JSONSerialization.jsonObject(with: encodedVideo) as? [String: Any]
+            guard (videoObj?["model_id"] as? String) == "minimax-h3-turbo",
+                  (videoObj?["audio_prompt"] as? String)?.contains("rain") == true,
+                  (videoObj?["num_frames"] as? Int) == 73 else {
+                fputs("[FAIL] GenerateVideoRequestBody snake_case keys mismatch.\n", stderr)
+                return false
+            }
+
+            let m5UltraChip = DetectedChipInfo.synthesize(chipName: "Apple M5 Ultra", memoryGB: 192.0, calibrated: nil)
+            let m6UltraChip = DetectedChipInfo.synthesize(chipName: "Apple M6 Ultra", memoryGB: 256.0, calibrated: nil)
+            let m5Policy = VideoHetPolicyDTO.synthesize(for: m5UltraChip)
+            let m6Policy = VideoHetPolicyDTO.synthesize(for: m6UltraChip)
+            guard m5UltraChip.hasGPUNAX, m5UltraChip.hasDualANE, m5UltraChip.aneCores == 32,
+                  m5Policy.useBF16GPU, m5Policy.dualANEStream, m5Policy.aneWindowSize == 50,
+                  m6UltraChip.aneCores == 64, m6Policy.useBF16GPU, m6Policy.dualANEStream else {
+                fputs("[FAIL] Future M5/M6 Ultra VideoHetPolicyDTO auto-scaling mismatch.\n", stderr)
+                return false
+            }
+            print("[PASS] Cinema Audio-Video & M5/M6 Ultra Auto-Scaling: payload verified, M5 Ultra (\(m5Policy.executionMode)), M6 Ultra (\(m6Policy.executionMode))")
+        } catch {
+            fputs("[FAIL] Cinema Video self-test error: \(error)\n", stderr)
             return false
         }
 

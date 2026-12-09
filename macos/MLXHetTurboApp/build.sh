@@ -70,6 +70,7 @@ rm -rf "${ICONSET_DIR}"
 SOURCES=(
   "${SCRIPT_DIR}/SystemTelemetry.swift"
   "${SCRIPT_DIR}/Models.swift"
+  "${SCRIPT_DIR}/VideoPlayerView.swift"
   "${SCRIPT_DIR}/EngineStore.swift"
   "${SCRIPT_DIR}/EditAnnotationView.swift"
   "${SCRIPT_DIR}/Views.swift"
@@ -84,6 +85,8 @@ swiftc -O -parse-as-library -swift-version 6 -warnings-as-errors \
   -framework Foundation \
   -framework UniformTypeIdentifiers \
   -framework ImageIO \
+  -framework AVKit \
+  -framework AVFoundation \
   "${SOURCES[@]}" \
   -o "${MACOS_DIR}/${EXECUTABLE_NAME}"
 
@@ -110,9 +113,9 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.4.0</string>
+    <string>0.5.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>

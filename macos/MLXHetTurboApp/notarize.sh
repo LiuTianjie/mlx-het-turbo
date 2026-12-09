@@ -26,7 +26,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${SCRIPT_DIR}/build"
 APP_DISPLAY_NAME="MLX Het Turbo"
 APP_BUNDLE="${BUILD_DIR}/${APP_DISPLAY_NAME}.app"
-VERSION="${APP_VERSION:-0.4.0}"
+VERSION="${APP_VERSION:-0.5.0}"
 ARCH="$(uname -m)"
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then

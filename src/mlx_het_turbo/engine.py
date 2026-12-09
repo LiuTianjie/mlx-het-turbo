@@ -22,6 +22,8 @@ from PIL import Image
 
 from mlx_het_turbo.adapters import ADAPTER_REGISTRY, MODEL_SPECS, BaseImageAdapter, GenerationResult
 from mlx_het_turbo.adapters.base import resolve_model_dir
+from mlx_het_turbo.adapters.minimax_h3_turbo import is_minimax_h3_model_ready
+from mlx_het_turbo.core.video_het import MINIMAX_H3_SPEC, select_video_het_policy
 from mlx_het_turbo.optimizations.ane_het import get_hardware_info
 from mlx_het_turbo.optimizations.memory import configure_metal_memory, release_memory
 from mlx_het_turbo.optimizations.qwen21_ane_ffn import is_ane_cache_ready
@@ -75,10 +77,21 @@ class ResidentEngine:
             return fn(*args, **kwargs)
         return self._executor.submit(fn, *args, **kwargs).result()
 
+    def _is_minimax_ane_ready(self) -> bool:
+        h3_dir = self.models_root / "MiniMax-H3-int8"
+        if not h3_dir.is_dir():
+            return False
+        for cdir in h3_dir.glob("MiniMax-H3-ane-int8*"):
+            if (cdir / "manifest.json").is_file() and (cdir / "ffn_00.mlmodelc").is_dir():
+                return True
+        return False
+
     def is_model_downloaded(self, model_id: str) -> bool:
         adapter_cls = ADAPTER_REGISTRY.get(model_id)
         if adapter_cls is None:
             return False
+        if model_id == "minimax-h3-turbo":
+            return is_minimax_h3_model_ready(self.models_root)
         resolved, _source = resolve_model_dir(adapter_cls.spec, self.models_root)
         return resolved is not None
 
@@ -86,15 +99,26 @@ class ResidentEngine:
         items = []
         for spec in MODEL_SPECS:
             resolved, source = resolve_model_dir(spec, self.models_root)
-            items.append({
+            downloaded = is_minimax_h3_model_ready(self.models_root) if spec.id == "minimax-h3-turbo" else (resolved is not None)
+            if spec.id == "qwen-image-2.1-turbo":
+                ane_ready = is_ane_cache_ready(self.models_root)
+            elif spec.id == "z-image-turbo":
+                ane_ready = is_zimage_ane_cache_ready(self.models_root)
+            elif spec.id == "minimax-h3-turbo":
+                ane_ready = self._is_minimax_ane_ready()
+            else:
+                ane_ready = False
+
+            entry: dict[str, Any] = {
                 "id": spec.id,
                 "name": spec.name,
                 "tagline": spec.tagline,
+                "modality": spec.modality,
                 "hf_repo": spec.hf_repo,
                 "parameters": spec.parameters,
-                "downloaded": resolved is not None,
-                "model_source": source,
-                "model_path": str(resolved) if resolved is not None else None,
+                "downloaded": downloaded,
+                "model_source": source if downloaded else "missing",
+                "model_path": str(resolved) if downloaded and resolved is not None else None,
                 "active": spec.id == self._active_model_id,
                 "default_width": spec.default_width,
                 "default_height": spec.default_height,
@@ -103,7 +127,17 @@ class ResidentEngine:
                 "presets": [asdict(p) for p in spec.presets],
                 "optimizations": list(spec.optimizations),
                 "capabilities": list(spec.capabilities),
-            })
+                "ane_cache_ready": ane_ready,
+                "default_num_frames": spec.default_num_frames,
+                "default_fps": spec.default_fps,
+                "supported_durations": [asdict(d) for d in spec.supported_durations],
+            }
+            if spec.modality == "video":
+                try:
+                    entry["recommended_policy"] = select_video_het_policy(MINIMAX_H3_SPEC).to_dict()
+                except Exception:
+                    pass
+            items.append(entry)
         return items
 
     def _resolve_mcp_command(self) -> str:
@@ -125,7 +159,9 @@ class ResidentEngine:
             "last_error": self._last_error,
             "last_traceback": self._last_traceback,
             "mcp_command": self._resolve_mcp_command(),
-            "ane_cache_ready": is_ane_cache_ready(self.models_root) or is_zimage_ane_cache_ready(self.models_root),
+            "ane_cache_ready": is_ane_cache_ready(self.models_root)
+            or is_zimage_ane_cache_ready(self.models_root)
+            or self._is_minimax_ane_ready(),
             "ane_active": ane_active,
             "hardware": asdict(self.hardware),
         }
@@ -209,6 +245,9 @@ class ResidentEngine:
         height: int | None = None,
         preset_id: str | None = None,
         seed: int | None = None,
+        num_frames: int | None = None,
+        fps: int | None = None,
+        audio_prompt: str | None = None,
     ) -> dict[str, Any]:
         return self._run_on_worker(
             self._generate_impl,
@@ -218,6 +257,9 @@ class ResidentEngine:
             height=height,
             preset_id=preset_id,
             seed=seed,
+            num_frames=num_frames,
+            fps=fps,
+            audio_prompt=audio_prompt,
         )
 
     def _generate_impl(
@@ -228,6 +270,9 @@ class ResidentEngine:
         height: int | None = None,
         preset_id: str | None = None,
         seed: int | None = None,
+        num_frames: int | None = None,
+        fps: int | None = None,
+        audio_prompt: str | None = None,
     ) -> dict[str, Any]:
         target_model = model_id or self._active_model_id
         if target_model is None:
@@ -253,31 +298,56 @@ class ResidentEngine:
             self._last_traceback = None
             self._op_started_at = time.perf_counter()
             self._state = "generating"
-            self._status_detail = f"Generating {w}x{h} with {spec.name}..."
+            is_video = spec.modality == "video"
+            self._status_detail = (
+                f"Generating {w}x{h} video ({num_frames or spec.default_num_frames}f) with {spec.name}..."
+                if is_video
+                else f"Generating {w}x{h} with {spec.name}..."
+            )
             self._progress = {"step": 0, "total": 0, "stage": "Encoding prompt", "percent": 5}
 
             def _on_step(step: int, total: int, stage: str) -> None:
-                if "Encoding" in stage:
+                if "Encoding" in stage or "Compiling" in stage or "Loading" in stage:
                     pct = 8
-                elif "VAE" in stage:
-                    pct = 92
+                elif "BigVGAN" in stage or "Audio" in stage or "Mux" in stage:
+                    pct = 96
+                elif "VAE" in stage or "Decoding Video" in stage:
+                    pct = 90
                 elif total > 0:
-                    pct = min(90, 12 + int(((step + 0.5) / total) * 78))
+                    pct = min(88, 12 + int(((step + 0.5) / total) * 76))
                 else:
                     pct = 10
                 self._progress = {"step": step, "total": total, "stage": stage, "percent": pct}
                 self._status_detail = stage
 
             try:
-                result: GenerationResult = self._adapter.generate(
-                    prompt=prompt,
-                    width=w,
-                    height=h,
-                    seed=actual_seed,
-                    preset_id=preset_id,
-                    progress_cb=_on_step,
-                )
-                record = self._persist_result(result)
+                if is_video:
+                    ts_id = int(time.time() * 1000)
+                    pre_id = f"{ts_id}_{spec.id}_{actual_seed}"
+                    pre_mp4 = self.outputs_root / f"{pre_id}.mp4"
+                    result: GenerationResult = self._adapter.generate_video(
+                        prompt=prompt,
+                        width=w,
+                        height=h,
+                        seed=actual_seed,
+                        preset_id=preset_id,
+                        num_frames=num_frames,
+                        fps=fps,
+                        audio_prompt=audio_prompt,
+                        output_video_path=pre_mp4,
+                        progress_cb=_on_step,
+                    )
+                    record = self._persist_result(result, forced_id=pre_id)
+                else:
+                    result = self._adapter.generate(
+                        prompt=prompt,
+                        width=w,
+                        height=h,
+                        seed=actual_seed,
+                        preset_id=preset_id,
+                        progress_cb=_on_step,
+                    )
+                    record = self._persist_result(result)
                 self._state = "ready"
                 self._op_started_at = None
                 self._status_detail = f"Completed in {result.telemetry.total_s:.2f}s"
@@ -563,28 +633,62 @@ class ResidentEngine:
         self,
         result: GenerationResult,
         source_image_id: str | None = None,
+        forced_id: str | None = None,
     ) -> dict[str, Any]:
         ts = int(time.time() * 1000)
-        image_id = f"{ts}_{result.model_id}_{result.seed}"
-        filename = f"{image_id}.png"
-        image_path = self.outputs_root / filename
-        meta_path = self.outputs_root / f"{image_id}.json"
+        item_id = forced_id or f"{ts}_{result.model_id}_{result.seed}"
+        meta_path = self.outputs_root / f"{item_id}.json"
 
-        result.image.save(image_path)
-        record: dict[str, Any] = {
-            "id": image_id,
-            "filename": filename,
-            "url": f"/outputs/{filename}",
-            "created_at": ts,
-            "model_id": result.model_id,
-            "preset_id": result.preset_id,
-            "prompt": result.prompt,
-            "width": result.width,
-            "height": result.height,
-            "seed": result.seed,
-            "mode": result.mode,
-            "telemetry": asdict(result.telemetry),
-        }
+        if result.media_type == "video":
+            filename = f"{item_id}.mp4"
+            dest_mp4 = self.outputs_root / filename
+            if result.video_path is not None and result.video_path.resolve() != dest_mp4.resolve():
+                shutil.move(str(result.video_path), str(dest_mp4))
+            poster_filename = f"{item_id}.poster.jpg"
+            poster_path = self.outputs_root / poster_filename
+            if result.image is not None:
+                result.image.convert("RGB").save(poster_path, format="JPEG", quality=90)
+            record: dict[str, Any] = {
+                "id": item_id,
+                "media_type": "video",
+                "filename": filename,
+                "url": f"/outputs/{filename}",
+                "poster_filename": poster_filename if poster_path.is_file() else None,
+                "poster_url": f"/outputs/{poster_filename}" if poster_path.is_file() else None,
+                "created_at": ts,
+                "model_id": result.model_id,
+                "preset_id": result.preset_id,
+                "prompt": result.prompt,
+                "width": result.width,
+                "height": result.height,
+                "seed": result.seed,
+                "mode": result.mode,
+                "num_frames": result.num_frames,
+                "fps": result.fps,
+                "duration_s": result.duration_s,
+                "has_audio": result.has_audio,
+                "audio_sample_rate": result.audio_sample_rate,
+                "telemetry": asdict(result.telemetry),
+            }
+        else:
+            filename = f"{item_id}.png"
+            image_path = self.outputs_root / filename
+            result.image.save(image_path)
+            record = {
+                "id": item_id,
+                "media_type": "image",
+                "filename": filename,
+                "url": f"/outputs/{filename}",
+                "created_at": ts,
+                "model_id": result.model_id,
+                "preset_id": result.preset_id,
+                "prompt": result.prompt,
+                "width": result.width,
+                "height": result.height,
+                "seed": result.seed,
+                "mode": result.mode,
+                "telemetry": asdict(result.telemetry),
+            }
         if source_image_id:
             record["source_image_id"] = source_image_id
         if result.mask_used:
@@ -672,23 +776,26 @@ class ResidentEngine:
         outputs_resolved = self.outputs_root.resolve()
         meta_path = (self.outputs_root / f"{item_id}.json").resolve()
         png_path = (self.outputs_root / f"{item_id}.png").resolve()
+        mp4_path = (self.outputs_root / f"{item_id}.mp4").resolve()
+        poster_path = (self.outputs_root / f"{item_id}.poster.jpg").resolve()
         if meta_path.parent != outputs_resolved or png_path.parent != outputs_resolved:
             raise ValueError(f"Invalid gallery item path: {item_id!r}")
 
-        referenced_png: Path | None = None
+        extra_targets: list[Path] = []
         if meta_path.is_file():
             try:
                 rec = json.loads(meta_path.read_text(encoding="utf-8"))
-                fname = str(rec.get("filename") or "").strip()
-                if fname and "/" not in fname and "\\" not in fname and ".." not in fname:
-                    cand = (self.outputs_root / fname).resolve()
-                    if cand.parent == outputs_resolved:
-                        referenced_png = cand
+                for key in ("filename", "poster_filename"):
+                    fname = str(rec.get(key) or "").strip()
+                    if fname and "/" not in fname and "\\" not in fname and ".." not in fname:
+                        cand = (self.outputs_root / fname).resolve()
+                        if cand.parent == outputs_resolved:
+                            extra_targets.append(cand)
             except Exception:
                 pass
 
         removed_any = False
-        for target in (meta_path, png_path, referenced_png):
+        for target in (meta_path, png_path, mp4_path, poster_path, *extra_targets):
             if target is not None and target.is_file():
                 target.unlink(missing_ok=True)
                 removed_any = True
@@ -716,6 +823,52 @@ def download_model_with_progress(
         raise ValueError(f"Unknown model_id: {model_id}")
 
     spec = adapter_cls.spec
+    if spec.download_files:
+        # Curated composite multi-repo download (e.g. MiniMax-H3 pruned INT8 + Sol-H3-VAE + Turbo LoRAs)
+        target_root = models_root / spec.local_dir
+        target_root.mkdir(parents=True, exist_ok=True)
+        total_files = len(spec.download_files)
+        started_at = time.perf_counter()
+        done_bytes_total = 0
+        for idx, (repo_id, remote_file, rel_dest) in enumerate(spec.download_files):
+            dest_file = target_root / rel_dest
+            dest_file.parent.mkdir(parents=True, exist_ok=True)
+            if dest_file.is_file():
+                done_bytes_total += dest_file.stat().st_size
+                if progress_cb is not None:
+                    progress_cb({
+                        "event": "progress",
+                        "model_id": model_id,
+                        "percent": round(((idx + 1) / total_files) * 100.0, 1),
+                        "downloaded_bytes": done_bytes_total,
+                        "total_bytes": max(done_bytes_total, 1),
+                        "speed_mbps": 0.0,
+                        "current_file": rel_dest,
+                        "files_done": idx + 1,
+                        "files_total": total_files,
+                    })
+                continue
+            local_dl = hf_hub_download(repo_id=repo_id, filename=remote_file, local_dir=str(target_root))
+            dl_path = Path(local_dl)
+            if dl_path.resolve() != dest_file.resolve() and dl_path.is_file():
+                shutil.move(str(dl_path), str(dest_file))
+            if dest_file.is_file():
+                done_bytes_total += dest_file.stat().st_size
+            elapsed = max(time.perf_counter() - started_at, 1e-3)
+            if progress_cb is not None:
+                progress_cb({
+                    "event": "progress",
+                    "model_id": model_id,
+                    "percent": round(((idx + 1) / total_files) * 100.0, 1),
+                    "downloaded_bytes": done_bytes_total,
+                    "total_bytes": max(done_bytes_total, 1),
+                    "speed_mbps": round((done_bytes_total / (1024.0 * 1024.0)) / elapsed, 2),
+                    "current_file": rel_dest,
+                    "files_done": idx + 1,
+                    "files_total": total_files,
+                })
+        return target_root
+
     existing, _source = resolve_model_dir(spec, models_root)
     if existing is not None:
         if progress_cb is not None:
