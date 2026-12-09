@@ -436,6 +436,8 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
     let hfRepo: String
     let parameters: String
     let downloaded: Bool
+    let modelSource: String?
+    let modelPath: String?
     let active: Bool
     let defaultWidth: Int
     let defaultHeight: Int
@@ -448,7 +450,10 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, name, tagline
         case hfRepo = "hf_repo"
-        case parameters, downloaded, active
+        case parameters, downloaded
+        case modelSource = "model_source"
+        case modelPath = "model_path"
+        case active
         case defaultWidth = "default_width"
         case defaultHeight = "default_height"
         case supportedSizes = "supported_sizes"
@@ -463,6 +468,8 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         hfRepo: String,
         parameters: String,
         downloaded: Bool,
+        modelSource: String? = nil,
+        modelPath: String? = nil,
         active: Bool,
         defaultWidth: Int = 768,
         defaultHeight: Int = 768,
@@ -482,6 +489,8 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         self.hfRepo = hfRepo
         self.parameters = parameters
         self.downloaded = downloaded
+        self.modelSource = modelSource
+        self.modelPath = modelPath
         self.active = active
         self.defaultWidth = defaultWidth
         self.defaultHeight = defaultHeight
@@ -500,6 +509,8 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         self.hfRepo = try c.decodeIfPresent(String.self, forKey: .hfRepo) ?? ""
         self.parameters = try c.decodeIfPresent(String.self, forKey: .parameters) ?? ""
         self.downloaded = try c.decodeIfPresent(Bool.self, forKey: .downloaded) ?? false
+        self.modelSource = try c.decodeIfPresent(String.self, forKey: .modelSource)
+        self.modelPath = try c.decodeIfPresent(String.self, forKey: .modelPath)
         self.active = try c.decodeIfPresent(Bool.self, forKey: .active) ?? false
         self.defaultWidth = try c.decodeIfPresent(Int.self, forKey: .defaultWidth) ?? 768
         self.defaultHeight = try c.decodeIfPresent(Int.self, forKey: .defaultHeight) ?? 768
@@ -508,6 +519,15 @@ struct ModelRecord: Decodable, Sendable, Equatable, Identifiable {
         self.presets = try c.decodeIfPresent([QualityPresetSpec].self, forKey: .presets) ?? []
         self.optimizations = try c.decodeIfPresent([String].self, forKey: .optimizations) ?? []
         self.aneCacheStatus = .notCompiled
+    }
+
+    var diskStatusLabel: String {
+        guard downloaded else { return "Missing" }
+        switch (modelSource ?? "").lowercased() {
+        case "hf_cache": return "HF Cache"
+        case "custom": return "Custom"
+        default: return "Local"
+        }
     }
 
     var shortName: String {
@@ -725,7 +745,12 @@ enum LocalRepoDiscovery {
         }
 
         candidates.append(URL(fileURLWithPath: fm.currentDirectoryPath))
-        candidates.append(fm.homeDirectoryForCurrentUser.appendingPathComponent("mlx-het-turbo"))
+        let home = fm.homeDirectoryForCurrentUser
+        candidates.append(home.appendingPathComponent("mlx-het-turbo"))
+        candidates.append(home.appendingPathComponent("Projects/mlx-het-turbo"))
+        candidates.append(home.appendingPathComponent("Developer/mlx-het-turbo"))
+        candidates.append(home.appendingPathComponent("code/mlx-het-turbo"))
+        candidates.append(home.appendingPathComponent("Desktop/mlx-het-turbo"))
 
         for dir in candidates {
             let pyproject = dir.appendingPathComponent("pyproject.toml")
@@ -800,12 +825,130 @@ enum LocalRepoDiscovery {
         return .nnv7
     }
 
-    static func scanLocalModels(repoRoot: URL?, activeModelID: String? = nil) -> [ModelRecord] {
-        let fm = FileManager.default
-        let isDownloaded: (String) -> Bool = { dirName in
-            guard let repoRoot else { return false }
-            return fm.fileExists(atPath: repoRoot.appendingPathComponent("models/\(dirName)").path)
+    static func hfHubCacheDir() -> URL {
+        let env = ProcessInfo.processInfo.environment
+        if let hub = env["HUGGINGFACE_HUB_CACHE"], !hub.isEmpty {
+            return URL(fileURLWithPath: (hub as NSString).expandingTildeInPath)
         }
+        if let hfHome = env["HF_HOME"], !hfHome.isEmpty {
+            return URL(fileURLWithPath: (hfHome as NSString).expandingTildeInPath).appendingPathComponent("hub")
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".cache/huggingface/hub")
+    }
+
+    private static func looksLikeModelSnapshot(_ dir: URL) -> Bool {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else {
+            return false
+        }
+        for marker in ["transformer", "model_index.json", "config.json", "vae"] {
+            if fm.fileExists(atPath: dir.appendingPathComponent(marker).path) {
+                return true
+            }
+        }
+        if let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            if entries.contains(where: { $0.pathExtension == "safetensors" }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func resolveModelLocation(
+        localDir: String,
+        hfRepo: String,
+        repoRoot: URL?,
+        customModelsDir: String?
+    ) -> (path: String?, source: String) {
+        let fm = FileManager.default
+        if let repoRoot {
+            let localPath = repoRoot.appendingPathComponent("models").appendingPathComponent(localDir)
+            if fm.fileExists(atPath: localPath.path) {
+                return (localPath.path, "local")
+            }
+        }
+
+        let repoLeaf = hfRepo.split(separator: "/").last.map(String.init) ?? ""
+        var customRoots: [String] = []
+        if let customModelsDir, !customModelsDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            customRoots.append(customModelsDir)
+        }
+        if let envCustom = ProcessInfo.processInfo.environment["MLX_HET_TURBO_MODELS_DIR"], !envCustom.isEmpty {
+            customRoots.append(contentsOf: envCustom.split(separator: ":").map(String.init))
+        }
+        for rawRoot in customRoots {
+            let expanded = (rawRoot.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).expandingTildeInPath
+            let base = URL(fileURLWithPath: expanded)
+            var candidates: [URL] = [base.appendingPathComponent(localDir)]
+            if !repoLeaf.isEmpty && repoLeaf != localDir {
+                candidates.append(base.appendingPathComponent(repoLeaf))
+            }
+            if base.lastPathComponent == localDir || (!repoLeaf.isEmpty && base.lastPathComponent == repoLeaf) {
+                candidates.append(base)
+            }
+            for cand in candidates where looksLikeModelSnapshot(cand) {
+                return (cand.path, "custom")
+            }
+        }
+
+        if hfRepo.contains("/") {
+            let cacheFolder = "models--" + hfRepo.replacingOccurrences(of: "/", with: "--")
+            let repoCache = hfHubCacheDir().appendingPathComponent(cacheFolder)
+            let snapshotsDir = repoCache.appendingPathComponent("snapshots")
+            let refMain = repoCache.appendingPathComponent("refs/main")
+            if let revRaw = try? String(contentsOf: refMain, encoding: .utf8) {
+                let rev = revRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rev.isEmpty {
+                    let snap = snapshotsDir.appendingPathComponent(rev)
+                    if looksLikeModelSnapshot(snap) {
+                        return (snap.path, "hf_cache")
+                    }
+                }
+            }
+            if let snaps = try? fm.contentsOfDirectory(
+                at: snapshotsDir,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                let sorted = snaps.sorted { lhs, rhs in
+                    let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    return lDate > rDate
+                }
+                for snap in sorted where looksLikeModelSnapshot(snap) {
+                    return (snap.path, "hf_cache")
+                }
+            }
+        }
+
+        return (nil, "missing")
+    }
+
+    static func scanLocalModels(
+        repoRoot: URL?,
+        activeModelID: String? = nil,
+        customModelsDir: String? = nil
+    ) -> [ModelRecord] {
+        let zLoc = resolveModelLocation(
+            localDir: "z-image-turbo-mflux-q8",
+            hfRepo: "mflux-community/z-image-turbo-mflux-q8",
+            repoRoot: repoRoot,
+            customModelsDir: customModelsDir
+        )
+        let qLoc = resolveModelLocation(
+            localDir: "Qwen-Image-2.1-Turbo-mflux-8bit",
+            hfRepo: "OsaurusAI/Qwen-Image-2.1-Turbo-mflux-8bit",
+            repoRoot: repoRoot,
+            customModelsDir: customModelsDir
+        )
+        let fLoc = resolveModelLocation(
+            localDir: "flux1-schnell-mflux-q8",
+            hfRepo: "mflux-community/FLUX.1-schnell-8bit",
+            repoRoot: repoRoot,
+            customModelsDir: customModelsDir
+        )
 
         return [
             ModelRecord(
@@ -814,7 +957,9 @@ enum LocalRepoDiscovery {
                 tagline: "6B DiT — sub-10s native 4-step & 9-step bilingual synthesis on Apple Silicon.",
                 hfRepo: "mflux-community/z-image-turbo-mflux-q8",
                 parameters: "6.0B DiT + Qwen3-4B",
-                downloaded: isDownloaded("z-image-turbo-mflux-q8"),
+                downloaded: zLoc.path != nil,
+                modelSource: zLoc.source,
+                modelPath: zLoc.path,
                 active: activeModelID == "z-image-turbo",
                 defaultWidth: 768,
                 defaultHeight: 768,
@@ -837,7 +982,9 @@ enum LocalRepoDiscovery {
                 tagline: "7B DiT — photorealism, architectural materials, and bilingual typography.",
                 hfRepo: "OsaurusAI/Qwen-Image-2.1-Turbo-mflux-8bit",
                 parameters: "7.0B DiT + Qwen3-VL",
-                downloaded: isDownloaded("Qwen-Image-2.1-Turbo-mflux-8bit"),
+                downloaded: qLoc.path != nil,
+                modelSource: qLoc.source,
+                modelPath: qLoc.path,
                 active: activeModelID == "qwen-image-2.1-turbo",
                 defaultWidth: 768,
                 defaultHeight: 768,
@@ -860,7 +1007,9 @@ enum LocalRepoDiscovery {
                 tagline: "12B MMDiT — fast 2-step turbo & 4-step rectified-flow synthesis.",
                 hfRepo: "mflux-community/FLUX.1-schnell-8bit",
                 parameters: "12.0B DiT + T5-XXL + CLIP-L",
-                downloaded: isDownloaded("flux1-schnell-mflux-q8"),
+                downloaded: fLoc.path != nil,
+                modelSource: fLoc.source,
+                modelPath: fLoc.path,
                 active: activeModelID == "flux1-schnell-turbo",
                 defaultWidth: 768,
                 defaultHeight: 768,

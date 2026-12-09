@@ -2439,11 +2439,18 @@ struct RuntimeView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         SectionEyebrow(text: "Registered Models", theme: theme)
-                        Text("Single-resident unified memory architecture prevents swap thrashing during model switches.")
+                        Text("Auto-discovers local models/, custom folders, and ~/.cache/huggingface/hub without duplicate downloads.")
                             .font(.system(size: 12))
                             .foregroundStyle(theme.inkSecondary)
                     }
                     Spacer()
+                    SecondaryInstrumentButton(
+                        title: "Models Folder...",
+                        symbol: "folder",
+                        theme: theme
+                    ) {
+                        store.chooseCustomModelsFolder()
+                    }
                     if store.serverStatus.activeModel != nil && store.isServerOnline {
                         SecondaryInstrumentButton(
                             title: "Unload & Free RAM",
@@ -2454,6 +2461,32 @@ struct RuntimeView: View {
                             store.unloadModel()
                         }
                     }
+                }
+
+                if let customDir = store.customModelsDir {
+                    HStack(spacing: 8) {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.inkSecondary)
+                        Text("Custom models folder: \(customDir)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(theme.inkSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Button("Reset") {
+                            store.clearCustomModelsFolder()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(theme.terracotta)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(theme.well)
+                    )
                 }
 
                 VStack(spacing: 0) {
@@ -2499,11 +2532,12 @@ struct RuntimeView: View {
                                 .frame(width: 176, alignment: .leading)
 
                             MicroBadge(
-                                label: model.downloaded ? "Downloaded" : "Missing",
+                                label: model.diskStatusLabel,
                                 tint: model.downloaded ? theme.sage : theme.inkTertiary,
                                 theme: theme,
                                 dot: model.downloaded
                             )
+                            .help(model.modelPath ?? "Checks models/, MLX_HET_TURBO_MODELS_DIR, and ~/.cache/huggingface/hub")
                             .frame(width: 100, alignment: .leading)
 
                             MicroBadge(

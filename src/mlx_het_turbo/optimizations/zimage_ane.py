@@ -303,7 +303,16 @@ def export_zimage_ane_cache(
     progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> Path:
     """Export & compile all 30 Z-Image-Turbo SRAM-chunked MIL/INT8 ANE caches."""
-    tdir = models_root / "z-image-turbo-mflux-q8" / "transformer"
+    from mlx_het_turbo.adapters.base import resolve_model_path
+
+    model_dir, _src = resolve_model_path(
+        "z-image-turbo-mflux-q8",
+        "mflux-community/z-image-turbo-mflux-q8",
+        models_root,
+    )
+    if model_dir is None:
+        model_dir = models_root / "z-image-turbo-mflux-q8"
+    tdir = model_dir / "transformer"
     if not (tdir / "model.safetensors.index.json").exists():
         raise FileNotFoundError(f"Z-Image-Turbo transformer weights not found at {tdir}")
 

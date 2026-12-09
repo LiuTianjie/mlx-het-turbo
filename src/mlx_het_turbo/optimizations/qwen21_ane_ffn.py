@@ -693,7 +693,15 @@ def export_qwen21_ane_cache(
     progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> Path:
     """Export & compile all 32 Qwen-Image-2.1 SRAM-chunked MIL/NNv7 FFN (+ QKV) INT8 ANE caches."""
-    model_dir = models_root / "Qwen-Image-2.1-Turbo-mflux-8bit"
+    from mlx_het_turbo.adapters.base import resolve_model_path
+
+    model_dir, _src = resolve_model_path(
+        "Qwen-Image-2.1-Turbo-mflux-8bit",
+        "OsaurusAI/Qwen-Image-2.1-Turbo-mflux-8bit",
+        models_root,
+    )
+    if model_dir is None:
+        model_dir = models_root / "Qwen-Image-2.1-Turbo-mflux-8bit"
     transformer_dir = model_dir / "transformer"
     if not (transformer_dir / "model.safetensors.index.json").exists():
         raise FileNotFoundError(f"Qwen-Image-2.1 transformer weights not found at {transformer_dir}")

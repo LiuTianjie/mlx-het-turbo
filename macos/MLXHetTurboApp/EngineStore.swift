@@ -25,6 +25,7 @@ final class EngineStore: ObservableObject {
     // Server Connection & Engine State
     @Published var serverURL: URL = URL(string: "http://127.0.0.1:8088")!
     @Published var repoRoot: URL?
+    @Published var customModelsDir: String?
     @Published var isServerOnline: Bool = false
     @Published var isStartingServer: Bool = false
     @Published var isStoppingServer: Bool = false
@@ -76,6 +77,8 @@ final class EngineStore: ObservableObject {
     init(autoStartPolling: Bool = true) {
         self.imageCache.countLimit = 80
         self.repoRoot = LocalRepoDiscovery.resolveRepoRoot()
+        let savedModelsDir = UserDefaults.standard.string(forKey: "MLXHetTurboCustomModelsDir")
+        self.customModelsDir = (savedModelsDir?.isEmpty == false) ? savedModelsDir : nil
         self.localChipName = SystemTelemetry.readLocalChipName()
         self.hardwareModel = SystemTelemetry.readHardwareModel()
         self.logicalCPUCount = SystemTelemetry.readLogicalCPUCount()
@@ -213,7 +216,8 @@ final class EngineStore: ObservableObject {
         if models.isEmpty || !isServerOnline {
             self.models = LocalRepoDiscovery.scanLocalModels(
                 repoRoot: repoRoot,
-                activeModelID: serverStatus.activeModel
+                activeModelID: serverStatus.activeModel,
+                customModelsDir: customModelsDir
             )
         }
 
@@ -510,16 +514,41 @@ final class EngineStore: ObservableObject {
         }
     }
 
+    func chooseCustomModelsFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Select Models Folder"
+        panel.message = "Choose a folder containing downloaded mflux / Hugging Face model weights."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        customModelsDir = url.path
+        UserDefaults.standard.set(url.path, forKey: "MLXHetTurboCustomModelsDir")
+        refreshLocalSnapshot()
+        showNotice("Models folder set to \(url.lastPathComponent). Restart server if running.", isError: false)
+    }
+
+    func clearCustomModelsFolder() {
+        customModelsDir = nil
+        UserDefaults.standard.removeObject(forKey: "MLXHetTurboCustomModelsDir")
+        refreshLocalSnapshot()
+        showNotice("Cleared custom models folder (using local models/ and HF cache).", isError: false)
+    }
+
     func startServer() {
         guard !isStartingServer, !isServerOnline else { return }
         guard let repoRoot else {
-            showNotice("Repository root not found. Set MLX_HET_TURBO_ROOT.", isError: true)
+            showNotice("Repository root not found. Install into ~/mlx-het-turbo or set MLX_HET_TURBO_ROOT.", isError: true)
             return
         }
 
-        let cliURL = repoRoot.appendingPathComponent(".venv/bin/mlx-het-turbo")
-        guard FileManager.default.isExecutableFile(atPath: cliURL.path) else {
-            showNotice("Executable not found at \(cliURL.path)", isError: true)
+        let candidateBins = [
+            repoRoot.appendingPathComponent(".venv/bin/mlx-het-turbo"),
+            URL(fileURLWithPath: "/opt/homebrew/bin/mlx-het-turbo"),
+            URL(fileURLWithPath: "/usr/local/bin/mlx-het-turbo")
+        ]
+        guard let cliURL = candidateBins.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
+            showNotice("mlx-het-turbo CLI not found. Run install.sh or create .venv first.", isError: true)
             return
         }
 
@@ -543,6 +572,9 @@ final class EngineStore: ObservableObject {
         ]
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUNBUFFERED"] = "1"
+        if let customModelsDir, !customModelsDir.isEmpty {
+            env["MLX_HET_TURBO_MODELS_DIR"] = customModelsDir
+        }
         proc.environment = env
 
         if let handle = try? FileHandle(forWritingTo: logURL) {
@@ -791,7 +823,11 @@ final class EngineStore: ObservableObject {
             aneActive: true,
             hardware: nil
         )
-        self.models = LocalRepoDiscovery.scanLocalModels(repoRoot: repoRoot, activeModelID: selectedModelID)
+        self.models = LocalRepoDiscovery.scanLocalModels(
+            repoRoot: repoRoot,
+            activeModelID: selectedModelID,
+            customModelsDir: customModelsDir
+        )
     }
 
     // MARK: - HTTP Helpers

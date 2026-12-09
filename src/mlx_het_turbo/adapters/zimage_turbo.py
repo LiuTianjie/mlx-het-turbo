@@ -21,6 +21,7 @@ from mlx_het_turbo.adapters.base import (
     ProgressCallback,
     QualityPreset,
     StepTelemetry,
+    resolve_model_dir,
 )
 from mlx_het_turbo.optimizations.fast_text import FastZImageTextEncoder
 from mlx_het_turbo.optimizations.memory import (
@@ -108,11 +109,12 @@ class ZImageTurboAdapter(BaseImageAdapter):
 
     def load(self, models_root: Path, progress_cb: Callable[[str], None] | None = None) -> None:
         configure_metal_memory()
-        model_dir = models_root / self.spec.local_dir
-        if not model_dir.exists():
+        model_dir, _source = resolve_model_dir(self.spec, models_root)
+        if model_dir is None:
+            expected = models_root / self.spec.local_dir
             raise FileNotFoundError(
-                f"Model directory not found: {model_dir}. "
-                f"Download {self.spec.hf_repo} into {model_dir} first."
+                f"Model directory not found at {expected}, MLX_HET_TURBO_MODELS_DIR, or Hugging Face Hub cache. "
+                f"Download {self.spec.hf_repo} into {expected} first."
             )
 
         if progress_cb:

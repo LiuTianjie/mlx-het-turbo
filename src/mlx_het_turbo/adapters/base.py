@@ -4,9 +4,107 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
 from typing import Callable
 from PIL import Image
+
+
+def _hf_hub_cache_dir() -> Path:
+    """Return the active Hugging Face Hub cache directory."""
+    hub_env = os.environ.get("HUGGINGFACE_HUB_CACHE", "").strip()
+    if hub_env:
+        return Path(hub_env).expanduser()
+    hf_home = os.environ.get("HF_HOME", "").strip()
+    if hf_home:
+        return Path(hf_home).expanduser() / "hub"
+    return Path.home() / ".cache" / "huggingface" / "hub"
+
+
+def _looks_like_model_snapshot(path: Path) -> bool:
+    """Return True when `path` looks like a populated Hugging Face / mflux weight directory."""
+    if not path.is_dir():
+        return False
+    for marker in ("transformer", "model_index.json", "config.json", "vae"):
+        if (path / marker).exists():
+            return True
+    try:
+        for child in path.iterdir():
+            if child.suffix == ".safetensors":
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def resolve_model_path(
+    local_dir: str,
+    hf_repo: str,
+    models_root: Path,
+) -> tuple[Path | None, str]:
+    """Locate existing model weights without duplicating downloads.
+
+    Search order:
+      1. `<models_root>/<local_dir>` (`"local"`)
+      2. Colon-separated directories in `MLX_HET_TURBO_MODELS_DIR` (`"custom"`)
+      3. Standard Hugging Face Hub cache (`~/.cache/huggingface/hub/models--<org>--<repo>/snapshots/...`, `"hf_cache"`)
+
+    Returns `(resolved_path, source_label)` where `source_label` is one of
+    `"local"`, `"custom"`, `"hf_cache"`, or `"missing"`.
+    """
+    local_candidate = models_root / local_dir
+    if local_candidate.exists():
+        return local_candidate, "local"
+
+    repo_leaf = hf_repo.split("/")[-1] if hf_repo else ""
+    custom_env = os.environ.get("MLX_HET_TURBO_MODELS_DIR", "").strip()
+    if custom_env:
+        for raw in custom_env.split(os.pathsep):
+            entry = raw.strip()
+            if not entry:
+                continue
+            base = Path(entry).expanduser()
+            candidates = [base / local_dir]
+            if repo_leaf and repo_leaf != local_dir:
+                candidates.append(base / repo_leaf)
+            if base.name in (local_dir, repo_leaf):
+                candidates.append(base)
+            for cand in candidates:
+                if cand.is_dir() and _looks_like_model_snapshot(cand):
+                    return cand, "custom"
+
+    if hf_repo and "/" in hf_repo:
+        repo_cache = _hf_hub_cache_dir() / f"models--{hf_repo.replace('/', '--')}"
+        snapshots_dir = repo_cache / "snapshots"
+        if snapshots_dir.is_dir():
+            ref_main = repo_cache / "refs" / "main"
+            if ref_main.is_file():
+                try:
+                    rev = ref_main.read_text(encoding="utf-8").strip()
+                    if rev:
+                        snap = snapshots_dir / rev
+                        if _looks_like_model_snapshot(snap):
+                            return snap, "hf_cache"
+                except OSError:
+                    pass
+            try:
+                snaps = sorted(
+                    (p for p in snapshots_dir.iterdir() if p.is_dir()),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )
+                for snap in snaps:
+                    if _looks_like_model_snapshot(snap):
+                        return snap, "hf_cache"
+            except OSError:
+                pass
+
+    return None, "missing"
+
+
+def resolve_model_dir(spec: "ModelSpec", models_root: Path) -> tuple[Path | None, str]:
+    """Resolve existing model weights for `spec` across local, custom, and HF Hub caches."""
+    return resolve_model_path(spec.local_dir, spec.hf_repo, models_root)
 
 
 @dataclass(frozen=True)

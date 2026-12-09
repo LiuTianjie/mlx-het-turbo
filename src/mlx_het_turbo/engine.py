@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, TypeVar
 
 from mlx_het_turbo.adapters import ADAPTER_REGISTRY, MODEL_SPECS, BaseImageAdapter, GenerationResult
+from mlx_het_turbo.adapters.base import resolve_model_dir
 from mlx_het_turbo.optimizations.ane_het import get_hardware_info
 from mlx_het_turbo.optimizations.memory import configure_metal_memory, release_memory
 from mlx_het_turbo.optimizations.qwen21_ane_ffn import is_ane_cache_ready
@@ -74,18 +75,22 @@ class ResidentEngine:
         adapter_cls = ADAPTER_REGISTRY.get(model_id)
         if adapter_cls is None:
             return False
-        return (self.models_root / adapter_cls.spec.local_dir).exists()
+        resolved, _source = resolve_model_dir(adapter_cls.spec, self.models_root)
+        return resolved is not None
 
     def list_models(self) -> list[dict[str, Any]]:
         items = []
         for spec in MODEL_SPECS:
+            resolved, source = resolve_model_dir(spec, self.models_root)
             items.append({
                 "id": spec.id,
                 "name": spec.name,
                 "tagline": spec.tagline,
                 "hf_repo": spec.hf_repo,
                 "parameters": spec.parameters,
-                "downloaded": (self.models_root / spec.local_dir).exists(),
+                "downloaded": resolved is not None,
+                "model_source": source,
+                "model_path": str(resolved) if resolved is not None else None,
                 "active": spec.id == self._active_model_id,
                 "default_width": spec.default_width,
                 "default_height": spec.default_height,

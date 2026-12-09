@@ -252,10 +252,15 @@ def _run_doctor(root: Path) -> None:
     print(f"  ANE Format    : {pref_fmt}")
     print(f"  Auto-Policy   : stream_te={stream_te} | bf16_dit={use_bf16} | ane_window={ane_win}")
     print("-" * 84)
+    from mlx_het_turbo.adapters.base import resolve_model_dir
+
     print("  Registered Models:")
     for spec in MODEL_SPECS:
-        dl = (models_root / spec.local_dir).exists()
-        print(f"    [{'OK' if dl else '--'}] {spec.id:<24} ({spec.parameters}) -> models/{spec.local_dir}")
+        resolved, source = resolve_model_dir(spec, models_root)
+        if resolved is not None:
+            print(f"    [OK] {spec.id:<24} ({spec.parameters}) -> {resolved} [{source}]")
+        else:
+            print(f"    [--] {spec.id:<24} ({spec.parameters}) -> models/{spec.local_dir} (or HF cache: {spec.hf_repo})")
     print("  Compiled ANE Caches:")
     for label, ready, sub in (
         ("Z-Image-Turbo", is_zimage_ane_cache_ready(models_root), "z-image-turbo-ane-int8"),

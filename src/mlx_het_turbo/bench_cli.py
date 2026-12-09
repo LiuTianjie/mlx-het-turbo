@@ -648,8 +648,15 @@ def _run_stock_reference(
     refs: dict[tuple[int, int, str], tuple[np.ndarray, float]] = {}
     if model_id == "z-image-turbo":
         from mflux.models.z_image.variants.z_image import ZImage
+        from mlx_het_turbo.adapters.base import resolve_model_path
 
-        model_dir = models_root / "z-image-turbo-mflux-q8"
+        model_dir, _src = resolve_model_path(
+            "z-image-turbo-mflux-q8",
+            "mflux-community/z-image-turbo-mflux-q8",
+            models_root,
+        )
+        if model_dir is None:
+            model_dir = models_root / "z-image-turbo-mflux-q8"
         stock = ZImage(model_path=str(model_dir), model_config=ModelConfig.z_image_turbo())
         try:
             preset_to_steps = {"fast": 4, "balanced": 6, "exact": 9}
@@ -668,8 +675,15 @@ def _run_stock_reference(
             release_memory()
     else:
         from mflux.models.qwen21.variants.txt2img.qwen_image_21 import QwenImage21
+        from mlx_het_turbo.adapters.base import resolve_model_path
 
-        model_dir = models_root / "Qwen-Image-2.1-Turbo-mflux-8bit"
+        model_dir, _src = resolve_model_path(
+            "Qwen-Image-2.1-Turbo-mflux-8bit",
+            "OsaurusAI/Qwen-Image-2.1-Turbo-mflux-8bit",
+            models_root,
+        )
+        if model_dir is None:
+            model_dir = models_root / "Qwen-Image-2.1-Turbo-mflux-8bit"
         stock = QwenImage21(model_path=str(model_dir), model_config=ModelConfig.qwen_image_21_turbo())
         try:
             for w, h in sizes:
