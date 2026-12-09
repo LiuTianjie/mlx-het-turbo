@@ -21,6 +21,8 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from mlx_het_turbo.engine import ResidentEngine
+from mlx_het_turbo.optimizations.ssd_flash import evict_os_page_cache
+from mlx_het_turbo.server.watchdog import ParentProcessWatchdog, start_parent_watchdog_from_env
 
 
 def _decode_b64_image(raw: str) -> Image.Image:
@@ -144,6 +146,7 @@ class EnhancePromptRequest(BaseModel):
 
 def create_app(project_root: Path, autoload_model: str | None = None) -> FastAPI:
     engine = ResidentEngine(project_root)
+    watchdog_ref: list[ParentProcessWatchdog | None] = [None]
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -152,6 +155,38 @@ def create_app(project_root: Path, autoload_model: str | None = None) -> FastAPI
             pid_file.write_text(str(os.getpid()), encoding="utf-8")
         except Exception:
             pass
+
+        def _on_parent_exit(reason: str) -> None:
+            print(
+                f"[mlx-het-turbo] Parent app exited ({reason}) — unloading models and releasing GPU/ANE/RAM...",
+                flush=True,
+            )
+            try:
+                engine.shutdown(evict_file_cache=True)
+            finally:
+                pid_file.unlink(missing_ok=True)
+                try:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                except OSError:
+                    pass
+
+        def _on_hard_timeout() -> None:
+            print(
+                "[mlx-het-turbo] Graceful teardown timed out after parent exit — evicting caches and forcing exit.",
+                flush=True,
+            )
+            try:
+                evict_os_page_cache(engine.models_root)
+            except Exception:
+                pass
+            pid_file.unlink(missing_ok=True)
+
+        watchdog_ref[0] = start_parent_watchdog_from_env(
+            on_parent_exit=_on_parent_exit,
+            on_hard_timeout=_on_hard_timeout,
+            force_exit_timeout_s=4.0,
+        )
+
         if (
             autoload_model
             and str(autoload_model).strip().lower() not in {"none", "off", "false"}
@@ -162,10 +197,12 @@ def create_app(project_root: Path, autoload_model: str | None = None) -> FastAPI
         try:
             yield
         finally:
-            engine.shutdown()
+            if watchdog_ref[0] is not None:
+                watchdog_ref[0].disarm()
+            engine.shutdown(evict_file_cache=True)
             pid_file.unlink(missing_ok=True)
 
-    app = FastAPI(title="mlx-het-turbo", version="0.6.4", lifespan=lifespan)
+    app = FastAPI(title="mlx-het-turbo", version="0.6.5", lifespan=lifespan)
     app.mount("/outputs", StaticFiles(directory=str(engine.outputs_root)), name="outputs")
     static_dir = Path(__file__).parent / "static"
 
@@ -226,7 +263,9 @@ def create_app(project_root: Path, autoload_model: str | None = None) -> FastAPI
 
     @app.post("/api/shutdown")
     def shutdown_server():
-        info = engine.shutdown()
+        if watchdog_ref[0] is not None:
+            watchdog_ref[0].disarm()
+        info = engine.shutdown(evict_file_cache=True)
 
         def _terminate() -> None:
             time.sleep(0.15)

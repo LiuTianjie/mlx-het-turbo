@@ -1574,10 +1574,13 @@ enum LocalRepoDiscovery {
             return cliText.contains("--no-preload") && cliText.contains("download-model")
         }
 
-        // Prefer a compatible workspace that already has a valid .venv/bin/python installed
+        // Prefer a compatible workspace that has a COMPLETE .venv (both python AND installed mlx-het-turbo entry point!)
         for dir in candidates {
             let venvPy = dir.appendingPathComponent(".venv/bin/python")
-            if isCompatibleWorkspace(dir) && fm.isExecutableFile(atPath: venvPy.path) {
+            let venvCLI = dir.appendingPathComponent(".venv/bin/mlx-het-turbo")
+            if isCompatibleWorkspace(dir)
+                && fm.isExecutableFile(atPath: venvPy.path)
+                && fm.isExecutableFile(atPath: venvCLI.path) {
                 return dir.standardizedFileURL
             }
         }

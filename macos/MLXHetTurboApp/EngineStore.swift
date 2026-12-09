@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import ImageIO
 import SwiftUI
@@ -149,13 +150,19 @@ final class EngineStore: ObservableObject {
     private var noticeTask: Task<Void, Never>?
     private var updateCheckTask: Task<Void, Never>?
     private var spawnedServerProcess: Process?
+    private var serverKeepalivePipe: Pipe?
     private var downloadProcesses: [String: Process] = [:]
+    private var downloadKeepalivePipes: [String: Pipe] = [:]
     private var downloadTasks: [String: Task<Void, Never>] = [:]
     private var cancelledDownloadIDs: Set<String> = []
     private var pendingDownloadModelID: String? = nil
     private let imageCache = NSCache<NSString, NSImage>()
     @Published var loadedThumbnails: [String: NSImage] = [:]
     private var pendingThumbnailIDs: Set<String> = []
+    private var thumbnailDecodeQueue: [GalleryItem] = []
+    private var activeThumbnailDecodes: Int = 0
+    private var bufferedDecodedThumbnails: [String: NSImage] = [:]
+    private var thumbnailFlushTask: Task<Void, Never>?
     private var lastGalleryPollDate: Date = .distantPast
     private var lastHardwarePollDate: Date = .distantPast
 
@@ -259,7 +266,7 @@ final class EngineStore: ObservableObject {
         if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
             return ver
         }
-        return "0.6.4"
+        return "0.6.5"
     }
 
     var needsRuntimeBootstrap: Bool {
@@ -713,15 +720,21 @@ final class EngineStore: ObservableObject {
 
     func pollOnce(forceAll: Bool) async {
         if let snap = SystemTelemetry.readMemorySnapshot() {
-            self.memory = snap
-            appendMemorySample(snap.usedGB)
+            let needsLiveWave = (selectedWorkspace == .silicon || showGlancePopover || memoryHistory.isEmpty)
+            let memoryDeltaSignificant = abs(snap.usedGB - memory.usedGB) >= 0.05
+                || abs(snap.availableGB - memory.availableGB) >= 0.05
+                || snap.pressure != memory.pressure
+            if needsLiveWave || memoryDeltaSignificant || forceAll {
+                self.memory = snap
+                appendMemorySample(snap.usedGB)
+            }
         }
 
         do {
             let status: ServerStatusResponse = try await getJSON("/api/status", session: fastSession)
-            self.isServerOnline = true
-            self.isStartingServer = false
-            self.serverStatus = status
+            if !self.isServerOnline { self.isServerOnline = true }
+            if self.isStartingServer { self.isStartingServer = false }
+            if self.serverStatus != status { self.serverStatus = status }
 
             let now = Date()
             if forceAll || models.isEmpty || now.timeIntervalSince(lastHardwarePollDate) > 6.0 {
@@ -734,14 +747,17 @@ final class EngineStore: ObservableObject {
                 lastGalleryPollDate = now
             }
         } catch {
-            self.isServerOnline = false
+            if self.isServerOnline { self.isServerOnline = false }
             if !isStartingServer {
-                self.serverStatus = ServerStatusResponse(
+                let offlineStatus = ServerStatusResponse(
                     state: "offline",
                     detail: L("本地服务未启动", "Local engine offline"),
                     activeModel: nil,
                     aneCacheReady: models.contains(where: { $0.aneCacheStatus.isReady })
                 )
+                if self.serverStatus != offlineStatus {
+                    self.serverStatus = offlineStatus
+                }
             }
             if forceAll {
                 refreshLocalSnapshot()
@@ -752,14 +768,20 @@ final class EngineStore: ObservableObject {
     private func fetchModelsFromServer() async {
         do {
             let resp: ModelsAPIResponse = try await getJSON("/api/models", session: fastSession)
-            var enriched = resp.models
-            for idx in enriched.indices {
-                enriched[idx].aneCacheStatus = LocalRepoDiscovery.detectANECacheStatus(
-                    for: enriched[idx].id,
-                    repoRoot: repoRoot
-                )
+            let root = self.repoRoot
+            let enriched: [ModelRecord] = await Task.detached(priority: .utility) {
+                var copy = resp.models
+                for idx in copy.indices {
+                    copy[idx].aneCacheStatus = LocalRepoDiscovery.detectANECacheStatus(
+                        for: copy[idx].id,
+                        repoRoot: root
+                    )
+                }
+                return copy
+            }.value
+            if self.models != enriched {
+                self.models = enriched
             }
-            self.models = enriched
         } catch {
             // Keep existing local list
         }
@@ -768,13 +790,13 @@ final class EngineStore: ObservableObject {
     private func fetchHardwareFromServer() async {
         do {
             let resp: HardwareAPIResponse = try await getJSON("/api/hardware", session: fastSession)
-            if let chip = resp.chip {
+            if let chip = resp.chip, self.detectedChip != chip {
                 self.detectedChip = chip
             }
-            if let cal = resp.calibrated {
+            if let cal = resp.calibrated, self.calibratedProfile != cal {
                 self.calibratedProfile = cal
             }
-            if let vp = resp.videoPolicy {
+            if let vp = resp.videoPolicy, self.videoPolicy != vp {
                 self.videoPolicy = vp
             }
         } catch {
@@ -785,24 +807,29 @@ final class EngineStore: ObservableObject {
     private func fetchGalleryFromServer() async {
         do {
             let resp: GalleryAPIResponse = try await getJSON("/api/gallery?limit=160", session: fastSession)
-            let fm = FileManager.default
-            let resolved: [GalleryItem] = resp.items.map { item in
-                var copy = item
-                if let repoRoot {
-                    let candidate = repoRoot.appendingPathComponent("outputs").appendingPathComponent(item.filename)
-                    if fm.fileExists(atPath: candidate.path) {
-                        copy.localFilePath = candidate.path
-                    }
-                    if let pf = item.posterFilename {
-                        let pCand = repoRoot.appendingPathComponent("outputs").appendingPathComponent(pf)
-                        if fm.fileExists(atPath: pCand.path) {
-                            copy.localPosterPath = pCand.path
+            let root = self.repoRoot
+            let resolved: [GalleryItem] = await Task.detached(priority: .utility) {
+                let fm = FileManager.default
+                return resp.items.map { item in
+                    var copy = item
+                    if let root {
+                        let candidate = root.appendingPathComponent("outputs").appendingPathComponent(item.filename)
+                        if fm.fileExists(atPath: candidate.path) {
+                            copy.localFilePath = candidate.path
+                        }
+                        if let pf = item.posterFilename {
+                            let pCand = root.appendingPathComponent("outputs").appendingPathComponent(pf)
+                            if fm.fileExists(atPath: pCand.path) {
+                                copy.localPosterPath = pCand.path
+                            }
                         }
                     }
+                    return copy
                 }
-                return copy
+            }.value
+            if self.galleryItems != resolved {
+                self.galleryItems = resolved
             }
-            self.galleryItems = resolved
             if studioMode != .edit && activeStudioItem == nil && !resolved.isEmpty {
                 selectInitialStudioArtwork(from: resolved)
             }
@@ -958,26 +985,15 @@ final class EngineStore: ObservableObject {
 
     // MARK: - Built-in Streaming Model Downloader
 
-    private func resolveCLIBinary() -> URL? {
-        var candidates: [URL] = []
-        if let repoRoot {
-            candidates.append(repoRoot.appendingPathComponent(".venv/bin/mlx-het-turbo"))
-        }
-        candidates.append(URL(fileURLWithPath: "/opt/homebrew/bin/mlx-het-turbo"))
-        candidates.append(URL(fileURLWithPath: "/usr/local/bin/mlx-het-turbo"))
-        return candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
-    }
-
-    /// Prefer invoking `.venv/bin/python -m mlx_het_turbo.cli` directly so paths with spaces never break POSIX `#!` shebangs.
+    /// Require BOTH `.venv/bin/python` AND `.venv/bin/mlx-het-turbo` inside `repoRoot`
+    /// so an interrupted half-built `.venv` (or stale global binary) never masquerades as a ready runtime.
     private func resolvePythonCLI() -> (executable: URL, prefixArgs: [String])? {
-        if let repoRoot {
-            let venvPython = repoRoot.appendingPathComponent(".venv/bin/python")
-            if FileManager.default.isExecutableFile(atPath: venvPython.path) {
-                return (venvPython, ["-m", "mlx_het_turbo.cli"])
-            }
-        }
-        if let cli = resolveCLIBinary() {
-            return (cli, [])
+        guard let repoRoot else { return nil }
+        let venvPython = repoRoot.appendingPathComponent(".venv/bin/python")
+        let venvInstalledMarker = repoRoot.appendingPathComponent(".venv/bin/mlx-het-turbo")
+        if FileManager.default.isExecutableFile(atPath: venvPython.path)
+            && FileManager.default.isExecutableFile(atPath: venvInstalledMarker.path) {
+            return (venvPython, ["-m", "mlx_het_turbo.cli"])
         }
         return nil
     }
@@ -1050,22 +1066,31 @@ final class EngineStore: ObservableObject {
         }
         args.append(contentsOf: ["download-model", "--model", modelID, "--json-progress"])
         proc.arguments = args
-        proc.environment = Self.enrichedEnvironment(customModelsDir: customModelsDir)
-
+        let keepalivePipe = Self.makeClosableKeepalivePipe()
         let outPipe = Pipe()
         let errPipe = Pipe()
+        proc.standardInput = keepalivePipe
         proc.standardOutput = outPipe
         proc.standardError = errPipe
 
+        var dlEnv = Self.enrichedEnvironment(customModelsDir: customModelsDir)
+        dlEnv["MLX_HET_PARENT_PID"] = "\(ProcessInfo.processInfo.processIdentifier)"
+        dlEnv["MLX_HET_WATCH_STDIN_EOF"] = "1"
+        proc.environment = dlEnv
+
         do {
             try proc.run()
+            try? keepalivePipe.fileHandleForReading.close()
         } catch {
+            try? keepalivePipe.fileHandleForWriting.close()
+            try? keepalivePipe.fileHandleForReading.close()
             modelDownloads.removeValue(forKey: modelID)
             showNotice(L("启动下载失败：\(error.localizedDescription)", "Failed to start download: \(error.localizedDescription)"), isError: true)
             return
         }
 
         downloadProcesses[modelID] = proc
+        downloadKeepalivePipes[modelID] = keepalivePipe
         let handle = outPipe.fileHandleForReading
 
         let streamTask = Task.detached { [weak self] in
@@ -1139,6 +1164,9 @@ final class EngineStore: ObservableObject {
 
     func cancelModelDownload(_ modelID: String) {
         cancelledDownloadIDs.insert(modelID)
+        if let pipe = downloadKeepalivePipes.removeValue(forKey: modelID) {
+            try? pipe.fileHandleForWriting.close()
+        }
         if let proc = downloadProcesses.removeValue(forKey: modelID), proc.isRunning {
             proc.terminate()
         }
@@ -1150,6 +1178,9 @@ final class EngineStore: ObservableObject {
     }
 
     private func finishModelDownload(modelID: String, errorMessage: String?) {
+        if let pipe = downloadKeepalivePipes.removeValue(forKey: modelID) {
+            try? pipe.fileHandleForWriting.close()
+        }
         downloadProcesses.removeValue(forKey: modelID)
         downloadTasks.removeValue(forKey: modelID)
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
@@ -1565,7 +1596,15 @@ final class EngineStore: ObservableObject {
             "--port", "8088",
             "--no-preload"
         ]
-        proc.environment = Self.enrichedEnvironment(customModelsDir: customModelsDir)
+        // Attach a kernel-monitored keepalive pipe (FD_CLOEXEC on write end) + parent PID env so that
+        // even a hard Force Quit (SIGKILL / Opt+Cmd+Esc) immediately triggers Python engine shutdown & RAM release.
+        let keepalivePipe = Self.makeClosableKeepalivePipe()
+        proc.standardInput = keepalivePipe
+
+        var serverEnv = Self.enrichedEnvironment(customModelsDir: customModelsDir)
+        serverEnv["MLX_HET_PARENT_PID"] = "\(ProcessInfo.processInfo.processIdentifier)"
+        serverEnv["MLX_HET_WATCH_STDIN_EOF"] = "1"
+        proc.environment = serverEnv
 
         do {
             // Truncate old server.log on each fresh launch so failure diagnostics always show the current error
@@ -1575,6 +1614,12 @@ final class EngineStore: ObservableObject {
                 proc.standardError = handle
             }
             try proc.run()
+            // Close the read end in the parent so ONLY the child owns fd 0; parent keeps write end open until exit.
+            try? keepalivePipe.fileHandleForReading.close()
+            if let oldPipe = self.serverKeepalivePipe {
+                try? oldPipe.fileHandleForWriting.close()
+            }
+            self.serverKeepalivePipe = keepalivePipe
             self.spawnedServerProcess = proc
             showNotice(L("正在启动本地推理引擎…", "Starting local inference engine..."), isError: false)
             Task {
@@ -1583,6 +1628,15 @@ final class EngineStore: ObservableObject {
                     if !proc.isRunning {
                         let tailErr = Self.readLastLogErrorLine(from: logURL)
                         self.isStartingServer = false
+                        let lowerErr = tailErr.lowercased()
+                        if lowerErr.contains("no module named") || lowerErr.contains("finding module specification") {
+                            self.showNotice(
+                                self.L("检测到依赖尚未安装完整，正在自动补全运行环境…", "Incomplete Python environment detected — auto-repairing now..."),
+                                isError: false
+                            )
+                            self.bootstrapLocalRuntime()
+                            return
+                        }
                         self.showNotice(
                             tailErr.isEmpty
                                 ? self.L("本地引擎异常退出，可在「设置 → 开发者」打开日志查看", "Engine exited unexpectedly — open logs in Settings → Developer")
@@ -1597,9 +1651,18 @@ final class EngineStore: ObservableObject {
                 self.isStartingServer = false
             }
         } catch {
+            try? keepalivePipe.fileHandleForWriting.close()
+            try? keepalivePipe.fileHandleForReading.close()
             self.isStartingServer = false
             showNotice(L("启动失败：\(error.localizedDescription)", "Failed to launch engine: \(error.localizedDescription)"), isError: true)
         }
+    }
+
+    private static func makeClosableKeepalivePipe() -> Pipe {
+        let pipe = Pipe()
+        // Prevent any future unrelated child process from inheriting our write FD (guarantees instant EOF on SIGKILL).
+        _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC)
+        return pipe
     }
 
     private static func readLastLogErrorLine(from url: URL) -> String {
@@ -1622,6 +1685,10 @@ final class EngineStore: ObservableObject {
             if isServerOnline {
                 _ = try? await postEmptyRaw("/api/shutdown", session: fastSession)
             }
+            if let pipe = serverKeepalivePipe {
+                try? pipe.fileHandleForWriting.close()
+                serverKeepalivePipe = nil
+            }
             if let proc = spawnedServerProcess, proc.isRunning {
                 proc.terminate()
             }
@@ -1630,6 +1697,61 @@ final class EngineStore: ObservableObject {
             await pollOnce(forceAll: true)
             showNotice(L("引擎已停止，统一内存已释放", "Engine stopped and memory released"), isError: false)
         }
+    }
+
+    /// Synchronous teardown invoked by `DesktopAppDelegate.applicationWillTerminate` (Cmd+Q / Dock Quit).
+    /// Force Quit (SIGKILL) is independently handled by the kernel closing `serverKeepalivePipe` -> instant Python shutdown.
+    func terminateEngineOnAppQuit() {
+        stopPolling()
+        updateCheckTask?.cancel()
+        thumbnailFlushTask?.cancel()
+
+        for (_, pipe) in downloadKeepalivePipes {
+            try? pipe.fileHandleForWriting.close()
+        }
+        downloadKeepalivePipes.removeAll()
+        for (_, task) in downloadTasks {
+            task.cancel()
+        }
+        downloadTasks.removeAll()
+        for (_, proc) in downloadProcesses where proc.isRunning {
+            proc.terminate()
+        }
+        downloadProcesses.removeAll()
+
+        let proc = spawnedServerProcess
+        let shouldShutdownServer = (proc?.isRunning == true)
+
+        if shouldShutdownServer {
+            let shutdownURL = serverURL.appendingPathComponent("api/shutdown")
+            var req = URLRequest(url: shutdownURL)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 1.5
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.timeoutIntervalForRequest = 1.5
+            cfg.timeoutIntervalForResource = 1.5
+            let session = URLSession(configuration: cfg)
+            let sem = DispatchSemaphore(value: 0)
+            session.dataTask(with: req) { _, _, _ in
+                sem.signal()
+            }.resume()
+            _ = sem.wait(timeout: .now() + 1.5)
+            session.invalidateAndCancel()
+        }
+
+        if let pipe = serverKeepalivePipe {
+            try? pipe.fileHandleForWriting.close()
+            serverKeepalivePipe = nil
+        }
+
+        if let proc, proc.isRunning {
+            proc.terminate()
+            let deadline = Date().addingTimeInterval(0.6)
+            while proc.isRunning && Date() < deadline {
+                usleep(25_000)
+            }
+        }
+        spawnedServerProcess = nil
     }
 
     func openWebStudio() {
@@ -2615,32 +2737,65 @@ final class EngineStore: ObservableObject {
     }
 
     func requestThumbnail(for item: GalleryItem) {
-        if loadedThumbnails[item.id] != nil || pendingThumbnailIDs.contains(item.id) {
+        if loadedThumbnails[item.id] != nil
+            || bufferedDecodedThumbnails[item.id] != nil
+            || pendingThumbnailIDs.contains(item.id) {
             return
         }
         if let full = imageCache.object(forKey: item.id as NSString) {
-            loadedThumbnails[item.id] = full
+            bufferedDecodedThumbnails[item.id] = full
+            scheduleThumbnailFlush()
             return
         }
         pendingThumbnailIDs.insert(item.id)
-        let repo = self.repoRoot
-        let itemCopy = item
-        Task.detached(priority: .userInitiated) {
-            let decoded: CGImage? = Self.decodeThumbnailCGImage(for: itemCopy, repoRoot: repo, maxPixel: 560)
-            await MainActor.run { [weak self] in
+        thumbnailDecodeQueue.append(item)
+        pumpThumbnailDecodeQueue()
+    }
+
+    private func pumpThumbnailDecodeQueue() {
+        let maxConcurrent = 4
+        while activeThumbnailDecodes < maxConcurrent && !thumbnailDecodeQueue.isEmpty {
+            let itemCopy = thumbnailDecodeQueue.removeFirst()
+            let repo = self.repoRoot
+            activeThumbnailDecodes += 1
+            Task.detached(priority: .utility) {
+                let decoded: CGImage? = Self.decodeThumbnailCGImage(for: itemCopy, repoRoot: repo, maxPixel: 560)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.activeThumbnailDecodes = max(0, self.activeThumbnailDecodes - 1)
+                    self.pendingThumbnailIDs.remove(itemCopy.id)
+                    if let decoded {
+                        let img = NSImage(cgImage: decoded, size: NSSize(width: decoded.width, height: decoded.height))
+                        self.bufferedDecodedThumbnails[itemCopy.id] = img
+                        self.scheduleThumbnailFlush()
+                    }
+                    self.pumpThumbnailDecodeQueue()
+                }
+            }
+        }
+    }
+
+    private func scheduleThumbnailFlush() {
+        guard thumbnailFlushTask == nil else { return }
+        thumbnailFlushTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(65))
+            await MainActor.run {
                 guard let self else { return }
-                self.pendingThumbnailIDs.remove(itemCopy.id)
-                if let decoded {
-                    let img = NSImage(cgImage: decoded, size: NSSize(width: decoded.width, height: decoded.height))
-                    self.loadedThumbnails[itemCopy.id] = img
-                    if self.loadedThumbnails.count > 160 {
-                        // Trim oldest entries gently to bound RAM
-                        let excess = self.loadedThumbnails.count - 120
-                        for key in self.loadedThumbnails.keys.prefix(excess) {
-                            self.loadedThumbnails.removeValue(forKey: key)
-                        }
+                self.thumbnailFlushTask = nil
+                guard !self.bufferedDecodedThumbnails.isEmpty else { return }
+                let batch = self.bufferedDecodedThumbnails
+                self.bufferedDecodedThumbnails.removeAll(keepingCapacity: true)
+                var merged = self.loadedThumbnails
+                for (k, v) in batch {
+                    merged[k] = v
+                }
+                if merged.count > 180 {
+                    let excess = merged.count - 140
+                    for key in merged.keys.prefix(excess) {
+                        merged.removeValue(forKey: key)
                     }
                 }
+                self.loadedThumbnails = merged
             }
         }
     }

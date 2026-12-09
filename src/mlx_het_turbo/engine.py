@@ -48,6 +48,7 @@ class ResidentEngine:
         self.outputs_root.mkdir(parents=True, exist_ok=True)
 
         self._lock = threading.Lock()
+        self._shutdown_lock = threading.Lock()
         # Pin ALL MLX/Metal/ANE operations (load, warmup, generate, unload) to ONE dedicated
         # OS worker thread so mx.compile() thread-local streams never collide across FastAPI
         # threadpool workers (`RuntimeError: There is no Stream(cpu, 1) in current thread`).
@@ -718,14 +719,15 @@ class ResidentEngine:
 
     def shutdown(self, evict_file_cache: bool = True) -> dict[str, Any]:
         """Idempotent graceful teardown: destroy ANE IOSurface pools, free Metal cache & OS page cache."""
-        if self._closed:
-            return {
-                "ok": True,
-                "state": "stopped",
-                "detail": "Engine already stopped",
-                "evicted_files": 0,
-            }
-        self._closed = True
+        with self._shutdown_lock:
+            if self._closed:
+                return {
+                    "ok": True,
+                    "state": "stopped",
+                    "detail": "Engine already stopped",
+                    "evicted_files": 0,
+                }
+            self._closed = True
         try:
             self._run_on_worker(self._shutdown_worker_impl)
         except Exception:

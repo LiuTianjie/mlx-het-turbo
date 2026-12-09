@@ -343,6 +343,12 @@ def main() -> None:
         import json
         import sys
         from mlx_het_turbo.engine import download_model_with_progress
+        from mlx_het_turbo.server.watchdog import start_parent_watchdog_from_env
+
+        dl_watchdog = start_parent_watchdog_from_env(
+            on_parent_exit=lambda _reason: os.kill(os.getpid(), signal.SIGTERM),
+            force_exit_timeout_s=1.5,
+        )
 
         def _on_dl_progress(payload: dict) -> None:
             if args.json_progress:
@@ -385,6 +391,9 @@ def main() -> None:
             else:
                 print(f"\n[mlx-het-turbo] Download failed: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
+        finally:
+            if dl_watchdog is not None:
+                dl_watchdog.disarm()
     elif args.command == "bench":
         from mlx_het_turbo.bench_cli import run_bench_from_args
 

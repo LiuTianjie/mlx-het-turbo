@@ -175,6 +175,8 @@ if ! uv pip install --python .venv/bin/python --color never -e ".[ane]"; then
   UV_DEFAULT_INDEX="https://mirrors.aliyun.com/pypi/simple" \
     uv pip install --python .venv/bin/python --color never -e ".[ane]"
 fi
+# Verify core runtime modules import cleanly before declaring installation complete
+.venv/bin/python -c "import mlx.core, fastapi, uvicorn, mflux, mlx_het_turbo.cli" || die "Core runtime import verification failed."
 
 # 7. Install bundled pre-compiled ANE bridge OR compile native Swift IOSurface CoreML ANE bridge
 SWIFT_SRC="$PROJECT_ROOT/src/mlx_het_turbo/native/ane_ffn_bridge.swift"

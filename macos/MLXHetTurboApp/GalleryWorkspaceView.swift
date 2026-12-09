@@ -303,55 +303,63 @@ struct GalleryView: View {
         .pointingHandCursor()
     }
 
-    // MARK: - Frameless Aspect-Aware Masonry Art Wall
+    // MARK: - Frameless Aspect-Aware Masonry Art Wall (Deterministic O(N) Layout — Zero LazyVStack Hang!)
 
     private var masonryArtWall: some View {
         let colCount = max(2, min(5, store.galleryColumnCount))
-        let columns = balancedMasonryColumns(items: items, columnCount: colCount)
+        let lang = store.language
+        let sortOrder = store.gallerySortOrder
+        let selectionMode = store.isGallerySelectionMode
+        let selectedIDs = store.selectedGalleryIDs
+        let repoRoot = store.repoRoot
 
         return SnapshotSafeScrollContainer {
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(0..<colCount, id: \.self) { colIdx in
-                    LazyVStack(spacing: 10) {
-                        ForEach(columns[colIdx]) { item in
-                            GalleryArtworkTile(
-                                store: store,
-                                item: item,
-                                theme: theme,
-                                isSelectionMode: store.isGallerySelectionMode,
-                                isSelected: store.selectedGalleryIDs.contains(item.id)
-                            )
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
+            MasonryGridLayout(columns: colCount, spacing: 10) {
+                ForEach(items) { item in
+                    let clampedAR = CGFloat(min(max(item.aspectRatio, 0.55), 2.1))
+                    let thumb = isSnapshotRendering
+                        ? (store.cachedThumbnail(for: item) ?? store.loadImage(for: item))
+                        : store.cachedThumbnail(for: item)
+                    GalleryArtworkTile(
+                        item: item,
+                        thumbnail: thumb,
+                        theme: theme,
+                        language: lang,
+                        sortOrder: sortOrder,
+                        isSelectionMode: selectionMode,
+                        isSelected: selectedIDs.contains(item.id),
+                        mediaURL: item.localMediaURL(repoRoot: repoRoot),
+                        onAppearTile: {
+                            if !isSnapshotRendering {
+                                store.requestThumbnail(for: item)
+                            }
+                        },
+                        onTap: {
+                            PicavinciHaptics.generic()
+                            if store.isGallerySelectionMode {
+                                store.toggleGalleryItemSelection(item.id)
+                            } else {
+                                store.openLightbox(for: item)
+                            }
+                        },
+                        onOpenLightbox: {
+                            withAnimation(DS.Motion.panelSpring) { store.openLightbox(for: item) }
+                        },
+                        onEnterEdit: { store.enterEditMode(with: item) },
+                        onReuseInStudio: { store.reuseInStudio(item) },
+                        onCopy: { store.copyArtwork(item) },
+                        onSave: { store.saveArtwork(item) },
+                        onRevealInFinder: { store.revealInFinder(item) },
+                        onDelete: { store.deleteGalleryItem(item) }
+                    )
+                    .equatable()
+                    .layoutValue(key: MasonryAspectRatioKey.self, value: clampedAR)
                 }
             }
             .padding(.horizontal, 24)
             .padding(.top, topHeaderReservedHeight + 4)
-            .padding(.bottom, store.isGallerySelectionMode ? 88 : 36)
+            .padding(.bottom, selectionMode ? 88 : 36)
         }
-    }
-
-    /// Distributes items into balanced columns by estimated height (1 / aspectRatio) so landscape videos,
-    /// square renders, and vertical portraits form a true frameless Apple Photos / Lightroom masonry wall.
-    private func balancedMasonryColumns(items: [GalleryItem], columnCount: Int) -> [[GalleryItem]] {
-        var buckets = Array(repeating: [GalleryItem](), count: columnCount)
-        var heights = Array(repeating: 0.0, count: columnCount)
-
-        for item in items {
-            var shortestIdx = 0
-            var minH = heights[0]
-            for idx in 1..<columnCount {
-                if heights[idx] < minH {
-                    minH = heights[idx]
-                    shortestIdx = idx
-                }
-            }
-            buckets[shortestIdx].append(item)
-            let clampedAR = min(max(item.aspectRatio, 0.55), 2.1)
-            heights[shortestIdx] += (1.0 / clampedAR) + 0.06
-        }
-        return buckets
     }
 
     // MARK: - Empty Stage
@@ -438,55 +446,140 @@ struct GalleryView: View {
     }
 }
 
-// MARK: - Frameless Gallery Artwork Tile (Zero Box, Zero Badge Collision, .draggable)
+// MARK: - Deterministic O(N) Masonry Grid Layout (Eliminates SwiftUI Multi-Column LazyVStack Hang)
 
-private struct GalleryArtworkTile: View {
-    @ObservedObject var store: EngineStore
-    let item: GalleryItem
-    let theme: InstrumentTheme
-    let isSelectionMode: Bool
-    let isSelected: Bool
+private struct MasonryAspectRatioKey: LayoutValueKey {
+    static let defaultValue: CGFloat = 1.0
+}
 
-    @Environment(\.isSnapshotRendering) private var isSnapshotRendering
-    @State private var isHovered: Bool = false
+private struct MasonryGridLayout: Layout {
+    let columns: Int
+    let spacing: CGFloat
 
-    private var thumbnail: NSImage? {
-        if isSnapshotRendering {
-            return store.cachedThumbnail(for: item) ?? store.loadImage(for: item)
-        }
-        return store.cachedThumbnail(for: item)
+    struct Cache {
+        var width: CGFloat = -1
+        var columns: Int = 0
+        var frames: [CGRect] = []
+        var totalHeight: CGFloat = 0
     }
 
-    private var clampedAspectRatio: CGFloat {
-        CGFloat(min(max(item.aspectRatio, 0.55), 2.1))
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache()
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.width = -1
+    }
+
+    private func computeLayout(width: CGFloat, subviews: Subviews, cache: inout Cache) {
+        let cols = max(1, columns)
+        let safeWidth = max(120, width)
+        if abs(cache.width - safeWidth) < 0.5 && cache.columns == cols && cache.frames.count == subviews.count {
+            return
+        }
+
+        let colWidth = max(40, (safeWidth - spacing * CGFloat(cols - 1)) / CGFloat(cols))
+        var colHeights = Array(repeating: CGFloat(0), count: cols)
+        var frames: [CGRect] = []
+        frames.reserveCapacity(subviews.count)
+
+        for subview in subviews {
+            var shortestIdx = 0
+            var minH = colHeights[0]
+            if cols > 1 {
+                for idx in 1..<cols where colHeights[idx] < minH {
+                    minH = colHeights[idx]
+                    shortestIdx = idx
+                }
+            }
+
+            let ar = min(max(subview[MasonryAspectRatioKey.self], 0.55), 2.1)
+            let tileHeight = max(48, (colWidth / ar).rounded(.toNearestOrAwayFromZero))
+            let x = CGFloat(shortestIdx) * (colWidth + spacing)
+            let y = colHeights[shortestIdx]
+            frames.append(CGRect(x: x, y: y, width: colWidth, height: tileHeight))
+            colHeights[shortestIdx] = y + tileHeight + spacing
+        }
+
+        cache.width = safeWidth
+        cache.columns = cols
+        cache.frames = frames
+        cache.totalHeight = max(0, (colHeights.max() ?? 0) - spacing)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let width = proposal.width ?? 960
+        computeLayout(width: width, subviews: subviews, cache: &cache)
+        return CGSize(width: width, height: cache.totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        computeLayout(width: bounds.width, subviews: subviews, cache: &cache)
+        for (idx, subview) in subviews.enumerated() where idx < cache.frames.count {
+            let rect = cache.frames[idx]
+            subview.place(
+                at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: rect.width, height: rect.height)
+            )
+        }
+    }
+}
+
+// MARK: - Frameless Gallery Artwork Tile (Equatable, Zero Store Observation, Concrete Overlays)
+
+private struct GalleryArtworkTile: View, Equatable {
+    let item: GalleryItem
+    let thumbnail: NSImage?
+    let theme: InstrumentTheme
+    let language: AppLanguage
+    let sortOrder: GallerySortOrder
+    let isSelectionMode: Bool
+    let isSelected: Bool
+    let mediaURL: URL?
+
+    let onAppearTile: () -> Void
+    let onTap: () -> Void
+    let onOpenLightbox: () -> Void
+    let onEnterEdit: () -> Void
+    let onReuseInStudio: () -> Void
+    let onCopy: () -> Void
+    let onSave: () -> Void
+    let onRevealInFinder: () -> Void
+    let onDelete: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    nonisolated static func == (lhs: GalleryArtworkTile, rhs: GalleryArtworkTile) -> Bool {
+        lhs.item == rhs.item
+            && lhs.thumbnail === rhs.thumbnail
+            && lhs.theme.isDark == rhs.theme.isDark
+            && lhs.language == rhs.language
+            && lhs.sortOrder == rhs.sortOrder
+            && lhs.isSelectionMode == rhs.isSelectionMode
+            && lhs.isSelected == rhs.isSelected
+            && lhs.mediaURL == rhs.mediaURL
     }
 
     var body: some View {
-        ZStack {
-            // Pure Edge-to-Edge Media Plane
-            Color.clear
-                .aspectRatio(clampedAspectRatio, contentMode: .fit)
-                .overlay {
-                    if let img = thumbnail {
-                        Image(nsImage: img)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                    } else {
-                        Rectangle()
-                            .fill(theme.bezelTray)
-                            .overlay {
-                                PicavinciIcon(symbol: item.isVideo ? .cinema : .photo, size: 22, strokeWidth: 1.5)
-                                    .foregroundStyle(theme.inkTertiary.opacity(0.6))
-                            }
-                    }
+        Rectangle()
+            .fill(theme.bezelTray)
+            .overlay {
+                if let img = thumbnail {
+                    Image(nsImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .allowsHitTesting(false)
+                } else {
+                    PicavinciIcon(symbol: item.isVideo ? .cinema : .photo, size: 22, strokeWidth: 1.5)
+                        .foregroundStyle(theme.inkTertiary.opacity(0.6))
+                        .allowsHitTesting(false)
                 }
-                .clipped()
-                .allowsHitTesting(false)
-
-            // Subtle Hover Whisper Scrim (Zero Text Clutter at Rest!)
-            if isHovered && !isSelectionMode {
-                VStack(spacing: 0) {
-                    Spacer()
+            }
+            .clipped()
+            // Subtle Hover Whisper Scrim (Concrete Overlay — Never Contests Parent Size!)
+            .overlay(alignment: .bottom) {
+                if isHovered && !isSelectionMode {
                     LinearGradient(
                         colors: [.clear, .black.opacity(0.74)],
                         startPoint: .top,
@@ -495,7 +588,7 @@ private struct GalleryArtworkTile: View {
                     .frame(height: 68)
                     .overlay(alignment: .bottomLeading) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(item.humanReadableTitle(in: store.language))
+                            Text(item.humanReadableTitle(in: language))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
@@ -514,174 +607,129 @@ private struct GalleryArtworkTile: View {
                         .padding(.bottom, 9)
                         .padding(.trailing, item.isVideo ? 64 : 10)
                     }
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
                 }
-                .transition(.opacity)
-                .allowsHitTesting(false)
             }
-
-            // Bottom-Left: Subtle Sort Metric Pill (Shows Seconds in Fastest Mode or Time + Seconds in Newest Mode!)
-            if !isHovered && !isSelectionMode {
-                VStack {
-                    Spacer()
-                    HStack {
-                        HStack(spacing: 4) {
-                            if store.gallerySortOrder == .fastest {
-                                PicavinciIcon(symbol: .bolt, size: 9)
-                                    .foregroundStyle(.white.opacity(0.88))
-                                Text(item.telemetry.totalSeconds > 0 ? String(format: "%.1fs", item.telemetry.totalSeconds) : "—")
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .monospacedDigit()
-                            } else {
-                                Text(Self.shortDateLabel(ms: item.createdAt))
-                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                    .monospacedDigit()
-                                if item.telemetry.totalSeconds > 0 {
-                                    Text("·")
-                                        .opacity(0.55)
-                                    Text(String(format: "%.1fs", item.telemetry.totalSeconds))
-                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                        .monospacedDigit()
-                                }
-                            }
-                        }
-                        .foregroundStyle(.white.opacity(0.92))
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 3.5)
-                        .background(.black.opacity(0.52), in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
-                        .padding(8)
-                        Spacer()
-                    }
-                }
-                .allowsHitTesting(false)
-            }
-
-            // Bottom-Right: Cinema Duration Capsule (Never Collides with Top-Left Checkbox or Bottom-Left Metric!)
-            if item.isVideo {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        HStack(spacing: 4) {
-                            PicavinciIcon(symbol: .play, size: 9)
-                            Text(String(format: "%.1fs", item.durationSeconds ?? 3.0))
+            // Bottom-Left: Subtle Sort Metric Pill
+            .overlay(alignment: .bottomLeading) {
+                if !isHovered && !isSelectionMode {
+                    HStack(spacing: 4) {
+                        if sortOrder == .fastest {
+                            PicavinciIcon(symbol: .bolt, size: 9)
+                                .foregroundStyle(.white.opacity(0.88))
+                            Text(item.telemetry.totalSeconds > 0 ? String(format: "%.1fs", item.telemetry.totalSeconds) : "—")
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                 .monospacedDigit()
-                            if item.hasAudio == true {
-                                PicavinciIcon(symbol: .waveform, size: 9.5, strokeWidth: 1.8)
-                                    .foregroundStyle(theme.sage)
+                        } else {
+                            Text(Self.shortDateLabel(ms: item.createdAt))
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .monospacedDigit()
+                            if item.telemetry.totalSeconds > 0 {
+                                Text("·")
+                                    .opacity(0.55)
+                                Text(String(format: "%.1fs", item.telemetry.totalSeconds))
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .monospacedDigit()
                             }
                         }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(.black.opacity(0.66), in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.6))
-                        .padding(8)
                     }
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 7.5)
+                    .padding(.vertical, 3.5)
+                    .background(.black.opacity(0.52), in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+                    .padding(8)
+                    .allowsHitTesting(false)
                 }
-                .allowsHitTesting(false)
             }
-
+            // Bottom-Right: Cinema Duration Capsule
+            .overlay(alignment: .bottomTrailing) {
+                if item.isVideo {
+                    HStack(spacing: 4) {
+                        PicavinciIcon(symbol: .play, size: 9)
+                        Text(String(format: "%.1fs", item.durationSeconds ?? 3.0))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                        if item.hasAudio == true {
+                            PicavinciIcon(symbol: .waveform, size: 9.5, strokeWidth: 1.8)
+                                .foregroundStyle(theme.sage)
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.66), in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.6))
+                    .padding(8)
+                    .allowsHitTesting(false)
+                }
+            }
             // Top-Left: Selection Checkbox (Only in Multi-Select Mode)
-            if isSelectionMode {
-                VStack {
-                    HStack {
-                        ZStack {
-                            Circle()
-                                .fill(isSelected ? theme.accent : Color.black.opacity(0.45))
-                                .frame(width: 22, height: 22)
-                            Circle()
-                                .strokeBorder(.white.opacity(isSelected ? 0.9 : 0.65), lineWidth: 1.5)
-                                .frame(width: 22, height: 22)
-                            if isSelected {
-                                PicavinciIcon(symbol: .check, size: 11.5, strokeWidth: 2.2)
-                                    .foregroundStyle(theme.accentForeground)
-                            }
+            .overlay(alignment: .topLeading) {
+                if isSelectionMode {
+                    ZStack {
+                        Circle()
+                            .fill(isSelected ? theme.accent : Color.black.opacity(0.45))
+                            .frame(width: 22, height: 22)
+                        Circle()
+                            .strokeBorder(.white.opacity(isSelected ? 0.9 : 0.65), lineWidth: 1.5)
+                            .frame(width: 22, height: 22)
+                        if isSelected {
+                            PicavinciIcon(symbol: .check, size: 11.5, strokeWidth: 2.2)
+                                .foregroundStyle(theme.accentForeground)
                         }
-                        .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
-                        .padding(9)
-                        Spacer()
                     }
-                    Spacer()
+                    .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+                    .padding(9)
+                    .allowsHitTesting(false)
                 }
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(
-                    isSelected ? theme.accent : (isHovered ? Color.white.opacity(theme.isDark ? 0.24 : 0.65) : theme.hairline),
-                    lineWidth: isSelected ? 2.2 : 0.75
-                )
-        )
-        .shadow(color: .black.opacity(isHovered ? 0.28 : (theme.isDark ? 0.22 : 0.08)), radius: isHovered ? 16 : 6, y: isHovered ? 8 : 3)
-        .scaleEffect(isHovered && !isSelectionMode ? 1.012 : 1.0)
-        .animation(DS.Motion.quickSpring, value: isHovered)
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onHover { hovering in
-            isHovered = hovering
-        }
-        .onAppear {
-            if !isSnapshotRendering {
-                store.requestThumbnail(for: item)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? theme.accent : (isHovered ? Color.white.opacity(theme.isDark ? 0.24 : 0.65) : theme.hairline),
+                        lineWidth: isSelected ? 2.2 : 0.75
+                    )
+                    .allowsHitTesting(false)
+            )
+            .shadow(color: .black.opacity(isHovered ? 0.28 : (theme.isDark ? 0.22 : 0.08)), radius: isHovered ? 16 : 6, y: isHovered ? 8 : 3)
+            .scaleEffect(isHovered && !isSelectionMode ? 1.012 : 1.0)
+            .animation(DS.Motion.quickSpring, value: isHovered)
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .onHover { hovering in
+                isHovered = hovering
             }
-        }
-        .onTapGesture {
-            PicavinciHaptics.generic()
-            if isSelectionMode {
-                store.toggleGalleryItemSelection(item.id)
-            } else {
-                store.openLightbox(for: item)
+            .onAppear {
+                onAppearTile()
             }
-        }
-        .modifier(SnapshotSafeDraggableFileModifier(url: item.localMediaURL(repoRoot: store.repoRoot)))
-        .contextMenu {
-            if item.isVideo {
-                Button(store.L("全屏影院播放", "Play in Cinema Lightbox")) {
-                    withAnimation(DS.Motion.panelSpring) { store.openLightbox(for: item) }
-                }
-                Button(store.L("复用提示词与视频参数", "Reuse Video Parameters")) {
-                    store.reuseInStudio(item)
-                }
-                Divider()
-                Button(store.L("导出 MP4…", "Export MP4…")) {
-                    store.saveArtwork(item)
-                }
-                Button(store.L("在访达中显示", "Reveal in Finder")) {
-                    store.revealInFinder(item)
-                }
-                Divider()
-                Button(store.L("移至废纸篓", "Move to Trash"), role: .destructive) {
-                    store.deleteGalleryItem(item)
-                }
-            } else {
-                Button(store.L("查看大图", "Open in Lightbox")) {
-                    withAnimation(DS.Motion.panelSpring) { store.openLightbox(for: item) }
-                }
-                Button(store.L("进入局部精修", "Retouch in Darkroom")) {
-                    store.enterEditMode(with: item)
-                }
-                Button(store.L("复用提示词与参数", "Reuse in Studio")) {
-                    store.reuseInStudio(item)
-                }
-                Divider()
-                Button(store.L("拷贝图像", "Copy Image")) {
-                    store.copyArtwork(item)
-                }
-                Button(store.L("另存为…", "Save As…")) {
-                    store.saveArtwork(item)
-                }
-                Button(store.L("在访达中显示", "Reveal in Finder")) {
-                    store.revealInFinder(item)
-                }
-                Divider()
-                Button(store.L("移至废纸篓", "Move to Trash"), role: .destructive) {
-                    store.deleteGalleryItem(item)
+            .onTapGesture {
+                onTap()
+            }
+            .modifier(SnapshotSafeDraggableFileModifier(url: mediaURL))
+            .contextMenu {
+                if item.isVideo {
+                    Button(language.tr("全屏影院播放", "Play in Cinema Lightbox")) { onOpenLightbox() }
+                    Button(language.tr("复用提示词与视频参数", "Reuse Video Parameters")) { onReuseInStudio() }
+                    Divider()
+                    Button(language.tr("导出 MP4…", "Export MP4…")) { onSave() }
+                    Button(language.tr("在访达中显示", "Reveal in Finder")) { onRevealInFinder() }
+                    Divider()
+                    Button(language.tr("移至废纸篓", "Move to Trash"), role: .destructive) { onDelete() }
+                } else {
+                    Button(language.tr("查看大图", "Open in Lightbox")) { onOpenLightbox() }
+                    Button(language.tr("进入局部精修", "Retouch in Darkroom")) { onEnterEdit() }
+                    Button(language.tr("复用提示词与参数", "Reuse in Studio")) { onReuseInStudio() }
+                    Divider()
+                    Button(language.tr("拷贝图像", "Copy Image")) { onCopy() }
+                    Button(language.tr("另存为…", "Save As…")) { onSave() }
+                    Button(language.tr("在访达中显示", "Reveal in Finder")) { onRevealInFinder() }
+                    Divider()
+                    Button(language.tr("移至废纸篓", "Move to Trash"), role: .destructive) { onDelete() }
                 }
             }
-        }
-        .pointingHandCursor()
+            .pointingHandCursor()
     }
 
     private static let todayFormatter: DateFormatter = {
@@ -1002,7 +1050,7 @@ private struct GalleryFinderWorkspaceView: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 8) {
+                    HStack(spacing: 8) {
                         ForEach(items) { item in
                             filmstripThumbCell(item: item)
                                 .id(item.id)

@@ -36,6 +36,8 @@ enum MLXHetTurboAppEntry {
 // MARK: - Native Full-Window macOS Application
 
 final class DesktopAppDelegate: NSObject, NSApplicationDelegate {
+    weak var store: EngineStore?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
@@ -43,6 +45,11 @@ final class DesktopAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    @MainActor
+    func applicationWillTerminate(_ notification: Notification) {
+        store?.terminateEngineOnAppQuit()
     }
 }
 
@@ -54,6 +61,9 @@ struct MLXHetTurboDesktopApp: App {
         WindowGroup("Picavinci") {
             MainWindowView(store: store)
                 .frame(minWidth: DS.minWindowWidth, minHeight: DS.minWindowHeight)
+                .onAppear {
+                    appDelegate.store = store
+                }
         }
         .defaultSize(width: 1280, height: 820)
         .windowStyle(.hiddenTitleBar)
@@ -566,6 +576,57 @@ enum SelfTestRunner {
                 return false
             }
             print(String(format: "[PASS] Toast Sizing Verified: short=%.0fpt (tight), long=%.0fpt (capped)", shortW, longW))
+
+            // 10. Gallery MasonryGridLayout 48-Item Stress Test (Regression Guard Against Multi-Column LazyVStack Hang)
+            let stressStore = EngineStore(autoStartPolling: false)
+            stressStore.selectedWorkspace = .gallery
+            stressStore.galleryDisplayMode = .grid
+            let aspectPairs: [(Int, Int)] = [(1024, 1024), (1024, 768), (768, 1024), (1024, 576), (576, 1024)]
+            stressStore.galleryItems = (0..<48).map { (i: Int) -> GalleryItem in
+                let dims = aspectPairs[i % aspectPairs.count]
+                return GalleryItem(
+                    id: "stress_\(i)",
+                    filename: "stress_\(i).png",
+                    url: "/outputs/stress_\(i).png",
+                    createdAt: 1_760_000_000_000 + Int64(i * 1000),
+                    modelID: (i % 2 == 0) ? "qwen-image-2.1-turbo" : "z-image-turbo",
+                    presetID: "balanced",
+                    prompt: "Stress test artwork #\(i)",
+                    width: dims.0,
+                    height: dims.1,
+                    seed: i,
+                    telemetry: GenerationTelemetry(
+                        textEncodeSeconds: 0.4,
+                        ditSeconds: 5.4,
+                        vaeSeconds: 0.4,
+                        totalSeconds: 6.2 + Double(i % 9),
+                        peakMemoryGB: 18.2,
+                        computedSteps: 12,
+                        totalSteps: 20,
+                        backend: "Metal GPU + ANE"
+                    )
+                )
+            }
+            let masonryStart = CFAbsoluteTimeGetCurrent()
+            for cols in [2, 3, 4, 5] {
+                stressStore.galleryColumnCount = cols
+                let host = NSHostingView(
+                    rootView: GalleryView(store: stressStore, theme: lightTheme)
+                        .frame(width: 1240, height: 800)
+                )
+                host.frame = NSRect(x: 0, y: 0, width: 1240, height: 800)
+                host.layoutSubtreeIfNeeded()
+                guard host.bounds.width == 1240 && host.bounds.height == 800 else {
+                    fputs("[FAIL] Gallery MasonryGridLayout invalid bounds for cols=\(cols)\n", stderr)
+                    return false
+                }
+            }
+            let masonryMs = (CFAbsoluteTimeGetCurrent() - masonryStart) * 1000.0
+            guard masonryMs < 1500.0 else {
+                fputs(String(format: "[FAIL] Gallery MasonryGridLayout too slow: %.1f ms\n", masonryMs), stderr)
+                return false
+            }
+            print(String(format: "[PASS] Gallery MasonryGridLayout 48-Item x 4-Density Layout Verified in %.1f ms (Zero Hang)", masonryMs))
         } catch {
             fputs("[FAIL] Cinema Video self-test error: \(error)\n", stderr)
             return false
