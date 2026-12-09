@@ -42,7 +42,8 @@ struct NativeMacSettingsSceneView: View {
 
     var body: some View {
         PicavinciSettingsContentView(store: store, theme: theme, onClose: nil)
-            .frame(width: 560, height: 324)
+            .frame(width: 568, height: 376)
+            .background(theme.isDark ? Color(hex: 0x0E1014) : Color.white)
             .preferredColorScheme(store.preferredColorScheme)
     }
 }
@@ -84,19 +85,11 @@ struct CenteredSettingsModalOverlay: View {
             PicavinciSettingsContentView(store: store, theme: theme) {
                 dismissSmoothly()
             }
-            .frame(width: 568, height: 328)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(
-                        theme.isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.09),
-                        lineWidth: 0.85
-                    )
-            )
-            .shadow(
-                color: .black.opacity(theme.isDark ? 0.56 : 0.18),
-                radius: 42,
-                y: 18
+            .frame(width: 568, height: 376)
+            .picavinciGlass(
+                in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+                theme: theme,
+                elevated: true
             )
             .scaleEffect(show ? 1.0 : 0.94)
             .opacity(show ? 1.0 : 0.0)
@@ -126,15 +119,15 @@ struct PicavinciSettingsContentView: View {
     @Namespace private var sidebarNamespace
 
     private var sidebarBackground: Color {
-        theme.isDark ? Color(hex: 0x11141C) : Color(hex: 0xF3F5F8)
+        theme.isDark ? Color.white.opacity(0.03) : Color.black.opacity(0.035)
     }
 
     private var detailBackground: Color {
-        theme.isDark ? Color(hex: 0x161A24) : Color(hex: 0xFFFFFF)
+        Color.clear
     }
 
     private var groupSurface: Color {
-        theme.isDark ? Color.white.opacity(0.045) : Color(hex: 0xF5F7FA)
+        theme.isDark ? Color.white.opacity(0.045) : Color.black.opacity(0.035)
     }
 
     var body: some View {
@@ -205,13 +198,13 @@ struct PicavinciSettingsContentView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 16)
             }
-            .frame(width: 164, height: 328)
+            .frame(width: 164, height: 376)
             .background(sidebarBackground)
 
             // Subtle Whisper-Thin Tonal Edge (Zero Harsh Dark Line!)
             Rectangle()
-                .fill(theme.isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.035))
-                .frame(width: 0.5, height: 328)
+                .fill(theme.isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.05))
+                .frame(width: 0.5, height: 376)
 
             // Right Clean Detail Pane (Strictly Locked Geometry — Never Shifts When Switching Tabs!)
             VStack(alignment: .leading, spacing: 0) {
@@ -257,11 +250,11 @@ struct PicavinciSettingsContentView: View {
 
                 Spacer(minLength: 0)
             }
-            .frame(width: 403.5, height: 328, alignment: .topLeading)
+            .frame(width: 403.5, height: 376, alignment: .topLeading)
             .clipped()
             .background(detailBackground)
         }
-        .frame(width: 568, height: 328)
+        .frame(width: 568, height: 376)
         .fixedSize()
     }
 

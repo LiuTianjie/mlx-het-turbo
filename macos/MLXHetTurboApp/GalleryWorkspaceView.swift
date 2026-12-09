@@ -12,23 +12,35 @@ struct GalleryView: View {
 
     private var items: [GalleryItem] { store.filteredGalleryItems }
 
+    private var topHeaderReservedHeight: CGFloat {
+        DS.topBarHeight + 54
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                // Floating Borderless Gallery Control Ribbon
-                galleryControlRibbon
-                    .padding(.horizontal, 24)
-                    .padding(.top, 10)
-                    .padding(.bottom, 12)
-
-                // Content Stage: Masonry Art Wall or Refined Finder Filmstrip
+            ZStack(alignment: .top) {
+                // Content Stage: Full-Bleed Masonry Art Wall (Scrolls Under Frosted Top Veil!) or Refined Finder Filmstrip
                 if items.isEmpty {
                     emptyGalleryStage
+                        .padding(.top, topHeaderReservedHeight)
                 } else if store.galleryDisplayMode == .finder {
                     GalleryFinderWorkspaceView(store: store, items: items, theme: theme)
+                        .padding(.top, topHeaderReservedHeight)
                 } else {
                     masonryArtWall
                 }
+
+                // Progressive Frosted-Glass Top Veil (Real-Time Blurred Artwork Bleeds Smoothly Underneath!)
+                if !items.isEmpty && store.galleryDisplayMode == .grid {
+                    progressiveFrostedHeaderVeil
+                        .frame(height: DS.topBarHeight + 78)
+                        .allowsHitTesting(false)
+                }
+
+                // Floating Borderless Gallery Control Ribbon
+                galleryControlRibbon
+                    .padding(.horizontal, 24)
+                    .padding(.top, DS.topBarHeight + 6)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -47,6 +59,37 @@ struct GalleryView: View {
                 store.isTextInputFocused = false
             }
         }
+    }
+
+    /// Apple Photos / macOS Tahoe progressive frosted-glass header veil with smooth alpha falloff (zero hard edge).
+    private var progressiveFrostedHeaderVeil: some View {
+        ZStack {
+            if !isSnapshotRendering {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+            }
+            LinearGradient(
+                stops: [
+                    .init(color: theme.canvas.opacity(theme.isDark ? 0.62 : 0.56), location: 0.0),
+                    .init(color: theme.canvas.opacity(theme.isDark ? 0.36 : 0.32), location: 0.62),
+                    .init(color: theme.canvas.opacity(0.0), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0.0),
+                    .init(color: .black, location: 0.68),
+                    .init(color: .black.opacity(0.52), location: 0.86),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
     }
 
     // MARK: - Control Ribbon (Floating Liquid Glass — Zero Header Seam)
@@ -284,7 +327,7 @@ struct GalleryView: View {
                 }
             }
             .padding(.horizontal, 24)
-            .padding(.top, 4)
+            .padding(.top, topHeaderReservedHeight + 4)
             .padding(.bottom, store.isGallerySelectionMode ? 88 : 36)
         }
     }

@@ -259,7 +259,7 @@ final class EngineStore: ObservableObject {
         if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
             return ver
         }
-        return "0.6.3"
+        return "0.6.4"
     }
 
     var needsRuntimeBootstrap: Bool {
@@ -1310,11 +1310,43 @@ final class EngineStore: ObservableObject {
                 showNotice(L("\(short) 已加载就绪", "Loaded \(short)"), isError: false)
                 await pollOnce(forceAll: true)
             } catch {
+                let rawErr = error.localizedDescription
+                let lowerErr = rawErr.lowercased()
+                let isIncompleteWeights = lowerErr.contains("weightloader")
+                    || lowerErr.contains("safetensors")
+                    || lowerErr.contains("no such file")
+                    || lowerErr.contains("filenotfounderror")
+                    || rawErr.contains("未下载完整")
+                if isIncompleteWeights, let idx = self.models.firstIndex(where: { $0.id == modelID }) {
+                    let old = self.models[idx]
+                    self.models[idx] = ModelRecord(
+                        id: old.id,
+                        name: old.name,
+                        tagline: old.tagline,
+                        hfRepo: old.hfRepo,
+                        parameters: old.parameters,
+                        downloaded: false,
+                        modelSource: "missing",
+                        modelPath: nil,
+                        active: false,
+                        defaultWidth: old.defaultWidth,
+                        defaultHeight: old.defaultHeight,
+                        supportedSizes: old.supportedSizes,
+                        defaultPreset: old.defaultPreset,
+                        presets: old.presets,
+                        optimizations: old.optimizations,
+                        capabilities: old.capabilities,
+                        modality: old.modality,
+                        aneCacheStatus: old.aneCacheStatus
+                    )
+                }
                 showNotice(
-                    L("加载失败：\(sanitizeErrorMessage(error.localizedDescription))", "Failed to load model: \(sanitizeErrorMessage(error.localizedDescription))"),
+                    L("加载失败：\(sanitizeErrorMessage(rawErr))", "Failed to load model: \(sanitizeErrorMessage(rawErr))"),
                     isError: true
                 )
-                await pollOnce(forceAll: true)
+                if !isIncompleteWeights {
+                    await pollOnce(forceAll: true)
+                }
             }
         }
     }
@@ -1436,9 +1468,18 @@ final class EngineStore: ObservableObject {
                         } else if lower.contains("python 3.13") || lower.contains("provisioning python") {
                             self.bootstrapProgress = max(self.bootstrapProgress, 0.40)
                             self.bootstrapStatusMessage = self.L("正在配置 Python 3.13（CoreML 9 MIL 必需）…", "Provisioning Python 3.13 for CoreML 9 MIL...")
+                        } else if lower.contains("selected fast pypi mirror") {
+                            self.bootstrapProgress = max(self.bootstrapProgress, 0.48)
+                            self.bootstrapStatusMessage = self.L("已自动切换高速 PyPI 镜像，正在解析依赖…", "Selected fast PyPI mirror — resolving packages...")
                         } else if lower.contains("installing mlx-het-turbo") {
-                            self.bootstrapProgress = max(self.bootstrapProgress, 0.62)
-                            self.bootstrapStatusMessage = self.L("正在安装 MLX、CoreMLTools 9 与音视频依赖…", "Installing MLX, CoreMLTools 9 & media stack...")
+                            self.bootstrapProgress = max(self.bootstrapProgress, 0.56)
+                            self.bootstrapStatusMessage = self.L("正在下载并安装 MLX、CoreMLTools 9 与音视频依赖（首次约 1-2 分钟）…", "Downloading MLX, CoreMLTools 9 & media packages (~1-2 min)...")
+                        } else if lower.contains("resolved ") && lower.contains("packages") {
+                            self.bootstrapProgress = max(self.bootstrapProgress, 0.64)
+                            self.bootstrapStatusMessage = self.L("依赖解析完成，正在下载并解压核心包…", "Dependencies resolved — downloading wheels...")
+                        } else if lower.contains("installed ") && lower.contains("packages") {
+                            self.bootstrapProgress = max(self.bootstrapProgress, 0.76)
+                            self.bootstrapStatusMessage = self.L("Python 推理依赖安装完成，正在装载 ANE 桥接…", "Python dependencies installed — configuring ANE bridge...")
                         } else if lower.contains("pre-compiled signed swift") || lower.contains("compiling native swift") {
                             self.bootstrapProgress = max(self.bootstrapProgress, 0.80)
                             self.bootstrapStatusMessage = self.L("正在装载零拷贝 Swift IOSurface ANE 桥接库…", "Configuring zero-copy Swift IOSurface ANE bridge...")

@@ -10,10 +10,17 @@ REPO_URL="${MLX_HET_TURBO_REPO:-https://github.com/LiuTianjie/mlx-het-turbo.git}
 INSTALL_DIR="${MLX_HET_TURBO_DIR:-$HOME/mlx-het-turbo}"
 PYTHON_VERSION="3.13"
 
-log()  { printf "\033[1;34m[mlx-het-turbo]\033[0m %s\n" "$*"; }
-ok()   { printf "\033[1;32m[mlx-het-turbo]\033[0m %s\n" "$*"; }
-warn() { printf "\033[1;33m[mlx-het-turbo]\033[0m %s\n" "$*" >&2; }
-die()  { printf "\033[1;31m[mlx-het-turbo] ERROR:\033[0m %s\n" "$*" >&2; exit 1; }
+if [ -t 1 ]; then
+  log()  { printf "\033[1;34m[mlx-het-turbo]\033[0m %s\n" "$*"; }
+  ok()   { printf "\033[1;32m[mlx-het-turbo]\033[0m %s\n" "$*"; }
+  warn() { printf "\033[1;33m[mlx-het-turbo]\033[0m %s\n" "$*" >&2; }
+  die()  { printf "\033[1;31m[mlx-het-turbo] ERROR:\033[0m %s\n" "$*" >&2; exit 1; }
+else
+  log()  { printf "[mlx-het-turbo] %s\n" "$*"; }
+  ok()   { printf "[mlx-het-turbo] %s\n" "$*"; }
+  warn() { printf "[mlx-het-turbo] WARN: %s\n" "$*" >&2; }
+  die()  { printf "[mlx-het-turbo] ERROR: %s\n" "$*" >&2; exit 1; }
+fi
 
 # 1. Verify macOS + Apple Silicon (arm64)
 OS_NAME="$(uname -s)"
@@ -141,9 +148,33 @@ else
   uv venv --python "$PYTHON_VERSION" --allow-existing .venv
 fi
 
-# 6. Install editable package with CoreML 9 ANE extras
+# 6. Install editable package with CoreML 9 ANE extras (auto-select fastest PyPI mirror + fallback!)
+export UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-120}"
+if [ -z "${UV_DEFAULT_INDEX:-}" ] && [ -z "${UV_INDEX_URL:-}" ]; then
+  PYPI_SEC="$(curl -o /dev/null -sS -w '%{time_total}' --connect-timeout 2 --max-time 3 https://pypi.org/simple/ 2>/dev/null || echo 9.9)"
+  TUNA_SEC="$(curl -o /dev/null -sS -w '%{time_total}' --connect-timeout 2 --max-time 3 https://pypi.tuna.tsinghua.edu.cn/simple/ 2>/dev/null || echo 9.9)"
+  ALI_SEC="$(curl -o /dev/null -sS -w '%{time_total}' --connect-timeout 2 --max-time 3 https://mirrors.aliyun.com/pypi/simple/ 2>/dev/null || echo 9.9)"
+  BEST_IDX="https://pypi.org/simple"
+  BEST_SEC="$PYPI_SEC"
+  if awk "BEGIN { exit !($TUNA_SEC + 0.25 < $BEST_SEC) }" 2>/dev/null; then
+    BEST_IDX="https://pypi.tuna.tsinghua.edu.cn/simple"
+    BEST_SEC="$TUNA_SEC"
+  fi
+  if awk "BEGIN { exit !($ALI_SEC + 0.10 < $BEST_SEC) }" 2>/dev/null; then
+    BEST_IDX="https://mirrors.aliyun.com/pypi/simple"
+    BEST_SEC="$ALI_SEC"
+  fi
+  if [ "$BEST_IDX" != "https://pypi.org/simple" ]; then
+    export UV_DEFAULT_INDEX="$BEST_IDX"
+    log "Selected fast PyPI mirror: $UV_DEFAULT_INDEX (${BEST_SEC}s vs pypi ${PYPI_SEC}s)"
+  fi
+fi
 log "Installing mlx-het-turbo[ane] into .venv..."
-uv pip install --python .venv/bin/python -e ".[ane]"
+if ! uv pip install --python .venv/bin/python --color never -e ".[ane]"; then
+  warn "Primary PyPI index failed — retrying via Aliyun mirror..."
+  UV_DEFAULT_INDEX="https://mirrors.aliyun.com/pypi/simple" \
+    uv pip install --python .venv/bin/python --color never -e ".[ane]"
+fi
 
 # 7. Install bundled pre-compiled ANE bridge OR compile native Swift IOSurface CoreML ANE bridge
 SWIFT_SRC="$PROJECT_ROOT/src/mlx_het_turbo/native/ane_ffn_bridge.swift"

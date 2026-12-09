@@ -21,8 +21,11 @@ struct MainWindowView: View {
             theme.canvas
                 .ignoresSafeArea()
 
-            // Main Full-Bleed Vertical Plane (Continuous Unified Topbar + Full-Width Stage!)
-            VStack(spacing: 0) {
+            // Main Full-Bleed Plane (Allows Gallery Masonry to Scroll Under Floating Top Bar!)
+            ZStack(alignment: .top) {
+                WorkspaceHostView(store: store, theme: theme)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
                 TopNavigationIslandBar(
                     store: store,
                     theme: theme,
@@ -31,9 +34,6 @@ struct MainWindowView: View {
                 )
                 .frame(height: DS.topBarHeight)
                 .zIndex(20)
-
-                WorkspaceHostView(store: store, theme: theme)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea(.container, edges: .top)
@@ -113,7 +113,11 @@ struct SnapshotWindowFrame: View {
         ZStack {
             theme.canvas
 
-            VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                WorkspaceHostView(store: store, theme: theme)
+                    .frame(width: size.width, height: size.height, alignment: .topLeading)
+                    .clipped()
+
                 ZStack(alignment: .leading) {
                     // Authentic macOS Traffic Lights Aligned Optically with Unified Floating Navigation Island
                     HStack(spacing: 8) {
@@ -135,10 +139,6 @@ struct SnapshotWindowFrame: View {
                     )
                 }
                 .frame(height: DS.topBarHeight)
-
-                WorkspaceHostView(store: store, theme: theme)
-                    .frame(width: size.width, height: size.height - DS.topBarHeight, alignment: .topLeading)
-                    .clipped()
             }
 
             if let lbItem = store.lightboxItem {
@@ -585,15 +585,19 @@ struct WorkspaceHostView: View {
             switch store.selectedWorkspace {
             case .studio:
                 StudioView(store: store, theme: theme)
+                    .padding(.top, DS.topBarHeight)
                     .transition(workspaceTransition)
             case .gallery:
+                // Full-bleed under top navigation bar for Apple Photos progressive frosted-glass scroll-under!
                 GalleryView(store: store, theme: theme)
                     .transition(workspaceTransition)
             case .silicon:
                 SiliconView(store: store, theme: theme)
+                    .padding(.top, DS.topBarHeight)
                     .transition(workspaceTransition)
             case .runtime:
                 RuntimeView(store: store, theme: theme)
+                    .padding(.top, DS.topBarHeight)
                     .transition(workspaceTransition)
             }
         }

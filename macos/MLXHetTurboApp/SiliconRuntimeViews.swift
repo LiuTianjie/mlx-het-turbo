@@ -594,6 +594,46 @@ struct RuntimeView: View {
                         }
                     }
 
+                    if store.isBootstrappingRuntime {
+                        HStack(spacing: 12) {
+                            PicavinciSpinner(size: 13, lineWidth: 1.8, color: theme.inkPrimary)
+                            Text(store.bootstrapStatusMessage.isEmpty ? store.L("正在初始化本机异构推理引擎…", "Initializing local heterogeneous engine...") : store.bootstrapStatusMessage)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(theme.inkPrimary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 8)
+                            ProgressTrackBar(
+                                fraction: max(0.06, store.bootstrapProgress),
+                                tint: theme.accent,
+                                trackColor: theme.well,
+                                height: 5
+                            )
+                            .frame(width: 140)
+                            Text("\(Int((max(0.06, store.bootstrapProgress) * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(theme.inkSecondary)
+                                .frame(width: 34, alignment: .trailing)
+                            Button {
+                                store.openLogsFolder()
+                            } label: {
+                                Text(store.L("日志", "Log"))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(theme.inkSecondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .background(theme.hoverFill, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .pointingHandCursor()
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .picavinciGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), theme: theme)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
                     HStack(alignment: .top, spacing: 14) {
                         ForEach(store.models) { model in
                             ModelPortalCardView(model: model, store: store, theme: theme)
