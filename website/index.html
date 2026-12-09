@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Picavinci — Mac 本地图像与有声视频创作工具</title>
+  <meta name="description" content="Picavinci 是基于开源项目 mlx-het-turbo 打造的 Mac 本地 AI 图像与视频创作工具：同时调用 GPU 与神经网络引擎，离线免费生成高清图像、局部改图与电影级有声视频。" />
+  <meta property="og:title" content="Picavinci × mlx-het-turbo" />
+  <meta property="og:image" content="assets/studio-dark.webp" />
+  <link rel="icon" type="image/png" href="assets/favicon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <a href="#main" class="skip-link visually-hidden" data-i18n="skip">跳到主内容</a>
+
+  <header class="site-header">
+    <div class="container-wide header-inner">
+      <a href="#picavinci" class="brand" data-nav="picavinci">
+        <img src="assets/picavinci-logo.png" alt="Picavinci" class="brand-icon" width="26" height="26" />
+        <span class="brand-name">Picavinci</span>
+      </a>
+
+      <nav aria-label="主导航">
+        <ul class="nav-list">
+          <li><a href="#picavinci" class="nav-link" data-nav="picavinci" aria-current="page" data-i18n="nav.picavinci">Picavinci</a></li>
+          <li><a href="#tech" class="nav-link" data-nav="tech" data-i18n="nav.tech">核心技术</a></li>
+          <li><a href="#benchmarks" class="nav-link" data-nav="benchmarks" data-i18n="nav.benchmarks">实测数据</a></li>
+        </ul>
+      </nav>
+
+      <div class="header-right">
+        <button id="lang-toggle" class="text-link" type="button" aria-label="Switch Language">EN</button>
+        <a href="https://github.com/LiuTianjie/mlx-het-turbo" target="_blank" rel="noopener" class="text-link">GitHub ↗</a>
+      </div>
+    </div>
+    <div class="scroll-progress" aria-hidden="true"></div>
+  </header>
+
+  <main id="main" class="main">
+    <!-- ═══════════════════════════════════════════════════════════
+         VIEW 1: PICAVINCI — Apple-Style Product Launch Page
+    ═══════════════════════════════════════════════════════════ -->
+    <section id="view-picavinci" class="view">
+      <div class="container hero">
+        <p class="hero-brand">Picavinci</p>
+        <h1 id="heading-picavinci" class="hero-title" tabindex="-1" data-i18n="hero.title">GPU 与神经引擎，同帧驱动本地创作。</h1>
+        <p class="hero-sub" data-i18n="hero.sub">
+          由开源引擎 mlx-het-turbo 驱动，在 Mac 上离线运行文生图、局部精修与有声视频。
+        </p>
+        <div class="hero-actions">
+          <a href="https://github.com/LiuTianjie/mlx-het-turbo/releases/download/v0.6.0/Picavinci-v0.6.0-macOS-arm64.dmg" class="btn-download" data-i18n="hero.dl">
+            下载 macOS 版
+          </a>
+          <a href="#tech" class="btn-text" data-nav="tech" data-i18n="hero.tech">了解底层技术 ›</a>
+        </div>
+        <p class="hero-compat" data-i18n="hero.compat">适用于搭载 M1 及更新芯片的 Mac · v0.6.0</p>
+      </div>
+
+      <!-- Frameless Hero Screenshot Stage -->
+      <div class="container-wide stage-section">
+        <div class="stage-img-box scroll-stage">
+          <img
+            id="stage-img"
+            class="stage-img"
+            src="assets/studio-dark.webp"
+            alt="Picavinci macOS 本地创作界面"
+            width="1920"
+            height="1355"
+            fetchpriority="high"
+          />
+        </div>
+
+        <div class="stage-controls">
+          <div class="tab-strip" role="tablist" aria-label="界面切换">
+            <button type="button" class="tab-btn" role="tab" aria-selected="true" data-shot="studio" data-i18n="shot.studio">文生图</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-shot="cinema" data-i18n="shot.cinema">有声视频</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-shot="retouch" data-i18n="shot.retouch">局部改图</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-shot="gallery" data-i18n="shot.gallery">作品图库</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-shot="silicon" data-i18n="shot.silicon">算力监控</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-shot="engine" data-i18n="shot.engine">模型管理</button>
+          </div>
+
+          <div class="theme-toggle" role="group" aria-label="浅色与深色切换">
+            <button id="shot-dark" type="button" class="tab-btn" aria-pressed="true" data-shot-theme="dark" data-i18n="shot.dark">深色</button>
+            <span class="sep" aria-hidden="true">/</span>
+            <button id="shot-light" type="button" class="tab-btn" aria-pressed="false" data-shot-theme="light" data-i18n="shot.light">浅色</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3 Keynote Numbers Directly on Black -->
+      <div class="container">
+        <div class="keynote-nums scroll-reveal">
+          <div>
+            <div class="keynote-val">9.97×</div>
+            <div class="keynote-cap" data-i18n="k.1">相比常规本地方案，最高出图提速</div>
+          </div>
+          <div>
+            <div class="keynote-val">16 GB</div>
+            <div class="keynote-cap" data-i18n="k.2">轻薄本零卡顿运行 1024×1024 出图</div>
+          </div>
+          <div>
+            <div class="keynote-val">33.1B</div>
+            <div class="keynote-cap" data-i18n="k.3">单机直出 24fps 画面与 32 kHz 立体声</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Chapter 1: Cinema Audio-Video -->
+      <article class="container-wide chapter">
+        <h2 class="chapter-title scroll-reveal" data-i18n="c1.t">有声视频，本地直接生成。</h2>
+        <p class="chapter-copy scroll-reveal" data-i18n="c1.d">
+          内置 MiniMax-H3 33.1B，输入画面与声音描述，在 Mac 本地一次生成 24fps 视频与同步立体声。
+        </p>
+        <img class="chapter-img scroll-media" src="assets/cinema-dark.webp" alt="Picavinci 本地有声视频生成" width="1920" height="1355" loading="lazy" />
+      </article>
+
+      <!-- Chapter 2: Local Retouch -->
+      <article class="container-wide chapter">
+        <h2 class="chapter-title scroll-reveal" data-i18n="c2.t">涂抹哪儿，就只改哪儿。</h2>
+        <p class="chapter-copy scroll-reveal" data-i18n="c2.d">
+          画笔或框选局部区域即可精准重绘。速度提升 4 至 9 倍，选区之外的每一个像素保持原样。
+        </p>
+        <img class="chapter-img scroll-media" src="assets/retouch-dark.webp" alt="Picavinci 局部重绘界面" width="1920" height="1239" loading="lazy" />
+      </article>
+
+      <!-- Chapter 3: Models & Control -->
+      <article class="container-wide chapter">
+        <h2 class="chapter-title scroll-reveal" data-i18n="c3.t">主流开源模型，一键切换。</h2>
+        <p class="chapter-copy scroll-reveal" data-i18n="c3.d">
+          集中管理 Qwen-Image-2.1、MiniMax-H3、Z-Image 与 FLUX.1，随时按需加载或释放内存，无需折腾命令行。
+        </p>
+        <img class="chapter-img scroll-media" src="assets/engine-dark.webp" alt="Picavinci 本地模型管理" width="1920" height="1355" loading="lazy" />
+      </article>
+
+      <!-- Quiet Open-Source Closing -->
+      <div class="container closing scroll-reveal">
+        <h2 class="closing-title" data-i18n="end.t">基于开源项目 mlx-het-turbo 构建</h2>
+        <p class="closing-copy" data-i18n="end.d">
+          Picavinci 是我们开源异构推理研究的桌面端产物，底层算法、代码与全部实测数据均开源公开。
+        </p>
+        <div class="hero-actions">
+          <a href="https://github.com/LiuTianjie/mlx-het-turbo/releases/download/v0.6.0/Picavinci-v0.6.0-macOS-arm64.dmg" class="btn-download" data-i18n="hero.dl">
+            下载 macOS 版
+          </a>
+          <a href="#tech" class="btn-text" data-nav="tech" data-i18n="end.b1">查看核心技术 ›</a>
+          <a href="#benchmarks" class="btn-text" data-nav="benchmarks" data-i18n="end.b2">查看实测数据 ›</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════
+         VIEW 2: CORE TECHNOLOGY
+    ═══════════════════════════════════════════════════════════ -->
+    <section id="view-tech" class="view container" hidden>
+      <div class="page-header">
+        <h1 id="heading-tech" class="page-h1" tabindex="-1" data-i18n="tech.h1">同时用满 GPU 与神经网络引擎。</h1>
+        <p class="page-lead" data-i18n="tech.lead">
+          主流 Mac 本地工具仅调用 GPU，闲置了 16–64 核神经网络引擎，且易触发硬盘换页。mlx-het-turbo 从底层同时解决算力与内存瓶颈。
+        </p>
+      </div>
+
+      <div class="balance-band">
+        <div class="balance-top">
+          <h2 class="section-h2" data-i18n="nash.h2">跨代芯片自动负载均衡（首次启动 4 秒标定）</h2>
+          <div class="tab-strip" role="tablist" aria-label="Apple Silicon 芯片型号">
+            <button type="button" class="tab-btn" role="tab" aria-selected="true" data-chip="m3max">M3 Max</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-chip="m4mini">M4 mini</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-chip="m5air">M5 Air</button>
+          </div>
+        </div>
+
+        <div class="balance-grid">
+          <div>
+            <div class="meter">
+              <div class="meter-head">
+                <span data-i18n="nash.qkv">注意力 QKV 投影分配</span>
+                <span id="nash-qkv-txt" class="meter-nums">GPU 54.4% · ANE 45.6%</span>
+              </div>
+              <div class="meter-track">
+                <div id="nash-qkv-gpu" class="meter-gpu" style="inline-size: 54.4%;"></div>
+                <div id="nash-qkv-ane" class="meter-ane" style="inline-size: 45.6%;"></div>
+              </div>
+            </div>
+
+            <div class="meter">
+              <div class="meter-head">
+                <span data-i18n="nash.ffn">前馈网络 SwiGLU FFN 分配</span>
+                <span id="nash-ffn-txt" class="meter-nums">GPU 46.4% · ANE 53.6%</span>
+              </div>
+              <div class="meter-track">
+                <div id="nash-ffn-gpu" class="meter-gpu" style="inline-size: 46.4%;"></div>
+                <div id="nash-ffn-ane" class="meter-ane" style="inline-size: 53.6%;"></div>
+              </div>
+            </div>
+
+            <p id="nash-note" class="balance-note"></p>
+          </div>
+
+          <dl class="spec-dl">
+            <div class="spec-row"><dt data-i18n="kv.chip">代表配置</dt><dd id="kv-chip"></dd></div>
+            <div class="spec-row"><dt data-i18n="kv.gpu">GPU 计算路径</dt><dd id="kv-gpu"></dd></div>
+            <div class="spec-row"><dt data-i18n="kv.ane">ANE 算子与峰值</dt><dd id="kv-ane"></dd></div>
+            <div class="spec-row"><dt data-i18n="kv.txt">文本编码策略</dt><dd id="kv-txt"></dd></div>
+            <div class="spec-row"><dt data-i18n="kv.vid">33.1B 视频策略</dt><dd id="kv-vid"></dd></div>
+          </dl>
+        </div>
+      </div>
+
+      <article class="pillar scroll-reveal">
+        <div class="pillar-num">01</div>
+        <div>
+          <h2 class="pillar-h2" data-i18n="p1.t">GPU × 神经网络引擎零拷贝并行</h2>
+          <p class="pillar-p" data-i18n="p1.d">
+            常规 CoreML 每次调用需跨进程拷贝张量，导致 ANE 吞吐停留在 5.85 TFLOPS。我们直接通过锁页共享内存（IOSurface）与 DLPack 打通 MLX 与 CoreML，将单次桥接开销降至 0.07 ms，把每一层网络的计算实时切分给 GPU 与 ANE 并行完成，在 M4 / M5 上释放高达 16.53 TFLOPS 额外算力。
+          </p>
+        </div>
+        <div class="pillar-metric">
+          <div class="pillar-val">16.53 TFLOPS</div>
+          <div class="pillar-sub" data-i18n="p1.s">桥接开销 1.82 ms → 0.07 ms</div>
+        </div>
+      </article>
+
+      <article class="pillar scroll-reveal">
+        <div class="pillar-num">02</div>
+        <div>
+          <h2 class="pillar-h2" data-i18n="p2.t">四层流式只读加载，16 GB 零换页</h2>
+          <p class="pillar-p" data-i18n="p2.d">
+            4B 至 32B 的文本编码器只在生成前运行一次，常驻内存会把 16–36 GB Mac 直接拖入百万次磁盘换页。引擎对原始权重文件按 4 层顺序只读流式计算、用完即释放，零字节写入硬盘，让 16 GB 轻薄本也能以 8.5–12.8 GB 峰值内存稳跑 1024×1024。
+          </p>
+        </div>
+        <div class="pillar-metric">
+          <div class="pillar-val">0 Swap</div>
+          <div class="pillar-sub" data-i18n="p2.s">瞬态编码内存 +8.8 GB → +0.88 GB</div>
+        </div>
+      </article>
+
+      <article class="pillar scroll-reveal">
+        <div class="pillar-num">03</div>
+        <div>
+          <h2 class="pillar-h2" data-i18n="p3.t">原地稠密 BF16 与无损 FP16 解码</h2>
+          <p class="pillar-p" data-i18n="p3.d">
+            长序列下量化权重高频解包会严重拉低 GPU 吞吐；内存充裕时，引擎原地展开稠密 BF16 视图直连 Metal 4 矩阵加速单元。图像解码重写纯 NHWC 布局并在尾层 RMSNorm 前加入精确 2⁻⁵ 指数缩放，彻底消除 1024² FP16 溢出黑斑，画质与全精度 FP32 几乎一致。
+          </p>
+        </div>
+        <div class="pillar-metric">
+          <div class="pillar-val">61.3 dB PSNR</div>
+          <div class="pillar-sub" data-i18n="p3.s">相对 FP32 达 0.9998 SSIM</div>
+        </div>
+      </article>
+
+      <article class="pillar scroll-reveal">
+        <div class="pillar-num">04</div>
+        <div>
+          <h2 class="pillar-h2" data-i18n="p4.t">1:1 局部重绘与 33.1B 音画通道并发</h2>
+          <p class="pillar-p" data-i18n="p4.d">
+            局部改图围绕遮罩自动裁剪 1:1 区域并复用图像前缀 KV 缓存，提速 4 至 9 倍且框外像素零漂移。针对 50 层 MiniMax-H3 33.1B 视频模型，保持 100% 完整注意力不做画质妥协，通过通道切分实现 GPU 与 ANE 并行，整片耗时压缩 2.44×。
+          </p>
+        </div>
+        <div class="pillar-metric">
+          <div class="pillar-val">4× – 9×</div>
+          <div class="pillar-sub" data-i18n="p4.s">局部重绘零漂移 · 视频解码 21.8 s</div>
+        </div>
+      </article>
+
+      <!-- Custom Metal Kernels & Operator Optimizations Table -->
+      <section class="table-band scroll-reveal" style="border-block-start: 0; padding-block-start: 3.5rem;">
+        <div class="table-band-head">
+          <h2 id="cap-ops" class="section-h2" data-i18n="ops.h2">自研 Metal 内核与算子级优化</h2>
+          <span class="table-sub" data-i18n="ops.sub">全部落地于 src/mlx_het_turbo/optimizations/ 与原生 Swift 桥接层</span>
+        </div>
+
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="cap-ops">
+          <table class="spec-table">
+            <caption class="visually-hidden">Custom Metal kernels and operator optimizations in mlx-het-turbo</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="ops.th1">内核 / 算子优化</th>
+                <th scope="col" data-i18n="ops.th2">底层实现要点</th>
+                <th scope="col" class="end" data-i18n="ops.th3">实测收益</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-ops"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="footnote-bar" style="border-block-start: 0;">
+        <span data-i18n="tech.paperNote">完整数学推导与消融实验发表于 10 页英文技术论文（DOI: 10.5281/zenodo.24894431）。</span>
+        <a href="https://github.com/LiuTianjie/mlx-het-turbo/blob/main/paper/mlx_het_turbo_arxiv.pdf" target="_blank" rel="noopener" class="text-link" data-i18n="tech.paperLink">阅读技术论文 PDF ↗</a>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════
+         VIEW 3: VERIFIED BENCHMARKS (Pure Hand-Crafted Spec Tables)
+    ═══════════════════════════════════════════════════════════ -->
+    <section id="view-benchmarks" class="view container" hidden>
+      <div class="page-header">
+        <h1 id="heading-benchmarks" class="page-h1" tabindex="-1" data-i18n="bench.h1">真机实测数据。</h1>
+        <p class="page-lead" data-i18n="bench.lead">
+          同机严格对标原版 mflux、纯 GPU MLX 与标准 36L VAE 基线，原始日志公开于 benchmarks/results/。
+        </p>
+      </div>
+
+      <section class="table-band">
+        <div class="table-band-head">
+          <h2 id="cap-diff" class="section-h2" data-i18n="tb1.t">文生图端到端耗时</h2>
+          <span class="table-sub" data-i18n="tb1.s">Z-Image-Turbo 与 Qwen-Image-2.1 · 16 GB 与 36 GB 真机热态实测</span>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="cap-diff">
+          <table class="spec-table">
+            <caption class="visually-hidden">End-to-end diffusion latency benchmarks</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="th.host">机型与模型</th>
+                <th scope="col" class="end" data-i18n="th.res">分辨率</th>
+                <th scope="col" class="end" data-i18n="th.base">原版 mflux</th>
+                <th scope="col" class="end">mlx-het-turbo</th>
+                <th scope="col" class="end" data-i18n="th.mem">峰值内存</th>
+                <th scope="col" class="end" data-i18n="th.gain">加速比</th>
+                <th scope="col" class="note-col" data-i18n="th.note">关键结果</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-diffusion"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="table-band scroll-reveal">
+        <div class="table-band-head">
+          <h2 id="cap-vid" class="section-h2" data-i18n="tb2.t">有声视频生成（MiniMax-H3 33.1B）</h2>
+          <span class="table-sub" data-i18n="tb2.s">M3 Max 36 GB · 960×544 · 3.0s 24fps + 32 kHz 立体声</span>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="cap-vid">
+          <table class="spec-table">
+            <caption class="visually-hidden">MiniMax-H3 33.1B audio-video benchmarks</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="th.mode">运行方案</th>
+                <th scope="col" class="end" data-i18n="th.steps">步数</th>
+                <th scope="col" class="end" data-i18n="th.dit">DiT 耗时</th>
+                <th scope="col" class="end" data-i18n="th.vae">视频 VAE</th>
+                <th scope="col" class="end" data-i18n="th.total">总耗时</th>
+                <th scope="col" class="end" data-i18n="th.swap">Swap 换出</th>
+                <th scope="col" class="end" data-i18n="th.gain">加速比</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-video"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="table-band scroll-reveal">
+        <div class="table-band-head">
+          <h2 id="cap-llm" class="section-h2" data-i18n="tb3.t">长上下文 LLM Prefill（L = 2048）</h2>
+          <span class="table-sub" data-i18n="tb3.s">同机纯 GPU MLX 对比 GPU + ANE 异构并发</span>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="cap-llm">
+          <table class="spec-table">
+            <caption class="visually-hidden">Long-context LLM prefill benchmarks</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="th.chip">测试机型</th>
+                <th scope="col" class="end" data-i18n="th.gpuOnly">纯 GPU MLX</th>
+                <th scope="col" class="end">GPU + ANE</th>
+                <th scope="col" class="end" data-i18n="th.tf">实测算力</th>
+                <th scope="col" class="end" data-i18n="th.cos">余弦相似度</th>
+                <th scope="col" class="end" data-i18n="th.gain">加速比</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-llm"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="table-band scroll-reveal">
+        <div class="table-band-head">
+          <h2 id="cap-scale" class="section-h2" data-i18n="tb4.t">跨内存规格自动调度（16 GB – 512 GB）</h2>
+          <span class="table-sub" data-i18n="tb4.s">按本机实测吞吐与内存容量自动匹配</span>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="cap-scale">
+          <table class="spec-table">
+            <caption class="visually-hidden">Auto-scaling execution policy across Apple Silicon memory tiers</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="th.tier">内存档位</th>
+                <th scope="col" data-i18n="th.macs">代表机型</th>
+                <th scope="col" data-i18n="th.imgPol">文生图策略</th>
+                <th scope="col" data-i18n="th.vidPol">MiniMax-H3 33.1B 策略</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-scale"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="contribute-band scroll-reveal">
+        <h2 class="section-h2" data-i18n="contrib.t">贡献你的 Mac 实测数据</h2>
+        <p class="contribute-desc" data-i18n="contrib.d">
+          如果你的 Mac 搭载其他 Apple Silicon 芯片或内存配置，运行下方一键命令即可在桌面生成标准化测试报告 <code>mlx-het-turbo-bench.json</code>，邮件发送给我们后将核验收录至榜单。
+        </p>
+
+        <div class="cmd-line">
+          <pre id="bench-cmd" role="region" aria-label="一键实测命令" tabindex="0"><code>curl -fsSL https://raw.githubusercontent.com/LiuTianjie/mlx-het-turbo/main/scripts/install.sh | bash &amp;&amp; ~/mlx-het-turbo/.venv/bin/mlx-het-turbo bench --model z-image-turbo --sizes 512,768,1024 --preset fast --submit-json ~/Desktop/mlx-het-turbo-bench.json</code></pre>
+          <button id="copy-bench-cmd" type="button" class="btn-copy" data-i18n="contrib.copy">复制命令</button>
+        </div>
+
+        <div class="contribute-actions">
+          <a
+            class="mail-link"
+            href="mailto:liu28719976@gmail.com?subject=mlx-het-turbo%20Benchmark%20Submission&amp;body=Mac%20%E5%9E%8B%E5%8F%B7%E4%B8%8E%E5%86%85%E5%AD%98%EF%BC%88%E4%BE%8B%E5%A6%82%20M4%20Pro%2024GB%EF%BC%89%EF%BC%9A%0A%E8%AF%B7%E9%99%84%E4%B8%8A%E6%A1%8C%E9%9D%A2%E7%94%9F%E6%88%90%E7%9A%84%20mlx-het-turbo-bench.json%20%E6%96%87%E4%BB%B6%E3%80%82"
+            data-i18n="contrib.mail"
+          >发送报告邮件至 liu28719976@gmail.com ›</a>
+          <a href="https://github.com/LiuTianjie/mlx-het-turbo/tree/main/benchmarks/results" target="_blank" rel="noopener" class="text-link" data-i18n="bench.logs">查看全部原始日志 ↗</a>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container-wide footer-inner">
+      <div>
+        <span style="color: var(--ink); font-family: var(--font-brand); font-size: 1rem; letter-spacing: 0.03em;">Picavinci</span>
+        <span style="margin-inline: 0.5rem;">·</span>
+        <span data-i18n="footer.copy">由开源项目 mlx-het-turbo 驱动 · Apache-2.0 · Tao Liu</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/LiuTianjie/mlx-het-turbo/releases/latest" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/LiuTianjie/mlx-het-turbo/blob/main/paper/mlx_het_turbo_arxiv.pdf" target="_blank" rel="noopener">Paper</a>
+        <a href="https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max" target="_blank" rel="noopener">Blog</a>
+        <a href="https://doi.org/10.5281/zenodo.24894431" target="_blank" rel="noopener">DOI</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

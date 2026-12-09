@@ -17,7 +17,7 @@ calibrate:
 
 app:
 	bash macos/MLXHetTurboApp/build.sh
-	open "macos/MLXHetTurboApp/build/MLX Het Turbo.app"
+	open "macos/MLXHetTurboApp/build/Picavinci.app"
 
 app-notarize:
 	bash macos/MLXHetTurboApp/notarize.sh

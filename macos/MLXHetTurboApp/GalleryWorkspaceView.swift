@@ -1,0 +1,1386 @@
+import AppKit
+import SwiftUI
+
+// MARK: - 2. GALLERY WORKSPACE (Apple Photos Frameless Masonry Art Wall + Refined Finder Filmstrip)
+
+struct GalleryView: View {
+    @ObservedObject var store: EngineStore
+    let theme: InstrumentTheme
+
+    @Environment(\.isSnapshotRendering) private var isSnapshotRendering
+    @FocusState private var searchFocused: Bool
+
+    private var items: [GalleryItem] { store.filteredGalleryItems }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                // Floating Borderless Gallery Control Ribbon
+                galleryControlRibbon
+                    .padding(.horizontal, 24)
+                    .padding(.top, 10)
+                    .padding(.bottom, 12)
+
+                // Content Stage: Masonry Art Wall or Refined Finder Filmstrip
+                if items.isEmpty {
+                    emptyGalleryStage
+                } else if store.galleryDisplayMode == .finder {
+                    GalleryFinderWorkspaceView(store: store, items: items, theme: theme)
+                } else {
+                    masonryArtWall
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Floating Multi-Select Batch Action Dock
+            if store.isGallerySelectionMode {
+                selectionBatchDock
+                    .padding(.bottom, 22)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .onChange(of: searchFocused) { _, focused in
+            store.isTextInputFocused = focused
+        }
+        .onDisappear {
+            if searchFocused {
+                store.isTextInputFocused = false
+            }
+        }
+    }
+
+    // MARK: - Control Ribbon (Floating Liquid Glass — Zero Header Seam)
+
+    private var galleryControlRibbon: some View {
+        HStack(spacing: 12) {
+            // Left: Minimalist Filter Pills
+            HStack(spacing: 4) {
+                filterPill(id: "all", title: store.L("全部", "All"), count: store.galleryItems.count)
+                filterPill(
+                    id: "qwen-image-2.1-turbo",
+                    title: "Qwen-2.1",
+                    count: store.galleryItems.filter { $0.modelID == "qwen-image-2.1-turbo" }.count
+                )
+                filterPill(
+                    id: "z-image-turbo",
+                    title: "Z-Image",
+                    count: store.galleryItems.filter { $0.modelID == "z-image-turbo" }.count
+                )
+                filterPill(
+                    id: "minimax-h3-turbo",
+                    title: store.L("视频", "Video"),
+                    count: store.galleryItems.filter { $0.isVideo }.count
+                )
+            }
+            .padding(3)
+            .picavinciGlass(in: Capsule(), theme: theme)
+
+            Spacer(minLength: 10)
+
+            // Search Capsule
+            HStack(spacing: 6) {
+                PicavinciIcon(symbol: .search, size: 12.5, strokeWidth: 1.7)
+                    .foregroundStyle(theme.inkTertiary)
+
+                if isSnapshotRendering {
+                    Text(store.gallerySearchQuery.isEmpty ? store.L("搜索提示词或模型…", "Search prompts…") : store.gallerySearchQuery)
+                        .font(.system(size: 12))
+                        .foregroundStyle(store.gallerySearchQuery.isEmpty ? theme.inkTertiary : theme.inkPrimary)
+                        .frame(width: 148, alignment: .leading)
+                } else {
+                    TextField(store.L("搜索提示词或模型…", "Search prompts…"), text: $store.gallerySearchQuery)
+                        .textFieldStyle(.plain)
+                        .focusEffectDisabled()
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.inkPrimary)
+                        .focused($searchFocused)
+                        .frame(width: 148)
+                }
+
+                if !store.gallerySearchQuery.isEmpty {
+                    Button {
+                        store.gallerySearchQuery = ""
+                    } label: {
+                        PicavinciIcon(symbol: .close, size: 10.5, strokeWidth: 1.9)
+                            .foregroundStyle(theme.inkTertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .pointingHandCursor()
+                }
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 30)
+            .picavinciGlass(in: Capsule(), theme: theme)
+
+            // Continuous Apple Photos Column Density Scrubber (Grid Mode Only)
+            if store.galleryDisplayMode == .grid {
+                HStack(spacing: 7) {
+                    Button {
+                        PicavinciHaptics.generic()
+                        withAnimation(DS.Motion.panelSpring) {
+                            store.galleryColumnCount = min(5, store.galleryColumnCount + 1)
+                        }
+                    } label: {
+                        PicavinciIcon(symbol: .gridDense, size: 11.5)
+                            .foregroundStyle(theme.inkSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .pointingHandCursor()
+                    .picavinciTooltip(store.L("缩小缩略图（更多列）", "More Columns"), edge: .bottom)
+
+                    // Pure-SwiftUI Apple Photos continuous column scrubber (works identically live & in Retina snapshots!)
+                    AtelierPrecisionSlider(
+                        value: Binding(
+                            get: { Double(7 - store.galleryColumnCount) },
+                            set: { val in
+                                let target = max(2, min(5, 7 - Int(val.rounded())))
+                                if target != store.galleryColumnCount {
+                                    PicavinciHaptics.alignment()
+                                    withAnimation(DS.Motion.panelSpring) {
+                                        store.galleryColumnCount = target
+                                    }
+                                }
+                            }
+                        ),
+                        range: 2...5,
+                        step: 1,
+                        accentColor: theme.accent,
+                        theme: theme
+                    )
+                    .frame(width: 68, height: 18)
+
+                    Button {
+                        PicavinciHaptics.generic()
+                        withAnimation(DS.Motion.panelSpring) {
+                            store.galleryColumnCount = max(2, store.galleryColumnCount - 1)
+                        }
+                    } label: {
+                        PicavinciIcon(symbol: .gridLarge, size: 12.5, strokeWidth: 1.7)
+                            .foregroundStyle(theme.inkSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .pointingHandCursor()
+                    .picavinciTooltip(store.L("放大缩略图（更少列）", "Fewer Columns"), edge: .bottom)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .picavinciGlass(in: Capsule(), theme: theme)
+                .help(store.L("调整画廊缩放密度（2–5 列）", "Adjust gallery tile density (2–5 columns)"))
+            }
+
+            // Grid / Finder Switcher
+            SlidingSegmentedControl(
+                items: GalleryDisplayMode.allCases.map { mode in
+                    .init(value: mode, title: mode.title(in: store.language), symbol: mode.symbolName)
+                },
+                selection: Binding(
+                    get: { store.galleryDisplayMode },
+                    set: { newMode in
+                        withAnimation(DS.Motion.tabSpring) {
+                            store.galleryDisplayMode = newMode
+                            if newMode == .finder, store.selectedGalleryItemID == nil, let first = items.first {
+                                store.selectedGalleryItemID = first.id
+                            }
+                        }
+                    }
+                ),
+                theme: theme,
+                itemPaddingH: 10,
+                height: 24,
+                glassContainer: true
+            )
+
+            // Explicit Labeled Sort Order Pill (最新 vs 最快 — Unmistakable Feedback!)
+            Button {
+                PicavinciHaptics.generic()
+                withAnimation(DS.Motion.panelSpring) {
+                    store.gallerySortOrder = (store.gallerySortOrder == .newest) ? .fastest : .newest
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    PicavinciIcon(
+                        symbol: store.gallerySortOrder == .newest ? .sortRecent : .bolt,
+                        size: 12,
+                        strokeWidth: 1.7
+                    )
+                    Text(store.gallerySortOrder == .newest ? store.L("按时间", "Newest") : store.L("按耗时", "Fastest"))
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(theme.inkPrimary)
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .picavinciGlass(in: Capsule(), theme: theme, elevated: store.gallerySortOrder == .fastest, interactive: true)
+            }
+            .buttonStyle(TactilePressButtonStyle())
+            .pointingHandCursor()
+            .help(store.L("切换按创建时间或按推理秒数排序", "Toggle sort by creation time vs generation speed"))
+
+            // Batch Select Toggle Orb
+            PicavinciGlassOrbButton(
+                symbol: store.isGallerySelectionMode ? "checkmark.circle.fill" : "checkmark.circle",
+                tooltip: store.L("批量选择管理", "Batch Select"),
+                theme: theme,
+                isActive: store.isGallerySelectionMode,
+                size: 30,
+                tooltipEdge: .leading
+            ) {
+                PicavinciHaptics.generic()
+                withAnimation(DS.Motion.quickSpring) {
+                    store.toggleGallerySelectionMode()
+                }
+            }
+        }
+    }
+
+    private func filterPill(id: String, title: String, count: Int) -> some View {
+        let active = store.galleryModelFilter == id
+        return Button {
+            PicavinciHaptics.generic()
+            withAnimation(DS.Motion.quickSpring) {
+                store.galleryModelFilter = id
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(active ? theme.accent : theme.inkTertiary)
+                }
+            }
+            .foregroundStyle(active ? theme.inkPrimary : theme.inkSecondary)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(
+                Capsule().fill(active ? (theme.isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.08)) : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
+        .pointingHandCursor()
+    }
+
+    // MARK: - Frameless Aspect-Aware Masonry Art Wall
+
+    private var masonryArtWall: some View {
+        let colCount = max(2, min(5, store.galleryColumnCount))
+        let columns = balancedMasonryColumns(items: items, columnCount: colCount)
+
+        return SnapshotSafeScrollContainer {
+            HStack(alignment: .top, spacing: 10) {
+                ForEach(0..<colCount, id: \.self) { colIdx in
+                    LazyVStack(spacing: 10) {
+                        ForEach(columns[colIdx]) { item in
+                            GalleryArtworkTile(
+                                store: store,
+                                item: item,
+                                theme: theme,
+                                isSelectionMode: store.isGallerySelectionMode,
+                                isSelected: store.selectedGalleryIDs.contains(item.id)
+                            )
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 4)
+            .padding(.bottom, store.isGallerySelectionMode ? 88 : 36)
+        }
+    }
+
+    /// Distributes items into balanced columns by estimated height (1 / aspectRatio) so landscape videos,
+    /// square renders, and vertical portraits form a true frameless Apple Photos / Lightroom masonry wall.
+    private func balancedMasonryColumns(items: [GalleryItem], columnCount: Int) -> [[GalleryItem]] {
+        var buckets = Array(repeating: [GalleryItem](), count: columnCount)
+        var heights = Array(repeating: 0.0, count: columnCount)
+
+        for item in items {
+            var shortestIdx = 0
+            var minH = heights[0]
+            for idx in 1..<columnCount {
+                if heights[idx] < minH {
+                    minH = heights[idx]
+                    shortestIdx = idx
+                }
+            }
+            buckets[shortestIdx].append(item)
+            let clampedAR = min(max(item.aspectRatio, 0.55), 2.1)
+            heights[shortestIdx] += (1.0 / clampedAR) + 0.06
+        }
+        return buckets
+    }
+
+    // MARK: - Empty Stage
+
+    private var emptyGalleryStage: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            PicavinciPrismMarkView(theme: theme, size: 46)
+                .opacity(0.65)
+            Text(store.galleryItems.isEmpty
+                 ? store.L("画廊尚无作品", "Your Gallery Is Empty")
+                 : store.L("没有匹配当前筛选的作品", "No Matching Artworks"))
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(theme.inkPrimary)
+            Text(store.galleryItems.isEmpty
+                 ? store.L("在暗房创作的第一张图像或音画视频将自动收藏于此。", "Images and cinema videos you create in Studio appear here automatically.")
+                 : store.L("尝试清空搜索关键词或切换全部模型筛选。", "Clear your search query or switch back to All Models."))
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.inkSecondary)
+
+            if !store.galleryItems.isEmpty {
+                AtelierSecondaryButton(title: store.L("重置筛选", "Reset Filters"), theme: theme) {
+                    store.gallerySearchQuery = ""
+                    store.galleryModelFilter = "all"
+                }
+                .padding(.top, 4)
+            } else {
+                AtelierPrimaryButton(title: store.L("前往暗房创作", "Open Studio"), symbol: "sparkles", theme: theme) {
+                    withAnimation(DS.Motion.tabSpring) {
+                        store.selectedWorkspace = .studio
+                    }
+                }
+                .padding(.top, 4)
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Floating Batch Selection Dock
+
+    private var selectionBatchDock: some View {
+        HStack(spacing: 14) {
+            Text(store.L("已选 \(store.selectedGalleryIDs.count) 项", "\(store.selectedGalleryIDs.count) Selected"))
+                .font(.system(size: 12.5, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(theme.inkPrimary)
+
+            Rectangle().fill(theme.hairline).frame(width: 1, height: 16)
+
+            Button(store.L("全选", "Select All")) {
+                PicavinciHaptics.generic()
+                store.selectAllFilteredGalleryItems()
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(theme.inkSecondary)
+            .pointingHandCursor()
+
+            Button {
+                PicavinciHaptics.generic()
+                store.deleteSelectedGalleryItems()
+            } label: {
+                HStack(spacing: 5) {
+                    PicavinciIcon(symbol: .trash, size: 12, strokeWidth: 1.7)
+                    Text(store.L("移至废纸篓", "Move to Trash"))
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(store.selectedGalleryIDs.isEmpty ? theme.inkTertiary : theme.crimson)
+            }
+            .buttonStyle(.plain)
+            .disabled(store.selectedGalleryIDs.isEmpty)
+            .pointingHandCursor()
+
+            AtelierSecondaryButton(title: store.L("完成", "Done"), theme: theme, compact: true) {
+                withAnimation(DS.Motion.quickSpring) {
+                    store.toggleGallerySelectionMode()
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .picavinciGlass(in: Capsule(), theme: theme, elevated: true)
+    }
+}
+
+// MARK: - Frameless Gallery Artwork Tile (Zero Box, Zero Badge Collision, .draggable)
+
+private struct GalleryArtworkTile: View {
+    @ObservedObject var store: EngineStore
+    let item: GalleryItem
+    let theme: InstrumentTheme
+    let isSelectionMode: Bool
+    let isSelected: Bool
+
+    @Environment(\.isSnapshotRendering) private var isSnapshotRendering
+    @State private var isHovered: Bool = false
+
+    private var thumbnail: NSImage? {
+        if isSnapshotRendering {
+            return store.cachedThumbnail(for: item) ?? store.loadImage(for: item)
+        }
+        return store.cachedThumbnail(for: item)
+    }
+
+    private var clampedAspectRatio: CGFloat {
+        CGFloat(min(max(item.aspectRatio, 0.55), 2.1))
+    }
+
+    var body: some View {
+        ZStack {
+            // Pure Edge-to-Edge Media Plane
+            Color.clear
+                .aspectRatio(clampedAspectRatio, contentMode: .fit)
+                .overlay {
+                    if let img = thumbnail {
+                        Image(nsImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                    } else {
+                        Rectangle()
+                            .fill(theme.bezelTray)
+                            .overlay {
+                                PicavinciIcon(symbol: item.isVideo ? .cinema : .photo, size: 22, strokeWidth: 1.5)
+                                    .foregroundStyle(theme.inkTertiary.opacity(0.6))
+                            }
+                    }
+                }
+                .clipped()
+
+            // Subtle Hover Whisper Scrim (Zero Text Clutter at Rest!)
+            if isHovered && !isSelectionMode {
+                VStack(spacing: 0) {
+                    Spacer()
+                    LinearGradient(
+                        colors: [.clear, .black.opacity(0.74)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 68)
+                    .overlay(alignment: .bottomLeading) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.humanReadableTitle(in: store.language))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            HStack(spacing: 6) {
+                                Text(item.modelDisplayName)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.78))
+                                if item.telemetry.totalSeconds > 0 {
+                                    Text(String(format: "%.1fs", item.telemetry.totalSeconds))
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(.white.opacity(0.7))
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 9)
+                        .padding(.trailing, item.isVideo ? 64 : 10)
+                    }
+                }
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
+
+            // Bottom-Left: Subtle Sort Metric Pill (Shows Seconds in Fastest Mode or Time + Seconds in Newest Mode!)
+            if !isHovered && !isSelectionMode {
+                VStack {
+                    Spacer()
+                    HStack {
+                        HStack(spacing: 4) {
+                            if store.gallerySortOrder == .fastest {
+                                PicavinciIcon(symbol: .bolt, size: 9)
+                                    .foregroundStyle(.white.opacity(0.88))
+                                Text(item.telemetry.totalSeconds > 0 ? String(format: "%.1fs", item.telemetry.totalSeconds) : "—")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .monospacedDigit()
+                            } else {
+                                Text(Self.shortDateLabel(ms: item.createdAt))
+                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                    .monospacedDigit()
+                                if item.telemetry.totalSeconds > 0 {
+                                    Text("·")
+                                        .opacity(0.55)
+                                    Text(String(format: "%.1fs", item.telemetry.totalSeconds))
+                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                        .monospacedDigit()
+                                }
+                            }
+                        }
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3.5)
+                        .background(.black.opacity(0.52), in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+                        .padding(8)
+                        Spacer()
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+
+            // Bottom-Right: Cinema Duration Capsule (Never Collides with Top-Left Checkbox or Bottom-Left Metric!)
+            if item.isVideo {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        HStack(spacing: 4) {
+                            PicavinciIcon(symbol: .play, size: 9)
+                            Text(String(format: "%.1fs", item.durationSeconds ?? 3.0))
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                            if item.hasAudio == true {
+                                PicavinciIcon(symbol: .waveform, size: 9.5, strokeWidth: 1.8)
+                                    .foregroundStyle(theme.sage)
+                            }
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.66), in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.6))
+                        .padding(8)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+
+            // Top-Left: Selection Checkbox (Only in Multi-Select Mode)
+            if isSelectionMode {
+                VStack {
+                    HStack {
+                        ZStack {
+                            Circle()
+                                .fill(isSelected ? theme.accent : Color.black.opacity(0.45))
+                                .frame(width: 22, height: 22)
+                            Circle()
+                                .strokeBorder(.white.opacity(isSelected ? 0.9 : 0.65), lineWidth: 1.5)
+                                .frame(width: 22, height: 22)
+                            if isSelected {
+                                PicavinciIcon(symbol: .check, size: 11.5, strokeWidth: 2.2)
+                                    .foregroundStyle(theme.accentForeground)
+                            }
+                        }
+                        .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+                        .padding(9)
+                        Spacer()
+                    }
+                    Spacer()
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    isSelected ? theme.accent : (isHovered ? Color.white.opacity(theme.isDark ? 0.24 : 0.65) : theme.hairline),
+                    lineWidth: isSelected ? 2.2 : 0.75
+                )
+        )
+        .shadow(color: .black.opacity(isHovered ? 0.28 : (theme.isDark ? 0.22 : 0.08)), radius: isHovered ? 16 : 6, y: isHovered ? 8 : 3)
+        .scaleEffect(isHovered && !isSelectionMode ? 1.012 : 1.0)
+        .animation(DS.Motion.quickSpring, value: isHovered)
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .onAppear {
+            if !isSnapshotRendering {
+                store.requestThumbnail(for: item)
+            }
+        }
+        .onTapGesture {
+            PicavinciHaptics.generic()
+            if isSelectionMode {
+                store.toggleGalleryItemSelection(item.id)
+            } else {
+                store.openLightbox(for: item)
+            }
+        }
+        .modifier(SnapshotSafeDraggableFileModifier(url: item.localMediaURL(repoRoot: store.repoRoot)))
+        .contextMenu {
+            if item.isVideo {
+                Button(store.L("全屏影院播放", "Play in Cinema Lightbox")) {
+                    withAnimation(DS.Motion.panelSpring) { store.openLightbox(for: item) }
+                }
+                Button(store.L("复用提示词与视频参数", "Reuse Video Parameters")) {
+                    store.reuseInStudio(item)
+                }
+                Divider()
+                Button(store.L("导出 MP4…", "Export MP4…")) {
+                    store.saveArtwork(item)
+                }
+                Button(store.L("在访达中显示", "Reveal in Finder")) {
+                    store.revealInFinder(item)
+                }
+                Divider()
+                Button(store.L("移至废纸篓", "Move to Trash"), role: .destructive) {
+                    store.deleteGalleryItem(item)
+                }
+            } else {
+                Button(store.L("暗房查看大图", "Open in Darkroom Lightbox")) {
+                    withAnimation(DS.Motion.panelSpring) { store.openLightbox(for: item) }
+                }
+                Button(store.L("进入局部精修", "Retouch in Darkroom")) {
+                    store.enterEditMode(with: item)
+                }
+                Button(store.L("复用提示词与参数", "Reuse in Studio")) {
+                    store.reuseInStudio(item)
+                }
+                Divider()
+                Button(store.L("拷贝图像", "Copy Image")) {
+                    store.copyArtwork(item)
+                }
+                Button(store.L("另存为…", "Save As…")) {
+                    store.saveArtwork(item)
+                }
+                Button(store.L("在访达中显示", "Reveal in Finder")) {
+                    store.revealInFinder(item)
+                }
+                Divider()
+                Button(store.L("移至废纸篓", "Move to Trash"), role: .destructive) {
+                    store.deleteGalleryItem(item)
+                }
+            }
+        }
+        .pointingHandCursor()
+    }
+
+    private static let todayFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm"
+        return df
+    }()
+
+    private static let monthDayFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "MM/dd"
+        return df
+    }()
+
+    private static func shortDateLabel(ms: Int64) -> String {
+        guard ms > 0 else { return "" }
+        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        if Calendar.current.isDateInToday(date) {
+            return todayFormatter.string(from: date)
+        }
+        return monthDayFormatter.string(from: date)
+    }
+}
+
+// MARK: - Refined Finder Gallery View (Human-Readable Title + Edge-Fade Filmstrip + Inside Expand Orb)
+
+private struct GalleryFinderWorkspaceView: View {
+    @ObservedObject var store: EngineStore
+    let items: [GalleryItem]
+    let theme: InstrumentTheme
+
+    @Environment(\.isSnapshotRendering) private var isSnapshotRendering
+
+    private var activeItem: GalleryItem? {
+        store.activeFinderItem ?? items.first
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Main Stage + Optional Translucent Side Details Sheet
+            HStack(spacing: 0) {
+                    // Center Artwork / Cinema Stage + Left/Right Navigation Chevrons
+                    GeometryReader { geo in
+                        ZStack {
+                            if let item = activeItem {
+                                finderMainPreview(item: item, in: geo.size)
+                                    .id(item.id)
+                                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                            }
+
+                            // Left & Right Gallery Navigation Orbs
+                            if items.count > 1 {
+                                HStack {
+                                    PicavinciGlassOrbButton(
+                                        symbol: "chevron.left",
+                                        tooltip: store.L("上一张 (←)", "Previous (←)"),
+                                        theme: theme,
+                                        size: 38,
+                                        tooltipEdge: .trailing
+                                    ) {
+                                        withAnimation(DS.Motion.quickSpring) {
+                                            store.stepFinderSelection(delta: -1)
+                                        }
+                                    }
+                                    .padding(.leading, 18)
+
+                                    Spacer()
+
+                                    PicavinciGlassOrbButton(
+                                        symbol: "chevron.right",
+                                        tooltip: store.L("下一张 (→)", "Next (→)"),
+                                        theme: theme,
+                                        size: 38,
+                                        tooltipEdge: .leading
+                                    ) {
+                                        withAnimation(DS.Motion.quickSpring) {
+                                            store.stepFinderSelection(delta: 1)
+                                        }
+                                    }
+                                    .padding(.trailing, 18)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .animation(DS.Motion.quickSpring, value: activeItem?.id)
+                        .overlay(alignment: .topTrailing) {
+                            if let item = activeItem {
+                                HStack(spacing: 8) {
+                                    PicavinciGlassOrbButton(
+                                        symbol: "arrow.up.left.and.arrow.down.right",
+                                        tooltip: store.L("全屏大图 (Space)", "Open Fullscreen Lightbox (Space)"),
+                                        theme: theme,
+                                        size: 32
+                                    ) {
+                                        store.openLightbox(for: item)
+                                    }
+
+                                    PicavinciGlassOrbButton(
+                                        symbol: "sidebar.right",
+                                        tooltip: store.L("切换详情信息面板", "Toggle Metadata Sheet"),
+                                        theme: theme,
+                                        isActive: store.showFinderInspector,
+                                        size: 32
+                                    ) {
+                                        withAnimation(DS.Motion.panelSpring) {
+                                            store.showFinderInspector.toggle()
+                                        }
+                                    }
+                                }
+                                .padding(.top, 12)
+                                .padding(.trailing, 18)
+                            }
+                        }
+                    }
+
+                // Right Metadata Glass Sheet (Human-Readable Title — Never Raw Timestamp Filename!)
+                if store.showFinderInspector, let item = activeItem {
+                    finderMetadataSheet(item: item)
+                        .frame(width: 276)
+                        .padding(.trailing, 20)
+                        .padding(.vertical, 8)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Bottom Edge-Faded Filmstrip Scrubber
+            filmstripBar
+                .frame(height: 84)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
+                .padding(.top, 8)
+        }
+    }
+
+    @ViewBuilder
+    private func finderMainPreview(item: GalleryItem, in size: CGSize) -> some View {
+        let maxW = max(240, size.width - 136)
+        let maxH = max(200, size.height - 32)
+        let ar = CGFloat(max(item.aspectRatio, 0.3))
+        let fitted = fittedSize(aspectRatio: ar, maxWidth: maxW, maxHeight: maxH)
+
+        if item.isVideo {
+            AtelierVideoPlayerView(
+                videoURL: store.videoFileURL(for: item),
+                posterImage: store.loadImage(for: item),
+                durationSeconds: item.durationSeconds ?? 3.0,
+                hasAudio: item.hasAudio ?? true,
+                width: fitted.width,
+                height: fitted.height,
+                theme: theme,
+                onExpand: {
+                    withAnimation(DS.Motion.panelSpring) {
+                        store.openLightbox(for: item)
+                    }
+                }
+            )
+            .shadow(color: .black.opacity(0.32), radius: 24, y: 12)
+        } else if let img = store.loadImage(for: item) {
+            Image(nsImage: img)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: fitted.width, height: fitted.height)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(theme.hairlineStrong, lineWidth: 0.75)
+                )
+                .shadow(color: .black.opacity(theme.isDark ? 0.42 : 0.14), radius: 26, y: 14)
+                .modifier(SnapshotSafeDraggableFileModifier(url: item.localMediaURL(repoRoot: store.repoRoot)))
+                .onTapGesture(count: 2) {
+                    withAnimation(DS.Motion.panelSpring) {
+                        store.openLightbox(for: item)
+                    }
+                }
+        }
+    }
+
+    private func finderMetadataSheet(item: GalleryItem) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Human-Readable Prompt Title
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.humanReadableTitle(in: store.language))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(theme.inkPrimary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("\(item.modelDisplayName)  ·  \(item.width)×\(item.height)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(theme.inkSecondary)
+            }
+
+            Rectangle().fill(theme.hairline).frame(height: 0.75)
+
+            VStack(spacing: 8) {
+                specRow(store.L("随机种子", "Seed"), "#\(item.seed)")
+                if item.telemetry.totalSeconds > 0 {
+                    specRow(store.L("推理耗时", "Elapsed"), String(format: "%.2fs", item.telemetry.totalSeconds))
+                }
+                if item.telemetry.peakMemoryGB > 0 {
+                    specRow(store.L("峰值内存", "Peak RAM"), String(format: "%.2f GB", item.telemetry.peakMemoryGB))
+                }
+                if item.isVideo {
+                    specRow(store.L("视频规格", "Cinema"), "\(String(format: "%.1fs", item.durationSeconds ?? 3.0)) · \(item.fps ?? 24)fps")
+                }
+                specRow(
+                    store.L("异构后端", "Backend"),
+                    item.telemetry.backendLabel
+                        .replacingOccurrences(of: "Metal GPU + ANE", with: "GPU + ANE")
+                )
+            }
+
+            Spacer(minLength: 8)
+
+            // Primary Contextual Actions
+            VStack(spacing: 8) {
+                if !item.isVideo {
+                    AtelierPrimaryButton(
+                        title: store.L("局部精修", "Retouch in Darkroom"),
+                        symbol: "wand.and.stars",
+                        theme: theme,
+                        fullWidth: true,
+                        height: 34
+                    ) {
+                        store.enterEditMode(with: item)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    AtelierSecondaryButton(
+                        title: store.L("复用参数", "Reuse"),
+                        symbol: "arrow.uturn.backward",
+                        theme: theme,
+                        fullWidth: true,
+                        compact: true
+                    ) {
+                        store.reuseInStudio(item)
+                    }
+
+                    AtelierSecondaryButton(
+                        title: store.L("导出", "Save"),
+                        symbol: "square.and.arrow.down",
+                        theme: theme,
+                        fullWidth: true,
+                        compact: true
+                    ) {
+                        store.saveArtwork(item)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    AtelierSecondaryButton(
+                        title: store.L("访达", "Finder"),
+                        symbol: "folder",
+                        theme: theme,
+                        fullWidth: true,
+                        compact: true
+                    ) {
+                        store.revealInFinder(item)
+                    }
+
+                    AtelierSecondaryButton(
+                        title: store.L("废纸篓", "Trash"),
+                        symbol: "trash",
+                        theme: theme,
+                        isDestructive: true,
+                        fullWidth: true,
+                        compact: true
+                    ) {
+                        store.deleteGalleryItem(item)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .picavinciGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), theme: theme)
+    }
+
+    private func specRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.inkSecondary)
+            Spacer()
+            Text(value)
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(theme.inkPrimary)
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private var filmstripBar: some View {
+        let edgeMask = LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: .black, location: 0.05),
+                .init(color: .black, location: 0.95),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+
+        if isSnapshotRendering {
+            let activeIdx = items.firstIndex(where: { $0.id == activeItem?.id }) ?? 0
+            let start = max(0, min(activeIdx - 6, max(0, items.count - 14)))
+            let end = min(items.count, start + 14)
+            let visibleSlice = Array(items[start..<end])
+
+            HStack(spacing: 8) {
+                ForEach(visibleSlice) { item in
+                    filmstripThumbCell(item: item)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+            .clipped()
+            .mask(edgeMask)
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 8) {
+                        ForEach(items) { item in
+                            filmstripThumbCell(item: item)
+                                .id(item.id)
+                        }
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 6)
+                }
+                .mask(edgeMask)
+                .onChange(of: store.selectedGalleryItemID) { _, newID in
+                    if let newID {
+                        withAnimation(DS.Motion.quickSpring) {
+                            proxy.scrollTo(newID, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func filmstripThumbCell(item: GalleryItem) -> some View {
+        let isSelected = item.id == activeItem?.id
+        let thumb = isSnapshotRendering
+            ? (store.cachedThumbnail(for: item) ?? store.loadImage(for: item))
+            : store.cachedThumbnail(for: item)
+
+        return Button {
+            PicavinciHaptics.alignment()
+            withAnimation(DS.Motion.quickSpring) {
+                store.selectedGalleryItemID = item.id
+            }
+        } label: {
+            ZStack(alignment: .bottomTrailing) {
+                Group {
+                    if let img = thumb {
+                        Image(nsImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                    } else {
+                        Rectangle().fill(theme.bezelTray)
+                    }
+                }
+                .frame(width: item.isVideo ? 88 : 62, height: 62)
+                .clipped()
+
+                if item.isVideo {
+                    PicavinciIcon(symbol: .play, size: 8.5)
+                        .foregroundStyle(.white)
+                        .padding(4)
+                        .background(.black.opacity(0.6), in: Circle())
+                        .padding(4)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isSelected ? theme.accent : theme.hairline, lineWidth: isSelected ? 2.2 : 0.75)
+            )
+            .scaleEffect(isSelected ? 1.05 : 0.96)
+            .opacity(isSelected ? 1.0 : 0.74)
+        }
+        .buttonStyle(.plain)
+        .onAppear {
+            if !isSnapshotRendering {
+                store.requestThumbnail(for: item)
+            }
+        }
+        .pointingHandCursor()
+    }
+
+    private func fittedSize(aspectRatio: CGFloat, maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize {
+        if maxWidth / maxHeight > aspectRatio {
+            return CGSize(width: maxHeight * aspectRatio, height: maxHeight)
+        } else {
+            return CGSize(width: maxWidth, height: maxWidth / aspectRatio)
+        }
+    }
+}
+
+// MARK: - Root-Level Full-Window Lightbox (Consistent Light/Dark Theme, Silky 120Hz Reveal, Async Full-Res Decode)
+
+struct RootGalleryLightboxOverlay: View {
+    @ObservedObject var store: EngineStore
+    let item: GalleryItem
+    let theme: InstrumentTheme
+
+    @Environment(\.isSnapshotRendering) private var isSnapshotRendering
+    @State private var isPresented: Bool = false
+    @State private var fullResImage: NSImage?
+    @State private var fullResItemID: String = ""
+    @State private var stepDirection: CGFloat = 1
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var gestureZoomFactor: CGFloat = 1.0
+    @State private var panOffset: CGSize = .zero
+    @State private var gesturePanOffset: CGSize = .zero
+
+    private var effectiveZoom: CGFloat {
+        min(max(zoomScale * gestureZoomFactor, 0.6), 3.0)
+    }
+
+    private var filteredItems: [GalleryItem] { store.filteredGalleryItems }
+    private var currentIndex: Int {
+        filteredItems.firstIndex(where: { $0.id == item.id }) ?? 0
+    }
+    private var canNavigate: Bool { filteredItems.count > 1 }
+    private var isDark: Bool { theme.isDark }
+
+    /// Displays already-cached thumbnail on frame 0 so the open spring animation NEVER stalls decoding full PNG!
+    private var displayedImage: NSImage? {
+        if isSnapshotRendering {
+            return store.loadImage(for: item)
+        }
+        if fullResItemID == item.id, let fullResImage {
+            return fullResImage
+        }
+        return store.cachedThumbnail(for: item) ?? store.loadImage(for: item)
+    }
+
+    private func dismissSmoothly() {
+        if isSnapshotRendering {
+            store.closeLightbox()
+            return
+        }
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.90)) {
+            isPresented = false
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(210))
+            store.closeLightbox()
+        }
+    }
+
+    private func hydrateFullResolution(for target: GalleryItem) {
+        guard !isSnapshotRendering, !target.isVideo else { return }
+        let targetID = target.id
+        let fileURL = target.localMediaURL(repoRoot: store.repoRoot)
+        Task.detached(priority: .userInitiated) {
+            let loaded: NSImage? = fileURL.flatMap { NSImage(contentsOf: $0) }
+            await MainActor.run {
+                if self.item.id == targetID, let loaded {
+                    self.fullResImage = loaded
+                    self.fullResItemID = targetID
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        let show = isSnapshotRendering || isPresented
+        let veilColor = isDark ? Color(hex: 0x06080C).opacity(0.94) : Color(hex: 0xF1F4F8).opacity(0.96)
+
+        ZStack {
+            // Consistent Light / Dark Full-Window Backdrop Veil
+            veilColor
+                .ignoresSafeArea()
+                .opacity(show ? 1.0 : 0.0)
+                .onTapGesture {
+                    dismissSmoothly()
+                }
+
+            VStack(spacing: 0) {
+                // Top Floating Action Cluster
+                HStack(spacing: 10) {
+                    // Left: Official Brand + Model & Resolution
+                    HStack(spacing: 8) {
+                        PicavinciPrismMarkView(theme: theme, size: 18)
+                        Text(item.modelDisplayName)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(theme.inkPrimary)
+                        Text("·  \(item.width)×\(item.height)")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(theme.inkSecondary)
+                        if zoomScale > 1.03 {
+                            Text("\(Int((zoomScale * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(theme.inkPrimary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(theme.hoverFillStrong, in: Capsule())
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .picavinciGlass(in: Capsule(), theme: theme)
+
+                    Spacer()
+
+                    // Right: Direct Action Orbs
+                    HStack(spacing: 8) {
+                        if !item.isVideo {
+                            Button {
+                                store.enterEditMode(with: item)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    PicavinciIcon(symbol: .retouch, size: 13, strokeWidth: 1.7)
+                                    Text(store.L("局部精修", "Retouch"))
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                .foregroundStyle(theme.inkPrimary)
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .picavinciGlass(in: Capsule(), theme: theme, interactive: true)
+                            }
+                            .buttonStyle(TactilePressButtonStyle())
+                            .pointingHandCursor()
+                        }
+
+                        PicavinciGlassOrbButton(
+                            symbol: "arrow.uturn.backward",
+                            tooltip: store.L("复用提示词与参数", "Reuse in Studio"),
+                            theme: theme,
+                            size: 32
+                        ) {
+                            store.reuseInStudio(item)
+                        }
+
+                        PicavinciGlassOrbButton(
+                            symbol: "square.and.arrow.down",
+                            tooltip: store.L("导出文件", "Save Artwork"),
+                            theme: theme,
+                            size: 32
+                        ) {
+                            store.saveArtwork(item)
+                        }
+
+                        PicavinciGlassOrbButton(
+                            symbol: "trash",
+                            tooltip: store.L("移至废纸篓", "Move to Trash"),
+                            theme: theme,
+                            size: 32
+                        ) {
+                            store.deleteGalleryItem(item)
+                        }
+
+                        PicavinciGlassOrbButton(
+                            symbol: "xmark",
+                            tooltip: store.L("关闭大图 (Esc)", "Close Lightbox (Esc)"),
+                            theme: theme,
+                            size: 32,
+                            tooltipEdge: .leading
+                        ) {
+                            dismissSmoothly()
+                        }
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 52)
+                .padding(.bottom, 14)
+                .opacity(show ? 1.0 : 0.0)
+                .offset(y: show ? 0 : -8)
+
+                // Middle Stage with Outside Gutter Navigation Chevrons
+                HStack(spacing: 20) {
+                    if canNavigate {
+                        PicavinciGlassOrbButton(
+                            symbol: "chevron.left",
+                            tooltip: store.L("上一张 (←)", "Previous (←)"),
+                            theme: theme,
+                            size: 42,
+                            tooltipEdge: .trailing
+                        ) {
+                            stepDirection = -1
+                            zoomScale = 1.0
+                            panOffset = .zero
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                store.stepLightbox(delta: -1)
+                            }
+                        }
+                        .opacity(show ? 1.0 : 0.0)
+                    } else {
+                        Color.clear.frame(width: 42)
+                    }
+
+                    // Centered Artwork / Cinema Video Frame with Silky Scale & Directional Glide
+                    GeometryReader { geo in
+                        let ar = CGFloat(max(item.aspectRatio, 0.3))
+                        let fitted = fittedLightboxSize(aspectRatio: ar, maxWidth: geo.size.width, maxHeight: geo.size.height)
+
+                        ZStack {
+                            if item.isVideo {
+                                AtelierVideoPlayerView(
+                                    videoURL: store.videoFileURL(for: item),
+                                    posterImage: store.loadImage(for: item),
+                                    durationSeconds: item.durationSeconds ?? 3.0,
+                                    hasAudio: item.hasAudio ?? true,
+                                    width: fitted.width,
+                                    height: fitted.height,
+                                    theme: theme
+                                )
+                                .shadow(color: .black.opacity(isDark ? 0.55 : 0.16), radius: 34, y: 16)
+                                .id(item.id)
+                            } else if let img = displayedImage {
+                                Image(nsImage: img)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .aspectRatio(contentMode: .fit)
+                                    .frame(width: fitted.width, height: fitted.height)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(theme.hairlineStrong, lineWidth: 0.75)
+                                    )
+                                    .shadow(color: .black.opacity(isDark ? 0.56 : 0.16), radius: 36, y: 16)
+                                    .scaleEffect(effectiveZoom)
+                                    .offset(
+                                        x: panOffset.width + gesturePanOffset.width,
+                                        y: panOffset.height + gesturePanOffset.height
+                                    )
+                                    .modifier(
+                                        DirectManipulationCanvasModifier(
+                                            zoomScale: $zoomScale,
+                                            gestureZoomFactor: $gestureZoomFactor,
+                                            panOffset: $panOffset,
+                                            gesturePanOffset: $gesturePanOffset,
+                                            isSnapshot: isSnapshotRendering
+                                        )
+                                    )
+                                    .modifier(SnapshotSafeDraggableFileModifier(url: item.localMediaURL(repoRoot: store.repoRoot)))
+                                    .id(item.id)
+                                    .transition(
+                                        .asymmetric(
+                                            insertion: .opacity.combined(with: .offset(x: stepDirection * 24)).combined(with: .scale(scale: 0.97)),
+                                            removal: .opacity.combined(with: .offset(x: -stepDirection * 24))
+                                        )
+                                    )
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .scaleEffect(show ? 1.0 : 0.90)
+                        .opacity(show ? 1.0 : 0.0)
+                    }
+
+                    if canNavigate {
+                        PicavinciGlassOrbButton(
+                            symbol: "chevron.right",
+                            tooltip: store.L("下一张 (→)", "Next (→)"),
+                            theme: theme,
+                            size: 42,
+                            tooltipEdge: .leading
+                        ) {
+                            stepDirection = 1
+                            zoomScale = 1.0
+                            panOffset = .zero
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                store.stepLightbox(delta: 1)
+                            }
+                        }
+                        .opacity(show ? 1.0 : 0.0)
+                    } else {
+                        Color.clear.frame(width: 42)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                // Bottom Clean Caption & Counter
+                VStack(spacing: 6) {
+                    Text(item.humanReadableTitle(in: store.language))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(theme.inkPrimary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 740)
+
+                    HStack(spacing: 12) {
+                        Text("\(currentIndex + 1) / \(max(1, filteredItems.count))")
+                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.inkPrimary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background(theme.hoverFillStrong, in: Capsule())
+
+                        Text("Seed #\(item.seed)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(theme.inkSecondary)
+
+                        if item.telemetry.totalSeconds > 0 {
+                            Text(String(format: "%.2fs", item.telemetry.totalSeconds))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(theme.inkSecondary)
+                        }
+
+                        if item.telemetry.peakMemoryGB > 0 {
+                            Text(String(format: "%.2f GB RAM", item.telemetry.peakMemoryGB))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(theme.inkSecondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 32)
+                .padding(.top, 14)
+                .padding(.bottom, 22)
+                .opacity(show ? 1.0 : 0.0)
+                .offset(y: show ? 0 : 10)
+            }
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .onAppear {
+            hydrateFullResolution(for: item)
+            if !isSnapshotRendering {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
+                    isPresented = true
+                }
+            }
+        }
+        .onChange(of: item.id) { _, _ in
+            zoomScale = 1.0
+            panOffset = .zero
+            hydrateFullResolution(for: item)
+        }
+    }
+
+    private func fittedLightboxSize(aspectRatio: CGFloat, maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize {
+        let safeW = max(240, maxWidth)
+        let safeH = max(200, maxHeight)
+        if safeW / safeH > aspectRatio {
+            return CGSize(width: safeH * aspectRatio, height: safeH)
+        } else {
+            return CGSize(width: safeW, height: safeW / aspectRatio)
+        }
+    }
+}

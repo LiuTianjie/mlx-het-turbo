@@ -15,9 +15,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 BUILD_DIR="${SCRIPT_DIR}/build"
-APP_DISPLAY_NAME="MLX Het Turbo"
+APP_DISPLAY_NAME="Picavinci"
 APP_BUNDLE="${BUILD_DIR}/${APP_DISPLAY_NAME}.app"
-VERSION="${APP_VERSION:-0.5.2}"
+VERSION="${APP_VERSION:-0.6.0}"
 ARCH="$(uname -m)"
 SPARKLE_VERSION="${SPARKLE_VERSION:-2.10.1}"
 SPARKLE_ACCOUNT="${SPARKLE_ACCOUNT:-mlx-het-turbo}"
@@ -44,7 +44,7 @@ fi
 APP_VERSION="${VERSION}" CODESIGN_IDENTITY="${CODESIGN_IDENTITY}" bash "${SCRIPT_DIR}/build.sh"
 
 # 2. Submit initial archive for Apple notarization
-SUBMIT_ZIP="${BUILD_DIR}/MLX-Het-Turbo-notary-submit.zip"
+SUBMIT_ZIP="${BUILD_DIR}/Picavinci-notary-submit.zip"
 rm -f "${SUBMIT_ZIP}"
 echo "[notarize] Archiving ${APP_BUNDLE} for Apple notarization..."
 ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "${SUBMIT_ZIP}"
@@ -62,7 +62,7 @@ xcrun stapler validate "${APP_BUNDLE}"
 spctl --assess --type execute --verbose=4 "${APP_BUNDLE}"
 
 # 4. Create final distributable .zip (contains stapled .app — used by Sparkle 2 in-app updates)
-DIST_ZIP="${BUILD_DIR}/MLX-Het-Turbo-v${VERSION}-macOS-${ARCH}.zip"
+DIST_ZIP="${BUILD_DIR}/Picavinci-v${VERSION}-macOS-${ARCH}.zip"
 rm -f "${DIST_ZIP}"
 ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "${DIST_ZIP}"
 
@@ -75,16 +75,16 @@ if [[ -x "${SPARKLE_SIGN_BIN}" ]]; then
   ED_SIG="$(printf '%s\n' "${SIGN_OUT}" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p')"
   ZIP_LEN="$(stat -f%z "${DIST_ZIP}")"
   PUB_DATE="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')"
-  ZIP_URL="https://github.com/${GITHUB_REPO}/releases/download/v${VERSION}/MLX-Het-Turbo-v${VERSION}-macOS-${ARCH}.zip"
+  ZIP_URL="https://github.com/${GITHUB_REPO}/releases/download/v${VERSION}/Picavinci-v${VERSION}-macOS-${ARCH}.zip"
   NOTES_URL="https://github.com/${GITHUB_REPO}/releases/tag/v${VERSION}"
 
   cat > "${APPCAST_XML}" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <channel>
-    <title>MLX Het Turbo Updates</title>
+    <title>Picavinci (mlx-het-turbo) Updates</title>
     <link>https://github.com/${GITHUB_REPO}</link>
-    <description>Official signed and Apple-notarized releases for MLX Het Turbo (Apple Silicon).</description>
+    <description>Official signed and Apple-notarized releases for Picavinci, powered by mlx-het-turbo (Apple Silicon).</description>
     <language>zh-cn</language>
     <item>
       <title>Version ${VERSION}</title>
@@ -108,7 +108,7 @@ fi
 
 # 6. Create signed & notarized drag-to-Applications .dmg
 DMG_STAGE="${BUILD_DIR}/dmg_stage"
-DIST_DMG="${BUILD_DIR}/MLX-Het-Turbo-v${VERSION}-macOS-${ARCH}.dmg"
+DIST_DMG="${BUILD_DIR}/Picavinci-v${VERSION}-macOS-${ARCH}.dmg"
 rm -rf "${DMG_STAGE}" "${DIST_DMG}"
 mkdir -p "${DMG_STAGE}"
 ditto "${APP_BUNDLE}" "${DMG_STAGE}/${APP_DISPLAY_NAME}.app"

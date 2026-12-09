@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 BUILD_DIR="${SCRIPT_DIR}/build"
-APP_DISPLAY_NAME="MLX Het Turbo"
+APP_DISPLAY_NAME="Picavinci"
 EXECUTABLE_NAME="MLXHetTurboApp"
 APP_BUNDLE="${BUILD_DIR}/${APP_DISPLAY_NAME}.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
@@ -12,7 +12,7 @@ MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 FRAMEWORKS_DIR="${CONTENTS_DIR}/Frameworks"
 
-APP_VERSION="${APP_VERSION:-0.5.2}"
+APP_VERSION="${APP_VERSION:-0.6.0}"
 SPARKLE_VERSION="${SPARKLE_VERSION:-2.10.1}"
 SPARKLE_CACHE_DIR="${REPO_ROOT}/.cache/sparkle/${SPARKLE_VERSION}"
 SPARKLE_FRAMEWORK_SRC="${SPARKLE_CACHE_DIR}/Sparkle.framework"
@@ -34,7 +34,7 @@ case "${1:-}" in
 Usage: bash macos/MLXHetTurboApp/build.sh [--clean]
 
 Builds the standalone native macOS 14+ desktop application bundle with Sparkle 2 at:
-  macos/MLXHetTurboApp/build/MLX Het Turbo.app
+  macos/MLXHetTurboApp/build/Picavinci.app
 
 Options:
   --clean   Remove macos/MLXHetTurboApp/build/
@@ -80,7 +80,7 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}" "${FRAMEWORKS_DIR}"
 rm -rf "${FRAMEWORKS_DIR}/Sparkle.framework"
 ditto "${SPARKLE_FRAMEWORK_SRC}" "${FRAMEWORKS_DIR}/Sparkle.framework"
 
-# 2. Generate minimalist geometric AppIcon.icns via CoreGraphics + iconutil
+# 2. Generate AppIcon.icns from official PicavinciLogo.png + bundle brand assets
 ICONSET_DIR="${BUILD_DIR}/AppIcon.iconset"
 rm -rf "${ICONSET_DIR}"
 echo "[${EXECUTABLE_NAME}] Generating AppIcon.icns..."
@@ -90,14 +90,25 @@ if command -v iconutil >/dev/null 2>&1; then
 fi
 rm -rf "${ICONSET_DIR}"
 
+if [[ -d "${SCRIPT_DIR}/Resources" ]]; then
+  cp -f "${SCRIPT_DIR}/Resources/PicavinciLogo.png" "${RESOURCES_DIR}/PicavinciLogo.png"
+  cp -f "${SCRIPT_DIR}/Resources/YsabeauSC-Medium.ttf" "${RESOURCES_DIR}/YsabeauSC-Medium.ttf"
+fi
+
 # 3. Compile Swift 6 sources strictly (-warnings-as-errors, linked against embedded Sparkle 2)
 SOURCES=(
   "${SCRIPT_DIR}/SystemTelemetry.swift"
   "${SCRIPT_DIR}/Models.swift"
+  "${SCRIPT_DIR}/PicavinciIcons.swift"
+  "${SCRIPT_DIR}/PicavinciDesignSystem.swift"
   "${SCRIPT_DIR}/VideoPlayerView.swift"
   "${SCRIPT_DIR}/SparkleUpdater.swift"
   "${SCRIPT_DIR}/EngineStore.swift"
   "${SCRIPT_DIR}/EditAnnotationView.swift"
+  "${SCRIPT_DIR}/StudioWorkspaceView.swift"
+  "${SCRIPT_DIR}/GalleryWorkspaceView.swift"
+  "${SCRIPT_DIR}/SiliconRuntimeViews.swift"
+  "${SCRIPT_DIR}/SettingsWindowView.swift"
   "${SCRIPT_DIR}/Views.swift"
   "${SCRIPT_DIR}/AppMain.swift"
 )
@@ -107,6 +118,8 @@ swiftc -O -parse-as-library -swift-version 6 -warnings-as-errors \
   -target "${TARGET}" \
   -F "${FRAMEWORKS_DIR}" \
   -framework AppKit \
+  -framework CoreImage \
+  -framework CoreText \
   -framework SwiftUI \
   -framework Foundation \
   -framework UniformTypeIdentifiers \
@@ -124,10 +137,12 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>ATSApplicationFontsPath</key>
+    <string>.</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>MLX Het Turbo</string>
+    <string>Picavinci</string>
     <key>CFBundleExecutable</key>
     <string>MLXHetTurboApp</string>
     <key>CFBundleIconFile</key>
@@ -137,7 +152,7 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>MLX Het Turbo</string>
+    <string>Picavinci</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

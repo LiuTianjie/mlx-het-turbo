@@ -68,8 +68,8 @@ enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum AppearancePreference: String, CaseIterable, Identifiable, Sendable {
-    case light
     case dark
+    case light
     case system
 
     var id: String { rawValue }
@@ -78,8 +78,8 @@ enum AppearancePreference: String, CaseIterable, Identifiable, Sendable {
 
     func title(in lang: AppLanguage) -> String {
         switch self {
-        case .light: return lang.tr("浅色", "Light")
-        case .dark: return lang.tr("深色", "Dark")
+        case .dark: return lang.tr("深色暗房", "Darkroom")
+        case .light: return lang.tr("浅色冷银", "Titanium Light")
         case .system: return lang.tr("自动", "Auto")
         }
     }
@@ -89,6 +89,59 @@ enum AppearancePreference: String, CaseIterable, Identifiable, Sendable {
         case .light: return "sun.max"
         case .dark: return "moon"
         case .system: return "circle.lefthalf.filled"
+        }
+    }
+}
+
+enum AccentThemePreference: String, CaseIterable, Identifiable, Sendable {
+    case platinumSilver = "platinum_silver"
+    case leicaVermilion = "leica_vermilion"
+    case auroraCyan = "aurora_cyan"
+    case opticalBlue = "optical_blue"
+
+    var id: String { rawValue }
+
+    func title(in lang: AppLanguage) -> String {
+        switch self {
+        case .platinumSilver: return lang.tr("钛金单色", "Titanium Monochrome")
+        case .leicaVermilion: return lang.tr("徕卡朱红", "Leica Vermilion")
+        case .auroraCyan: return lang.tr("冰川青灰", "Glacier Cyan")
+        case .opticalBlue: return lang.tr("精密光学蓝", "Optical Blue")
+        }
+    }
+}
+
+enum StudioAspectRatio: String, CaseIterable, Identifiable, Sendable {
+    case square = "1:1"
+    case landscape43 = "4:3"
+    case widescreen169 = "16:9"
+    case portrait34 = "3:4"
+
+    var id: String { rawValue }
+
+    var ratioValue: Double {
+        switch self {
+        case .square: return 1.0
+        case .landscape43: return 4.0 / 3.0
+        case .widescreen169: return 16.0 / 9.0
+        case .portrait34: return 3.0 / 4.0
+        }
+    }
+
+    func dimensions(baseSize: Int) -> (width: Int, height: Int) {
+        let base = max(512, min(1024, baseSize))
+        func snap64(_ v: Double) -> Int {
+            max(384, min(1280, Int((v / 64.0).rounded()) * 64))
+        }
+        switch self {
+        case .square:
+            return (base, base)
+        case .landscape43:
+            return (snap64(Double(base) * 1.15), snap64(Double(base) * 0.87))
+        case .widescreen169:
+            return (snap64(Double(base) * 1.33), snap64(Double(base) * 0.75))
+        case .portrait34:
+            return (snap64(Double(base) * 0.87), snap64(Double(base) * 1.15))
         }
     }
 }
@@ -1257,6 +1310,31 @@ struct GalleryItem: Codable, Sendable, Equatable, Identifiable {
     }
 
     var resolutionLabel: String { "\(width)x\(height)" }
+
+    var aspectRatio: Double {
+        guard height > 0 else { return 1.0 }
+        return min(max(Double(width) / Double(height), 0.52), 2.1)
+    }
+
+    func humanReadableTitle(in lang: AppLanguage) -> String {
+        let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !clean.isEmpty { return clean }
+        return "\(modelDisplayName) · \(resolutionLabel)"
+    }
+
+    func localMediaURL(repoRoot: URL?) -> URL? {
+        let fm = FileManager.default
+        if let path = localFilePath, fm.fileExists(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        if let repoRoot {
+            let candidate = repoRoot.appendingPathComponent("outputs").appendingPathComponent(filename)
+            if fm.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        return nil
+    }
 
     var createdDate: Date? {
         guard createdAt > 0 else { return nil }

@@ -36,9 +36,12 @@ struct MachMemorySnapshot: Sendable, Equatable {
     var activeFraction: Double { clampFraction(activeGB / max(totalGB, 0.001)) }
     var wiredFraction: Double { clampFraction(wiredGB / max(totalGB, 0.001)) }
     var compressedFraction: Double { clampFraction(compressedGB / max(totalGB, 0.001)) }
+    var cachedAppGB: Double { max(0.0, usedGB - (activeGB + wiredGB + compressedGB)) }
+    var cachedAppFraction: Double { clampFraction(cachedAppGB / max(totalGB, 0.001)) }
     var usedFraction: Double { clampFraction(usedGB / max(totalGB, 0.001)) }
+    var reconciledFreeGB: Double { max(0.0, totalGB - usedGB) }
     var freeFraction: Double {
-        clampFraction(1.0 - min(1.0, activeFraction + wiredFraction + compressedFraction))
+        clampFraction(reconciledFreeGB / max(totalGB, 0.001))
     }
     var isZeroSwap: Bool { swapUsedGB < 0.01 }
 

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -11,9 +12,16 @@ final class EngineStore: ObservableObject {
     @Published var selectedWorkspace: WorkspaceSection = .studio
     @Published var showInspector: Bool = false
     @Published var showPreferences: Bool = false
-    @Published var appearance: AppearancePreference = .light {
+    @Published var showGlancePopover: Bool = false
+    @Published var isTextInputFocused: Bool = false
+    @Published var appearance: AppearancePreference = .dark {
         didSet {
             UserDefaults.standard.set(appearance.rawValue, forKey: "MLXHetTurboAppearance")
+        }
+    }
+    @Published var accentTheme: AccentThemePreference = .platinumSilver {
+        didSet {
+            UserDefaults.standard.set(accentTheme.rawValue, forKey: "PicavinciAccentThemeV2")
         }
     }
     @Published var language: AppLanguage = .zhHans {
@@ -28,6 +36,7 @@ final class EngineStore: ObservableObject {
         }
     }
     @Published var canvasZoomActual: Bool = false
+    @Published var canvasZoomScale: CGFloat = 1.0
     @Published var precisionMode: PrecisionMode = .bf16
 
     // App Version & Sparkle 2 Native Updater State
@@ -36,6 +45,7 @@ final class EngineStore: ObservableObject {
 
     // Live Hardware & Host Mach Telemetry
     @Published var memory: MachMemorySnapshot = .empty
+    @Published var memoryHistory: [Double] = []
     @Published var localChipName: String = "Apple Silicon"
     @Published var hardwareModel: String = "Mac"
     @Published var logicalCPUCount: Int = 0
@@ -55,6 +65,8 @@ final class EngineStore: ObservableObject {
     @Published var bootstrapStatusMessage: String = ""
     @Published var isCalibrating: Bool = false
     @Published var isMutatingModel: Bool = false
+    @Published var loadingModelID: String? = nil
+    @Published var modelLoadStartedAt: Date? = nil
     @Published var serverStatus: ServerStatusResponse = ServerStatusResponse()
     @Published var models: [ModelRecord] = []
     @Published var modelDownloads: [String: ModelDownloadProgress] = [:]
@@ -67,12 +79,14 @@ final class EngineStore: ObservableObject {
     @Published var videoAudioPromptText: String = ""
     @Published var selectedModelID: String = "qwen-image-2.1-turbo"
     @Published var selectedSize: Int = 768
+    @Published var selectedAspectRatio: StudioAspectRatio = .square
     @Published var selectedPresetID: String = "balanced"
     @Published var selectedVideoSize: ModelSizeSpec = ModelSizeSpec(width: 960, height: 544)
     @Published var selectedVideoFrames: Int = 73
     @Published var selectedVideoPresetID: String = "fast"
     @Published var seedText: String = ""
     @Published var isGenerating: Bool = false
+    @Published var generationStartedAt: Date?
 
     // Studio Annotation & Image Edit State
     @Published var editSourceImage: NSImage?
@@ -82,6 +96,8 @@ final class EngineStore: ObservableObject {
     @Published var editReferenceAttachments: [EditReferenceAttachment] = []
     @Published var editBeforeCompareImage: NSImage?
     @Published var isComparingBefore: Bool = false
+    @Published var splitCompareFraction: Double = 0.5
+    @Published var isMaskVisible: Bool = true
     @Published var showEditResultPreview: Bool = false
     @Published var annotationTool: AnnotationTool = .brush
     @Published var brushDiameterPx: Double = 46.0
@@ -96,6 +112,7 @@ final class EngineStore: ObservableObject {
     @Published var maskOps: [MaskAnnotationOp] = []
     @Published var maskRevision: Int = 0
     private var maskUndoHistory: [(CGImage?, [MaskAnnotationOp])] = []
+    private var maskRedoHistory: [(CGImage?, [MaskAnnotationOp])] = []
     private var refThumbCache: [UUID: NSImage] = [:]
 
     // Gallery & Curation Management
@@ -103,6 +120,11 @@ final class EngineStore: ObservableObject {
     @Published var activeStudioItem: GalleryItem?
     @Published var selectedGalleryItemID: String?
     @Published var showGalleryInspector: Bool = false
+    @Published var galleryColumnCount: Int = 4 {
+        didSet {
+            UserDefaults.standard.set(galleryColumnCount, forKey: "PicavinciGalleryColumns")
+        }
+    }
     @Published var galleryDisplayMode: GalleryDisplayMode = .grid {
         didSet {
             UserDefaults.standard.set(galleryDisplayMode.rawValue, forKey: "MLXHetTurboGalleryMode")
@@ -128,6 +150,8 @@ final class EngineStore: ObservableObject {
     private var downloadTasks: [String: Task<Void, Never>] = [:]
     private var cancelledDownloadIDs: Set<String> = []
     private let imageCache = NSCache<NSString, NSImage>()
+    @Published var loadedThumbnails: [String: NSImage] = [:]
+    private var pendingThumbnailIDs: Set<String> = []
     private var lastGalleryPollDate: Date = .distantPast
     private var lastHardwarePollDate: Date = .distantPast
 
@@ -168,7 +192,19 @@ final class EngineStore: ObservableObject {
            let parsedApp = AppearancePreference(rawValue: savedApp) {
             self.appearance = parsedApp
         } else {
-            self.appearance = .light
+            self.appearance = .dark
+        }
+
+        if let savedAccent = UserDefaults.standard.string(forKey: "PicavinciAccentThemeV2"),
+           let parsedAccent = AccentThemePreference(rawValue: savedAccent) {
+            self.accentTheme = parsedAccent
+        } else {
+            self.accentTheme = .platinumSilver
+        }
+
+        let savedCols = UserDefaults.standard.integer(forKey: "PicavinciGalleryColumns")
+        if (2...5).contains(savedCols) {
+            self.galleryColumnCount = savedCols
         }
 
         if UserDefaults.standard.object(forKey: "MLXHetTurboAutoCheckUpdates") != nil {
@@ -219,7 +255,7 @@ final class EngineStore: ObservableObject {
         if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
             return ver
         }
-        return "0.5.2"
+        return "0.6.0"
     }
 
     var needsRuntimeBootstrap: Bool {
@@ -357,13 +393,14 @@ final class EngineStore: ObservableObject {
 
     func openLightbox(for item: GalleryItem) {
         selectedGalleryItemID = item.id
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
             lightboxItemID = item.id
         }
     }
 
     func closeLightbox() {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.90)) {
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.90)) {
             lightboxItemID = nil
         }
     }
@@ -379,7 +416,8 @@ final class EngineStore: ObservableObject {
         let nextIdx = (idx + delta + items.count) % items.count
         let target = items[nextIdx]
         selectedGalleryItemID = target.id
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
             lightboxItemID = target.id
         }
     }
@@ -393,7 +431,8 @@ final class EngineStore: ObservableObject {
             return
         }
         let nextIdx = max(0, min(items.count - 1, idx + delta))
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
             selectedGalleryItemID = items[nextIdx].id
         }
     }
@@ -484,6 +523,10 @@ final class EngineStore: ObservableObject {
         !maskUndoHistory.isEmpty
     }
 
+    var canRedoMask: Bool {
+        !maskRedoHistory.isEmpty
+    }
+
     var hasActiveMask: Bool {
         maskBaseCGImage != nil || !maskOps.isEmpty
     }
@@ -522,6 +565,7 @@ final class EngineStore: ObservableObject {
     func refreshLocalSnapshot() {
         if let snap = SystemTelemetry.readMemorySnapshot() {
             self.memory = snap
+            appendMemorySample(snap.usedGB)
         }
         if let localProfile = LocalRepoDiscovery.readCalibratedProfile() {
             self.calibratedProfile = localProfile
@@ -598,7 +642,25 @@ final class EngineStore: ObservableObject {
             while !Task.isCancelled {
                 guard let self else { break }
                 await self.pollOnce(forceAll: false)
-                try? await Task.sleep(for: .milliseconds(1500))
+                let delayMs: Int = (self.isBusyGenerating || self.isStartingServer || self.loadingModelID != nil) ? 550 : 1500
+                try? await Task.sleep(for: .milliseconds(delayMs))
+            }
+        }
+    }
+
+    private func appendMemorySample(_ usedGB: Double) {
+        guard usedGB > 0 else { return }
+        if memoryHistory.isEmpty {
+            // Seed a calm, natural 60-sample baseline around live reading so sparkline renders immediately
+            memoryHistory = (0..<60).map { idx in
+                let wave = sin(Double(idx) * 0.21) * 0.14 + cos(Double(idx) * 0.09) * 0.08
+                return max(0.5, usedGB + wave)
+            }
+            memoryHistory[memoryHistory.count - 1] = usedGB
+        } else {
+            memoryHistory.append(usedGB)
+            if memoryHistory.count > 60 {
+                memoryHistory.removeFirst(memoryHistory.count - 60)
             }
         }
     }
@@ -618,6 +680,7 @@ final class EngineStore: ObservableObject {
     func pollOnce(forceAll: Bool) async {
         if let snap = SystemTelemetry.readMemorySnapshot() {
             self.memory = snap
+            appendMemorySample(snap.usedGB)
         }
 
         do {
@@ -1058,18 +1121,23 @@ final class EngineStore: ObservableObject {
             return selectedPresetID
         }()
 
+        let dims = selectedAspectRatio.dimensions(baseSize: selectedSize)
         let reqBody = GenerateRequestBody(
             prompt: trimmed,
             modelID: selectedModelID,
             presetID: presetForAPI,
-            width: selectedSize,
-            height: selectedSize,
+            width: dims.width,
+            height: dims.height,
             seed: parsedSeed
         )
 
         isGenerating = true
+        generationStartedAt = Date()
         Task {
-            defer { self.isGenerating = false }
+            defer {
+                self.isGenerating = false
+                self.generationStartedAt = nil
+            }
             do {
                 var item: GalleryItem = try await postJSON("/api/generate", body: reqBody, session: longSession)
                 if let repoRoot {
@@ -1078,13 +1146,14 @@ final class EngineStore: ObservableObject {
                         item.localFilePath = candidate.path
                     }
                 }
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
                     self.activeStudioItem = item
                     self.seedText = String(item.seed)
                     self.galleryItems.removeAll(where: { $0.id == item.id })
                     self.galleryItems.insert(item, at: 0)
                     self.selectedGalleryItemID = item.id
                 }
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
                 let sec = String(format: "%.2fs", item.telemetry.totalSeconds)
                 showNotice(L("生成完成 · \(sec)", "Completed in \(sec)"), isError: false)
                 await pollOnce(forceAll: true)
@@ -1121,13 +1190,29 @@ final class EngineStore: ObservableObject {
 
     func loadModel(_ modelID: String) {
         guard !isMutatingModel else { return }
-        if !isServerOnline {
-            showNotice(L("请先启动引擎服务再加载模型", "Start the local engine before loading a model"), isError: true)
-            return
-        }
         isMutatingModel = true
+        loadingModelID = modelID
+        modelLoadStartedAt = Date()
         Task {
-            defer { self.isMutatingModel = false }
+            defer {
+                self.isMutatingModel = false
+                self.loadingModelID = nil
+                self.modelLoadStartedAt = nil
+            }
+            if !self.isServerOnline {
+                if !self.isStartingServer {
+                    self.startServer()
+                }
+                for _ in 0..<30 {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    await self.pollOnce(forceAll: true)
+                    if self.isServerOnline { break }
+                }
+                guard self.isServerOnline else {
+                    self.showNotice(self.L("本地引擎启动超时，请检查日志后重试", "Local engine failed to start in time"), isError: true)
+                    return
+                }
+            }
             do {
                 let status: ServerStatusResponse = try await postJSON(
                     "/api/models/load",
@@ -1135,8 +1220,11 @@ final class EngineStore: ObservableObject {
                     session: longSession
                 )
                 self.serverStatus = status
-                self.selectedModelID = modelID
+                if modelID != "minimax-h3-turbo" {
+                    self.selectedModelID = modelID
+                }
                 let short = models.first(where: { $0.id == modelID })?.shortName ?? modelID
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
                 showNotice(L("\(short) 已加载就绪", "Loaded \(short)"), isError: false)
                 await pollOnce(forceAll: true)
             } catch {
@@ -1410,9 +1498,13 @@ final class EngineStore: ObservableObject {
         )
 
         isGenerating = true
+        generationStartedAt = Date()
         showNotice(L("开始生成 MiniMax-H3 音画视频（全程 100% Full Attention）…", "Generating MiniMax-H3 audio-video clip (100% Full Attention)..."), isError: false)
         Task {
-            defer { self.isGenerating = false }
+            defer {
+                self.isGenerating = false
+                self.generationStartedAt = nil
+            }
             do {
                 var item: GalleryItem = try await postJSON("/api/generate/video", body: reqBody, session: longVideoSession)
                 if let repoRoot {
@@ -1428,13 +1520,14 @@ final class EngineStore: ObservableObject {
                         }
                     }
                 }
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                withAnimation(.spring(response: 0.40, dampingFraction: 0.86)) {
                     self.activeStudioItem = item
                     self.seedText = String(item.seed)
                     self.galleryItems.removeAll(where: { $0.id == item.id })
                     self.galleryItems.insert(item, at: 0)
                     self.selectedGalleryItemID = item.id
                 }
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
                 let sec = String(format: "%.1fs", item.telemetry.totalSeconds)
                 showNotice(L("音画视频生成完成 · \(sec)", "Audio-Video complete in \(sec)"), isError: false)
                 await pollOnce(forceAll: true)
@@ -1500,16 +1593,17 @@ final class EngineStore: ObservableObject {
     }
 
     func enterEditMode(with item: GalleryItem) {
-        lightboxItemID = nil
         loadGalleryItemAsEditSource(item, clearPrompt: false)
         ensureEditCapableModelSelected()
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            lightboxItemID = nil
             studioMode = .edit
             selectedWorkspace = .studio
             showEditResultPreview = false
             isComparingBefore = false
+            splitCompareFraction = 0.5
         }
-        showNotice(L("已载入画布，可直接涂抹标注或输入自然语言编辑", "Loaded into Edit canvas — paint a mask or describe changes"), isError: false)
+        showNotice(L("已载入暗房精修，可涂抹光感遮罩或拖拽对比", "Loaded into Retouch darkroom"), isError: false)
     }
 
     func promoteActiveResultToEditSource() {
@@ -1656,11 +1750,13 @@ final class EngineStore: ObservableObject {
         maskBaseCGImage = nil
         maskOps.removeAll()
         maskUndoHistory.removeAll()
+        maskRedoHistory.removeAll()
         maskRevision &+= 1
     }
 
     func pushMaskUndoSnapshot() {
         maskUndoHistory.append((maskBaseCGImage, maskOps))
+        maskRedoHistory.removeAll()
         if maskUndoHistory.count > 30 {
             maskUndoHistory.removeFirst()
         }
@@ -1673,8 +1769,17 @@ final class EngineStore: ObservableObject {
 
     func undoMask() {
         guard let prev = maskUndoHistory.popLast() else { return }
+        maskRedoHistory.append((maskBaseCGImage, maskOps))
         maskBaseCGImage = prev.0
         maskOps = prev.1
+        maskRevision &+= 1
+    }
+
+    func redoMask() {
+        guard let next = maskRedoHistory.popLast() else { return }
+        maskUndoHistory.append((maskBaseCGImage, maskOps))
+        maskBaseCGImage = next.0
+        maskOps = next.1
         maskRevision &+= 1
     }
 
@@ -1857,8 +1962,12 @@ final class EngineStore: ObservableObject {
 
         let beforeSnapshot = sourceImg
         isGenerating = true
+        generationStartedAt = Date()
         Task {
-            defer { self.isGenerating = false }
+            defer {
+                self.isGenerating = false
+                self.generationStartedAt = nil
+            }
             do {
                 var item: GalleryItem = try await postJSON("/api/edit", body: reqBody, session: longSession)
                 if let repoRoot {
@@ -1867,16 +1976,18 @@ final class EngineStore: ObservableObject {
                         item.localFilePath = candidate.path
                     }
                 }
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                     self.activeStudioItem = item
                     self.editBeforeCompareImage = beforeSnapshot
                     self.showEditResultPreview = true
                     self.isComparingBefore = false
+                    self.splitCompareFraction = 0.5
                     self.seedText = String(item.seed)
                     self.galleryItems.removeAll(where: { $0.id == item.id })
                     self.galleryItems.insert(item, at: 0)
                     self.selectedGalleryItemID = item.id
                 }
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
                 let sec = String(format: "%.1fs", item.telemetry.totalSeconds)
                 let hitTag = item.telemetry.prefixCacheHit ? L(" · Prefix-KV 命中", " · Prefix-KV Hit") : ""
                 showNotice(L("编辑完成 · \(sec)\(hitTag)", "Edit complete · \(sec)\(hitTag)"), isError: false)
@@ -1991,8 +2102,8 @@ final class EngineStore: ObservableObject {
     }
 
     func reuseInStudio(_ item: GalleryItem) {
-        lightboxItemID = nil
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            lightboxItemID = nil
             if item.isVideo {
                 studioMode = .video
                 videoPromptText = item.prompt
@@ -2008,7 +2119,7 @@ final class EngineStore: ObservableObject {
                 if item.modelID != "minimax-h3-turbo" {
                     selectedModelID = item.modelID
                 }
-                selectedSize = snapSupportedSize(item.width)
+                selectedSize = snapSupportedSize(max(item.width, item.height))
                 selectedPresetID = normalizedPreset(item.presetID)
             }
             seedText = String(item.seed)
@@ -2146,6 +2257,92 @@ final class EngineStore: ObservableObject {
             }
         }
         return URL(string: item.url, relativeTo: serverURL)?.absoluteURL
+    }
+
+    func cachedThumbnail(for item: GalleryItem) -> NSImage? {
+        if let thumb = loadedThumbnails[item.id] {
+            return thumb
+        }
+        if let full = imageCache.object(forKey: item.id as NSString) {
+            return full
+        }
+        return nil
+    }
+
+    func requestThumbnail(for item: GalleryItem) {
+        if loadedThumbnails[item.id] != nil || pendingThumbnailIDs.contains(item.id) {
+            return
+        }
+        if let full = imageCache.object(forKey: item.id as NSString) {
+            loadedThumbnails[item.id] = full
+            return
+        }
+        pendingThumbnailIDs.insert(item.id)
+        let repo = self.repoRoot
+        let itemCopy = item
+        Task.detached(priority: .userInitiated) {
+            let decoded: CGImage? = Self.decodeThumbnailCGImage(for: itemCopy, repoRoot: repo, maxPixel: 560)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.pendingThumbnailIDs.remove(itemCopy.id)
+                if let decoded {
+                    let img = NSImage(cgImage: decoded, size: NSSize(width: decoded.width, height: decoded.height))
+                    self.loadedThumbnails[itemCopy.id] = img
+                    if self.loadedThumbnails.count > 160 {
+                        // Trim oldest entries gently to bound RAM
+                        let excess = self.loadedThumbnails.count - 120
+                        for key in self.loadedThumbnails.keys.prefix(excess) {
+                            self.loadedThumbnails.removeValue(forKey: key)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private nonisolated static func decodeThumbnailCGImage(
+        for item: GalleryItem,
+        repoRoot: URL?,
+        maxPixel: Int
+    ) -> CGImage? {
+        let fm = FileManager.default
+        var fileURL: URL?
+        if item.isVideo {
+            if let pPath = item.localPosterPath, fm.fileExists(atPath: pPath) {
+                fileURL = URL(fileURLWithPath: pPath)
+            } else if let repoRoot, let pf = item.posterFilename {
+                let candidate = repoRoot.appendingPathComponent("outputs").appendingPathComponent(pf)
+                if fm.fileExists(atPath: candidate.path) {
+                    fileURL = candidate
+                }
+            } else if let vPath = item.localFilePath, fm.fileExists(atPath: vPath) {
+                return VideoPosterExtractor.extractFirstFrameCGImage(from: URL(fileURLWithPath: vPath), maxSize: CGFloat(maxPixel))
+            } else if let repoRoot {
+                let cand = repoRoot.appendingPathComponent("outputs").appendingPathComponent(item.filename)
+                if fm.fileExists(atPath: cand.path) {
+                    return VideoPosterExtractor.extractFirstFrameCGImage(from: cand, maxSize: CGFloat(maxPixel))
+                }
+            }
+        } else {
+            if let path = item.localFilePath, fm.fileExists(atPath: path) {
+                fileURL = URL(fileURLWithPath: path)
+            } else if let repoRoot {
+                let cand = repoRoot.appendingPathComponent("outputs").appendingPathComponent(item.filename)
+                if fm.fileExists(atPath: cand.path) {
+                    fileURL = cand
+                }
+            }
+        }
+        guard let url = fileURL,
+              let src = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            return nil
+        }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
     }
 
     func loadImage(for item: GalleryItem) -> NSImage? {

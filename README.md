@@ -2,14 +2,15 @@
 
 # mlx-het-turbo
 
-**Run Apple Silicon's GPU and Neural Engine together for local image generation, editing, cinema audio-video (`MiniMax-H3 33.1B`), and LLM prefill (`M1–M6+`)**
+**Heterogeneous Apple Silicon GPU × Neural Engine inference engine (`M1–M6+`) — powering [Picavinci](https://liutianjie.github.io/mlx-het-turbo/), its native macOS creative studio for local image generation, local ROI retouch, cinema audio-video (`MiniMax-H3 33.1B`), and LLM prefill**
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Key Findings](#key-findings) · [Quick Start](#quick-start) · [Benchmarks](#benchmarks) · [How It Works](#how-it-works) · [Paper (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [Blog](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max)
+[Website & Picavinci](https://liutianjie.github.io/mlx-het-turbo/) · [Download `.dmg` (v0.6.0)](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) · [English](README.md) · [简体中文](README.zh-CN.md) · [Benchmarks](#benchmarks) · [How It Works](#how-it-works) · [Paper (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [Blog](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max)
 
+[![Website](https://img.shields.io/badge/Website-Picavinci%20%C3%97%20mlx--het--turbo-0B0D11?style=flat-square)](https://liutianjie.github.io/mlx-het-turbo/)
+[![Release](https://img.shields.io/github/v/release/LiuTianjie/mlx-het-turbo?label=Picavinci&color=1F232A&style=flat-square)](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24894431.svg)](https://doi.org/10.5281/zenodo.24894431)
 [![Platform](https://img.shields.io/badge/Apple%20Silicon-M1%20%7C%20M2%20%7C%20M3%20%7C%20M4%20%7C%20M5%20%7C%20M6-141413?style=flat-square)](https://github.com/ml-explore/mlx)
 [![Backend](https://img.shields.io/badge/Compute-Metal%20GPU%20%2B%20CoreML%20ANE-2E5B32?style=flat-square)](#how-it-works)
-[![Report](https://img.shields.io/badge/Paper-Technical%20Report%20(PDF)-1E40AF?style=flat-square)](paper/mlx_het_turbo_arxiv.pdf)
 [![License](https://img.shields.io/badge/License-Apache--2.0-5C5B57?style=flat-square)](LICENSE)
 
 </div>
@@ -18,7 +19,60 @@
 
 Most MLX, diffusion, and video tools on macOS run exclusively on the GPU. The 16-to-64-core Apple Neural Engine (ANE) sits unused the whole time, and on 16–36 GB Macs keeping a 4–32B text encoder resident next to a 6B–33B diffusion model pushes macOS straight into heavy SSD swapping.
 
-`mlx-het-turbo` splits each heavy DiT and LLM layer across the **Metal GPU and CoreML ANE in parallel** over zero-copy unified memory, **streams giant text encoders (up to Qwen3-VL-32B) from NVMe SSD on demand** with zero disk writes, solves closed-form Auto-Nash schedules across **`M1–M6+` (including M5/M6 Ultra Dual-ANE & Metal 4 GPU-NAX)**, and fixes FP16 VAE overflow without losing quality. It ships as one cohesive local creative studio: a native Swift 6 macOS app (`AVKit` video + image + mask editing), Web Studio, OpenAI-compatible Image & Video API, 8-tool MCP server, ComfyUI nodes, and Python SDK.
+`mlx-het-turbo` splits each heavy DiT and LLM layer across the **Metal GPU and CoreML ANE in parallel** over zero-copy unified memory, **streams giant text encoders (up to Qwen3-VL-32B) from NVMe SSD on demand** with zero disk writes, solves closed-form Auto-Nash schedules across **`M1–M6+` (including M5/M6 Ultra Dual-ANE & Metal 4 GPU-NAX)**, and fixes FP16 VAE overflow without losing quality.
+
+Built directly on top of this engine is **[Picavinci](https://liutianjie.github.io/mlx-het-turbo/)** — our flagship, Apple-notarized native Swift 6 macOS creative studio (`Picavinci.app`, drag-to-Applications `.dmg`, zero-terminal 1-click onboarding, Sparkle 2 live auto-updates). The repository also ships a Web Studio, OpenAI-compatible Image & Video API, 8-tool MCP server, ComfyUI nodes, and reusable Python SDK (`mlx_het_turbo.core`).
+
+---
+
+## Picavinci — Native macOS Studio Powered by `mlx-het-turbo`
+
+> **One engine, zero cloud fees, full Apple Silicon hardware utilization.**
+> Download the notarized **[Picavinci `.dmg`](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest)** or explore the interactive **[Official Website](https://liutianjie.github.io/mlx-het-turbo/)**.
+
+<p align="center">
+  <img src="docs/assets/picavinci_studio_dark.png" alt="Picavinci — Native macOS Darkroom Studio powered by mlx-het-turbo" width="100%"/>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/picavinci_cinema_dark.png" alt="Picavinci Cinema Audio-Video with MiniMax-H3 33.1B" width="100%"/>
+      <br/><sub><b>Cinema Audio-Video (MiniMax-H3 33.1B)</b> · 24fps + 32 kHz Stereo & live waveform HUD</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/picavinci_retouch_dark.png" alt="Picavinci Local ROI Retouch" width="100%"/>
+      <br/><sub><b>Local ROI Retouch (Qwen-Image-2.1)</b> · Brush/Box Mask, Luminance Histogram & 1:1 Zero-Drift Inpaint</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/picavinci_silicon_dark.png" alt="Picavinci Live Apple Silicon GPU x ANE Telemetry" width="100%"/>
+      <br/><sub><b>Calm Apple Silicon Telemetry</b> · 60s Mach VM Memory Track & GPU × ANE Auto-Nash Equilibrium</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/picavinci_engine_dark.png" alt="Picavinci Model Portals and OpenAI / MCP Runtime" width="100%"/>
+      <br/><sub><b>Local Model Portals & Runtime</b> · 1-Click Load / Unload, OpenAI <code>/v1</code> API & 8-Tool MCP</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>View Anodized Light Mode & Aspect-Aware Masonry Gallery</summary>
+<br/>
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/picavinci_studio_light.png" alt="Picavinci Light Studio" width="100%"/>
+      <br/><sub><b>Anodized Silver Light Studio</b> · Adaptive monochrome chrome</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/picavinci_gallery_light.png" alt="Picavinci Aspect-Aware Masonry Gallery" width="100%"/>
+      <br/><sub><b>Masonry Gallery & Lightbox</b> · Timestamps, generation duration badges & 120 Hz zoom</sub>
+    </td>
+  </tr>
+</table>
+</details>
 
 ### Headline Results
 
@@ -32,10 +86,6 @@ All numbers are measured live on real hardware against unmodified stock `mflux`,
 | **M3 Max (`36 GB`)** · **MiniMax-H3 `33.1B`** `960×544` (`3.0s` 24fps + `32 kHz` audio) | `14m 20s` (`859.7 s`, `657K` swapouts) | **`~5m 53s`** Fast (`4s` v1.3) / **`10m 44s`** Exact (`8s` v1.2) | **`2.44×`** / **`1.34×`**, 100% Full Attention, `Sol-H3-VAE` `21.8 s` (`3.9×`) |
 | **M4 Mac mini (`16 GB`)** · LLM Prefill (`L=2048`) | `132.77 ms` | **`33.10 ms`** (`4.01×`) | `14.60 TFLOPS`, `cos = 0.999984` |
 | **M5 MacBook Air (`16 GB`)** · LLM Prefill (`L=2048`) | `49.45 ms` | **`26.80 ms`** (`1.84×`) | `18.03 TFLOPS` (`19.03 TF` peak), `cos = 0.999986` |
-
-<p align="center">
-  <img src="docs/assets/macos_app_preview.png" alt="MLX Het Turbo Native macOS Desktop App — Studio workspace and live Apple Silicon GPU/ANE telemetry" width="100%"/>
-</p>
 
 ---
 
@@ -60,7 +110,7 @@ All numbers are measured live on real hardware against unmodified stock `mflux`,
 
 | Interface | Use Case | Command |
 |---|---|---|
-| **Native macOS App** (`MLX Het Turbo.app`) | Desktop studio for Image, Mask Edit & Cinema Audio-Video (`AVKit`), Gallery, and live Mach VM + GPU/ANE Auto-Nash telemetry (Swift 6, light/dark, zero external deps) | `make app` |
+| **Picavinci (`Picavinci.app`)** | Flagship native Swift 6 macOS creative studio built on `mlx-het-turbo` — Image, Local ROI Retouch, Cinema Audio-Video (`AVKit`), Masonry Gallery, Live Mach VM + GPU/ANE Auto-Nash telemetry, Sparkle 2 auto-updates | [Download `.dmg`](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) or `make app` |
 | **Web Studio & OpenAI API** | Browser UI (`http://127.0.0.1:8088`) and `/v1/images/generations` + `/v1/videos/generations` for Open WebUI, Cherry Studio, LobeChat, or `openai` SDK | `make serve-zimage` / `make serve-minimax` |
 | **stdio MCP Server** | 8 tools for Claude Code, Cursor, Codex, and Antigravity (`generate_local_image`, `edit_local_image`, `generate_local_video`, telemetry, calibration, etc.) | `mlx-het-turbo mcp` |
 | **ComfyUI Custom Nodes** | `MLXHetTurboGenerate` and `MLXHetTurboStatus` with zero extra packages inside ComfyUI | Symlink `integrations/comfyui_mlx_het_turbo` |
@@ -86,6 +136,14 @@ Existing weights in your local Hugging Face Hub cache or custom model directorie
 
 Requires an **Apple Silicon Mac (`M1–M6+`)** with **16 GB+ Unified Memory**. Xcode is not required.
 
+### Option A — Download Picavinci Desktop App (Zero Terminal)
+
+1. Download **`Picavinci-v0.6.0-macOS-arm64.dmg`** from [GitHub Releases](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) (Developer ID signed & Apple notarized).
+2. Drag **`Picavinci.app`** to `/Applications` and open it.
+3. Click **One-Click Setup** to automatically configure `mlx-het-turbo`, run 4-second Auto-Nash silicon calibration for your exact chip, and compile CoreML ANE caches automatically on first model load.
+
+### Option B — Developer CLI, API & SDK
+
 ```bash
 # 1. Install (Python 3.13, MLX, CoreMLTools 9, Swift ANE bridge & diagnostics)
 make install
@@ -103,8 +161,8 @@ mlx-het-turbo download-model --model minimax-h3-turbo
 # 4. Compile local INT8 CoreML ANE caches (MIL on M4+ / NNv7 on M1–M3)
 make export-ane
 
-# 5. Launch the macOS app, web studio, or benchmarks
-make app            # Build & open MLX Het Turbo.app (Image + Edit + Cinema Video)
+# 5. Launch Picavinci, Web Studio, or benchmarks
+make app            # Build & open Picavinci.app (Image + Local Retouch + Cinema Video)
 make serve-zimage   # Resident Image Studio + OpenAI API (http://127.0.0.1:8088)
 make serve-minimax  # Resident MiniMax-H3 Cinema Audio-Video Studio + /v1/videos/generations
 make bench          # COLD/WARM diffusion benchmark + vm_stat zero-swap check

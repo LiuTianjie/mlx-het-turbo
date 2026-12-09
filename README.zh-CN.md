@@ -2,14 +2,15 @@
 
 # mlx-het-turbo
 
-**让 Mac 的 GPU 和神经网络引擎（ANE）并行计算，加速 Apple Silicon（`M1–M6+`）本地生图、图像编辑、电影级音画视频（`MiniMax-H3 33.1B`）与长上下文 LLM Prefill**
+**Apple Silicon（`M1–M6+`）GPU × 神经网络引擎（ANE）异构推理引擎 —— 驱动原生 macOS 视觉创作工作台 [Picavinci](https://liutianjie.github.io/mlx-het-turbo/)，加速本地文生图、局部精修、电影级音画视频（`MiniMax-H3 33.1B`）与长上下文 LLM Prefill**
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [核心结论](#核心结论) · [快速上手](#快速上手) · [完整实测](#实测数据与跨代基准) · [实现原理](#底层实现原理) · [论文 (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [博客](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max)
+[官方网站 & Picavinci](https://liutianjie.github.io/mlx-het-turbo/) · [下载 `.dmg`（v0.6.0）](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) · [English](README.md) · [简体中文](README.zh-CN.md) · [实测数据](#实测数据与跨代基准) · [底层原理](#底层实现原理) · [论文 (PDF)](paper/mlx_het_turbo_arxiv.pdf) · [博客](https://huggingface.co/blog/Nickname4th/mlx-het-turbo-m3-max)
 
+[![Website](https://img.shields.io/badge/Website-Picavinci%20%C3%97%20mlx--het--turbo-0B0D11?style=flat-square)](https://liutianjie.github.io/mlx-het-turbo/)
+[![Release](https://img.shields.io/github/v/release/LiuTianjie/mlx-het-turbo?label=Picavinci&color=1F232A&style=flat-square)](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24894431.svg)](https://doi.org/10.5281/zenodo.24894431)
 [![Platform](https://img.shields.io/badge/Apple%20Silicon-M1%20%7C%20M2%20%7C%20M3%20%7C%20M4%20%7C%20M5%20%7C%20M6-141413?style=flat-square)](https://github.com/ml-explore/mlx)
 [![Backend](https://img.shields.io/badge/Compute-Metal%20GPU%20%2B%20CoreML%20ANE-2E5B32?style=flat-square)](#底层实现原理)
-[![Report](https://img.shields.io/badge/Paper-Technical%20Report%20(PDF)-1E40AF?style=flat-square)](paper/mlx_het_turbo_arxiv.pdf)
 [![License](https://img.shields.io/badge/License-Apache--2.0-5C5B57?style=flat-square)](LICENSE)
 
 </div>
@@ -18,7 +19,60 @@
 
 目前 macOS 上主流的 MLX / `mflux` 与本地视频工具只调用 GPU：芯片里的 16–64 核神经网络引擎（ANE）全程闲置；而在 16–36 GB 机器上，4–32B 文本编码器和 6B–33B 扩散主干同时驻留内存会直接触发海量 SSD Swap，速度大幅下滑。
 
-`mlx-het-turbo` 通过统一内存零拷贝，把每一层重计算拆给 **Metal GPU 和 CoreML ANE 同帧并发**；超大规模文本编码器（最高至 `Qwen3-VL-32B`）从 NVMe SSD 按需流式读取（零磁盘写入），跑完即释放；同时内置闭式 Auto-Nash 硬件自适应规划器，从 **`M1–M4` 自动扩展到 `M5 / M5 Ultra / M6 / M6 Ultra`**（GPU-NAX BF16、双 ANE 双流并发、全层常驻与纯 GPU-NAX 旁路），并解决了高分辨率 FP16 VAE 溢出问题。项目以统一架构提供原生 Swift 6 macOS 桌面应用（生图 + 标注编辑 + `AVKit` 音画视频）、Web 工作台、OpenAI 图像/视频兼容接口、8 工具 MCP Server、ComfyUI 节点与 Python SDK。
+`mlx-het-turbo` 通过统一内存零拷贝，把每一层重计算拆给 **Metal GPU 和 CoreML ANE 同帧并发**；超大规模文本编码器（最高至 `Qwen3-VL-32B`）从 NVMe SSD 按需流式读取（零磁盘写入），跑完即释放；同时内置闭式 Auto-Nash 硬件自适应规划器，从 **`M1–M4` 自动扩展到 `M5 / M5 Ultra / M6 / M6 Ultra`**（GPU-NAX BF16、双 ANE 双流并发、全层常驻与纯 GPU-NAX 旁路），并解决了高分辨率 FP16 VAE 溢出问题。
+
+基于这套底层异构引擎，我们打造了开源项目的旗舰桌面端产物 —— **[Picavinci](https://liutianjie.github.io/mlx-het-turbo/)**（`Picavinci.app`）：纯原生 Swift 6 编写的 macOS 本地图像与有声视频创作工作台，开箱即用、支持一键配置环境与自动更新。同时本仓库提供 Web 工作台、OpenAI 图像/视频兼容接口、8 工具 MCP Server、ComfyUI 节点与可复用 Python SDK（`mlx_het_turbo.core`）。
+
+---
+
+## Picavinci —— 基于 `mlx-het-turbo` 打造的原生 macOS 创作工作台
+
+> **一套底层异构引擎，零云端算力费，将每颗 Apple Silicon 的 GPU 与 ANE 性能压榨到极致。**
+> 立即下载已通过 Apple 公证的 **[Picavinci `.dmg`](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest)**，或访问 **[项目官方网站](https://liutianjie.github.io/mlx-het-turbo/)** 了解产品特性与核心算法。
+
+<p align="center">
+  <img src="docs/assets/picavinci_studio_dark.png" alt="Picavinci — 基于 mlx-het-turbo 打造的原生 macOS 本地图像与视频创作工作台" width="100%"/>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/picavinci_cinema_dark.png" alt="Picavinci 音画影院 MiniMax-H3 33.1B" width="100%"/>
+      <br/><sub><b>音画影院（MiniMax-H3 33.1B）</b> · 24fps 电影画面 + 32 kHz 立体声直出与实时声波播控</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/picavinci_retouch_dark.png" alt="Picavinci 局部精修 Qwen-Image-2.1" width="100%"/>
+      <br/><sub><b>局部精修（Qwen-Image-2.1）</b> · 画笔/框选羽化遮罩、亮度直方图与 1:1 框外零漂移重绘</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/picavinci_silicon_dark.png" alt="Picavinci Apple Silicon 实时算力与 GPU x ANE 平衡监控" width="100%"/>
+      <br/><sub><b>实时芯片算力仪表盘</b> · 60 秒 Darwin Mach 内存曲线与 GPU × ANE Auto-Nash 平衡</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/picavinci_engine_dark.png" alt="Picavinci 本地模型画廊与 OpenAI / MCP 运行时" width="100%"/>
+      <br/><sub><b>本地模型画廊与引擎运行时</b> · 一键加载/卸载权重、OpenAI <code>/v1</code> 接口与 8 工具 MCP</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>展开查看浅色阳极氧化冷银模式与瀑布流图库</summary>
+<br/>
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/picavinci_studio_light.png" alt="Picavinci 浅色工作台" width="100%"/>
+      <br/><sub><b>浅色冷银工作台</b> · 极简悬浮提示词胶囊与纯净无边界画布</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/picavinci_gallery_light.png" alt="Picavinci 瀑布流图库" width="100%"/>
+      <br/><sub><b>自适应瀑布流图库</b> · 生成时间/耗时角标、密度无级调节与 120Hz 丝滑放大</sub>
+    </td>
+  </tr>
+</table>
+</details>
 
 ### 核心实测速览
 
@@ -32,10 +86,6 @@
 | **M3 Max（`36 GB`）** · **MiniMax-H3 `33.1B`** `960×544`（`3.0s` 24fps + `32 kHz` 立体声） | `14m 20s`（`859.7 s`，`65.7 万` 次 Swap） | **`~5m 53s`** Fast（4 步 v1.3）/ **`10m 44s`** Exact（8 步 v1.2） | **`2.44×`** / **`1.34×`**，100% Full Attention，`Sol-H3-VAE` 仅 `21.8 s`（`3.9×`） |
 | **M4 Mac mini（`16 GB`）** · LLM Prefill（`L=2048`） | `132.77 ms` | **`33.10 ms`**（`4.01×`） | `14.60 TFLOPS`，`cos = 0.999984` |
 | **M5 MacBook Air（`16 GB`）** · LLM Prefill（`L=2048`） | `49.45 ms` | **`26.80 ms`**（`1.84×`） | `18.03 TFLOPS`（峰值 `19.03 TF`），`cos = 0.999986` |
-
-<p align="center">
-  <img src="docs/assets/macos_app_preview.png" alt="MLX Het Turbo 原生 macOS 桌面应用 —— 左侧创作工作台，右侧实时芯片内存与 GPU/ANE 纳什配比监控" width="100%"/>
-</p>
 
 ---
 
@@ -60,7 +110,7 @@
 
 | 入口 | 适用场景 | 启动方式 |
 |---|---|---|
-| **原生 macOS 桌面应用**（`MLX Het Turbo.app`） | 集文生图、标注编辑与电影音画视频（`AVKit` 播放）于一体的桌面工作台，附带画廊与 Darwin Mach 内存 + GPU/ANE Auto-Nash 实时遥测（Swift 6，浅/深双主题，零第三方依赖） | `make app` |
+| **Picavinci（`Picavinci.app`）** | 基于 `mlx-het-turbo` 打造的旗舰原生 Swift 6 macOS 创作工作台 —— 集文生图、局部精修、音画影院（`AVKit`）、瀑布流图库、实时 Darwin Mach 内存 + GPU/ANE Auto-Nash 监控与 Sparkle 2 自动更新于一体 | [下载 `.dmg`](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) 或 `make app` |
 | **Web 工作台 & OpenAI 接口** | 浏览器访问（`http://127.0.0.1:8088`），支持 `/v1/images/generations` 与 `/v1/videos/generations`，对接 Open WebUI、Cherry Studio、LobeChat 与 `openai` SDK | `make serve-zimage` / `make serve-minimax` |
 | **stdio MCP Server** | 供 Claude Code、Cursor、Codex、Antigravity 调用的 8 个本地工具（生图、改图、音画视频、硬件遥测、标定、模型管理） | `mlx-het-turbo mcp` |
 | **ComfyUI 自定义节点** | 提供 `MLXHetTurboGenerate` 和 `MLXHetTurboStatus`，ComfyUI 环境无需安装额外依赖 | 软链接 `integrations/comfyui_mlx_het_turbo` |
@@ -86,6 +136,14 @@
 
 环境要求：**Apple Silicon Mac（`M1–M6+`）**、**16 GB 及以上统一内存**，无需安装 Xcode。
 
+### 方式一：直接下载 Picavinci 桌面端（零命令行开箱即用）
+
+1. 前往 [GitHub Releases](https://github.com/LiuTianjie/mlx-het-turbo/releases/latest) 下载通过 Apple 公证的 **`Picavinci-v0.6.0-macOS-arm64.dmg`**。
+2. 将 **`Picavinci.app`** 拖入「应用程序」并打开。
+3. 首次打开点击 **「一键配置环境」**，自动初始化 `mlx-het-turbo` 运行时、执行 4 秒本机 Auto-Nash 芯片标定，并在首次加载模型时自动编译适配当前芯片的 CoreML ANE 缓存。
+
+### 方式二：命令行 / Web API / Python SDK 开发者部署
+
 ```bash
 # 1. 安装（配置 Python 3.13、MLX、CoreMLTools 9、编译 Swift ANE 桥接库并体检）
 make install
@@ -103,8 +161,8 @@ mlx-het-turbo download-model --model minimax-h3-turbo
 # 4. 编译本地 INT8 CoreML ANE 缓存（M4+ 自动 MIL / M1–M3 自动 NNv7）
 make export-ane
 
-# 5. 启动桌面应用、Web 工作台或运行基准测试
-make app            # 编译并打开 MLX Het Turbo.app（生图 + 编辑 + 音画视频）
+# 5. 启动 Picavinci 桌面应用、Web 工作台或运行基准测试
+make app            # 编译并打开 Picavinci.app（文生图 + 局部精修 + 音画影院）
 make serve-zimage   # 常驻生图 Web 工作台 + OpenAI API（http://127.0.0.1:8088）
 make serve-minimax  # 常驻 MiniMax-H3 电影音画视频工作台 + /v1/videos/generations
 make bench          # COLD/WARM 生图基准 + vm_stat 零 Swap 检查

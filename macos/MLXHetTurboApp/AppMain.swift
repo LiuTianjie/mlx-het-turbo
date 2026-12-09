@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 enum MLXHetTurboAppEntry {
     @MainActor
     static func main() {
+        PicavinciBrandAssets.registerCustomFontsIfNeeded()
         let args = CommandLine.arguments
 
         if args.contains("--self-test") {
@@ -50,17 +51,19 @@ struct MLXHetTurboDesktopApp: App {
     @StateObject private var store = EngineStore(autoStartPolling: true)
 
     var body: some Scene {
-        WindowGroup("MLX Het Turbo") {
+        WindowGroup("Picavinci") {
             MainWindowView(store: store)
                 .frame(minWidth: DS.minWindowWidth, minHeight: DS.minWindowHeight)
         }
-        .defaultSize(width: 1220, height: 780)
+        .defaultSize(width: 1280, height: 820)
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button(store.L("偏好设置…", "Preferences...")) {
-                    store.showPreferences = true
+                    withAnimation(DS.Motion.quickSpring) {
+                        store.showPreferences = true
+                    }
                 }
                 .keyboardShortcut(",", modifiers: .command)
 
@@ -120,20 +123,26 @@ struct MLXHetTurboDesktopApp: App {
                 Button(store.L("撤销遮罩标注", "Undo Mask Stroke")) {
                     store.undoMask()
                 }
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(store.studioMode != .edit || !store.canUndoMask || store.isTextInputFocused)
+
+                Button(store.L("重做遮罩标注", "Redo Mask Stroke")) {
+                    store.redoMask()
+                }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
-                .disabled(store.studioMode != .edit || !store.canUndoMask)
+                .disabled(store.studioMode != .edit || !store.canRedoMask || store.isTextInputFocused)
 
                 Button(store.L("缩小笔刷", "Decrease Brush Size")) {
                     store.adjustBrushDiameter(delta: -8)
                 }
                 .keyboardShortcut("[", modifiers: [])
-                .disabled(store.studioMode != .edit)
+                .disabled(store.studioMode != .edit || store.isTextInputFocused)
 
                 Button(store.L("放大笔刷", "Increase Brush Size")) {
                     store.adjustBrushDiameter(delta: 8)
                 }
                 .keyboardShortcut("]", modifiers: [])
-                .disabled(store.studioMode != .edit)
+                .disabled(store.studioMode != .edit || store.isTextInputFocused)
 
                 Divider()
 
@@ -177,6 +186,10 @@ struct MLXHetTurboDesktopApp: App {
                 .keyboardShortcut("r", modifiers: .command)
             }
         }
+
+        Settings {
+            NativeMacSettingsSceneView(store: store)
+        }
     }
 }
 
@@ -192,11 +205,16 @@ enum SelfTestRunner {
             fputs("[FAIL] Failed to read Mach VM memory snapshot.\n", stderr)
             return false
         }
+        guard abs((mem.activeGB + mem.wiredGB + mem.compressedGB + mem.cachedAppGB) - mem.usedGB) < 0.05,
+              abs((mem.usedGB + mem.reconciledFreeGB) - mem.totalGB) < 0.05 else {
+            fputs("[FAIL] Mach VM reconciled memory breakdown mismatch.\n", stderr)
+            return false
+        }
         print(
             String(
-                format: "[PASS] Mach VM: %.2f / %.0f GB used (Active %.2f, Wired %.2f, Comp %.2f, Swap %.2f GB, Pressure %@, %llu KB pages)",
+                format: "[PASS] Mach VM Reconciled: %.2f / %.0f GB used (Active %.2f + Wired %.2f + Comp %.2f + Cached %.2f, Free %.2f, Swap %.2f GB, Pressure %@)",
                 mem.usedGB, mem.totalGB, mem.activeGB, mem.wiredGB, mem.compressedGB,
-                mem.swapUsedGB, mem.pressure.rawValue, mem.pageSizeBytes / 1024
+                mem.cachedAppGB, mem.reconciledFreeGB, mem.swapUsedGB, mem.pressure.rawValue
             )
         )
 
@@ -501,65 +519,129 @@ enum PreviewExporter {
             let workspace: WorkspaceSection
             let scheme: ColorScheme
             let preferredItemID: String?
-            let editPreview: Bool
+            let studioMode: StudioMode
+            let openLightbox: Bool
+            let openSettings: Bool
+            let showInspector: Bool
+            let galleryDisplayMode: GalleryDisplayMode
+
+            init(
+                filename: String,
+                workspace: WorkspaceSection,
+                scheme: ColorScheme,
+                preferredItemID: String? = nil,
+                studioMode: StudioMode = .create,
+                openLightbox: Bool = false,
+                openSettings: Bool = false,
+                showInspector: Bool = false,
+                galleryDisplayMode: GalleryDisplayMode = .grid
+            ) {
+                self.filename = filename
+                self.workspace = workspace
+                self.scheme = scheme
+                self.preferredItemID = preferredItemID
+                self.studioMode = studioMode
+                self.openLightbox = openLightbox
+                self.openSettings = openSettings
+                self.showInspector = showInspector
+                self.galleryDisplayMode = galleryDisplayMode
+            }
         }
 
         let specs: [PreviewSpec] = [
+            PreviewSpec(
+                filename: "studio_dark.png",
+                workspace: .studio,
+                scheme: .dark,
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
+                studioMode: .create
+            ),
             PreviewSpec(
                 filename: "studio_light.png",
                 workspace: .studio,
                 scheme: .light,
                 preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
-                editPreview: false
-            ),
-            PreviewSpec(
-                filename: "studio_edit_light.png",
-                workspace: .studio,
-                scheme: .light,
-                preferredItemID: "1796535760917_qwen-image-2.1-turbo_2026",
-                editPreview: true
+                studioMode: .create
             ),
             PreviewSpec(
                 filename: "studio_edit_dark.png",
                 workspace: .studio,
                 scheme: .dark,
                 preferredItemID: "1796535760917_qwen-image-2.1-turbo_2026",
-                editPreview: true
+                studioMode: .edit
             ),
             PreviewSpec(
-                filename: "silicon_light.png",
-                workspace: .silicon,
-                scheme: .light,
-                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
-                editPreview: false
-            ),
-            PreviewSpec(
-                filename: "studio_dark.png",
+                filename: "studio_video_dark.png",
                 workspace: .studio,
                 scheme: .dark,
-                preferredItemID: "1796535760917_qwen-image-2.1-turbo_2026",
-                editPreview: false
+                preferredItemID: "1796803980000_minimax-h3-turbo_42",
+                studioMode: .video
             ),
             PreviewSpec(
-                filename: "silicon_dark.png",
-                workspace: .silicon,
+                filename: "studio_video_light.png",
+                workspace: .studio,
+                scheme: .light,
+                preferredItemID: "1796803980000_minimax-h3-turbo_42",
+                studioMode: .video
+            ),
+            PreviewSpec(
+                filename: "gallery_dark.png",
+                workspace: .gallery,
                 scheme: .dark,
-                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
-                editPreview: false
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479"
             ),
             PreviewSpec(
                 filename: "gallery_light.png",
                 workspace: .gallery,
                 scheme: .light,
-                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
-                editPreview: false
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479"
             ),
             PreviewSpec(
-                filename: "runtime_light.png",
+                filename: "gallery_finder_dark.png",
+                workspace: .gallery,
+                scheme: .dark,
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
+                galleryDisplayMode: .finder
+            ),
+            PreviewSpec(
+                filename: "gallery_lightbox_dark.png",
+                workspace: .gallery,
+                scheme: .dark,
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
+                openLightbox: true
+            ),
+            PreviewSpec(
+                filename: "gallery_lightbox_light.png",
+                workspace: .gallery,
+                scheme: .light,
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
+                openLightbox: true
+            ),
+            PreviewSpec(
+                filename: "silicon_dark.png",
+                workspace: .silicon,
+                scheme: .dark,
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479"
+            ),
+            PreviewSpec(
+                filename: "runtime_dark.png",
+                workspace: .runtime,
+                scheme: .dark,
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479"
+            ),
+            PreviewSpec(
+                filename: "settings_dark.png",
+                workspace: .studio,
+                scheme: .dark,
+                preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
+                openSettings: true
+            ),
+            PreviewSpec(
+                filename: "settings_light.png",
                 workspace: .runtime,
                 scheme: .light,
                 preferredItemID: "1796546535935_qwen-image-2.1-turbo_2043788479",
-                editPreview: false
+                openSettings: true
             )
         ]
 
@@ -568,8 +650,11 @@ enum PreviewExporter {
             store.configureForSnapshotPreview(preferredItemID: spec.preferredItemID)
             store.selectedWorkspace = spec.workspace
             store.appearance = (spec.scheme == .dark) ? .dark : .light
-            store.showInspector = false
-            if spec.editPreview, let item = store.activeStudioItem {
+            store.showInspector = spec.showInspector
+            store.galleryDisplayMode = spec.galleryDisplayMode
+            store.showPreferences = spec.openSettings
+
+            if spec.studioMode == .edit, let item = store.activeStudioItem {
                 store.enterEditMode(with: item)
                 store.editPromptText = "将光缝与水面反光调整为温暖的黄金日落色调，混凝土墙面细节与构图保持完全一致"
                 store.appendMaskOp(
@@ -577,6 +662,17 @@ enum PreviewExporter {
                         kind: .box(rect: NormalizedRect(x: 0.44, y: 0.14, width: 0.16, height: 0.68), isEraser: false)
                     )
                 )
+            } else if spec.studioMode == .video {
+                store.studioMode = .video
+                if let vid = store.galleryItems.first(where: { $0.isVideo }) {
+                    store.activeStudioItem = vid
+                    store.videoPromptText = vid.prompt
+                    store.videoAudioPromptText = vid.audioPrompt ?? "Gentle evening rain on Kyoto stone tiles with distant temple bell"
+                }
+            }
+
+            if spec.openLightbox, let item = store.activeStudioItem ?? store.galleryItems.first {
+                store.openLightbox(for: item)
             }
 
             let view = SnapshotWindowFrame(
