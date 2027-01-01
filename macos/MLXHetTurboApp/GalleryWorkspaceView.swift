@@ -345,6 +345,7 @@ struct GalleryView: View {
                         onOpenLightbox: {
                             withAnimation(DS.Motion.panelSpring) { store.openLightbox(for: item) }
                         },
+                        onAddToCanvas: { store.addToDesignBoard(item) },
                         onEnterEdit: { store.enterEditMode(with: item) },
                         onReuseInStudio: { store.reuseInStudio(item) },
                         onCopy: { store.copyArtwork(item) },
@@ -541,6 +542,7 @@ private struct GalleryArtworkTile: View, Equatable {
     let onAppearTile: () -> Void
     let onTap: () -> Void
     let onOpenLightbox: () -> Void
+    let onAddToCanvas: () -> Void
     let onEnterEdit: () -> Void
     let onReuseInStudio: () -> Void
     let onCopy: () -> Void
@@ -719,6 +721,7 @@ private struct GalleryArtworkTile: View, Equatable {
                     Button(language.tr("移至废纸篓", "Move to Trash"), role: .destructive) { onDelete() }
                 } else {
                     Button(language.tr("查看大图", "Open in Lightbox")) { onOpenLightbox() }
+                    Button(language.tr("添加到当前画布", "Add to Current Canvas")) { onAddToCanvas() }
                     Button(language.tr("进入局部精修", "Retouch in Darkroom")) { onEnterEdit() }
                     Button(language.tr("复用提示词与参数", "Reuse in Studio")) { onReuseInStudio() }
                     Divider()

@@ -982,6 +982,7 @@ struct SlidingSegmentedControl<Option: Hashable>: View {
     var height: CGFloat = 28
     var forceDark: Bool = false
     var glassContainer: Bool = false
+    var trackColor: Color? = nil
 
     @Namespace private var thumbNamespace
     @State private var hoveredID: Option?
@@ -1070,7 +1071,7 @@ struct SlidingSegmentedControl<Option: Hashable>: View {
                 PicavinciGlassBackground(shape: Capsule(), theme: theme, elevated: false, interactive: true, forceDark: forceDark)
             } else {
                 Capsule()
-                    .fill(darkLook ? Color.white.opacity(0.06) : theme.well)
+                    .fill(trackColor ?? (darkLook ? Color.white.opacity(0.06) : theme.well))
                     .overlay(
                         Capsule()
                             .strokeBorder(darkLook ? Color.white.opacity(0.09) : theme.hairline, lineWidth: 0.75)

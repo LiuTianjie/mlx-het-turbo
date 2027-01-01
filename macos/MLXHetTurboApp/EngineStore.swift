@@ -10,7 +10,8 @@ import UniformTypeIdentifiers
 @MainActor
 final class EngineStore: ObservableObject {
     // Navigation & Chrome
-    @Published var selectedWorkspace: WorkspaceSection = .studio
+    lazy var designBoard = DesignBoard()
+    @Published var selectedWorkspace: WorkspaceSection = .canvas
     @Published var showInspector: Bool = false
     @Published var showPreferences: Bool = false
     @Published var showGlancePopover: Bool = false
@@ -2228,7 +2229,13 @@ final class EngineStore: ObservableObject {
     }
 
     func renderCompositeMaskCGImage(width: Int, height: Int) -> CGImage? {
-        guard hasActiveMask, width > 0, height > 0 else { return nil }
+        Self.compositeMask(width: width, height: height, base: maskBaseCGImage, operations: maskOps)
+    }
+
+    // Studio and the canvas share the rasterizer, but retain separate selections and undo histories.
+    nonisolated static func compositeMask(width: Int, height: Int, base: CGImage?,
+                                          operations: [MaskAnnotationOp]) -> CGImage? {
+        guard base != nil || !operations.isEmpty, width > 0, height > 0 else { return nil }
         let colorSpace = CGColorSpaceCreateDeviceGray()
         guard let ctx = CGContext(
             data: nil,
@@ -2249,7 +2256,7 @@ final class EngineStore: ObservableObject {
         ctx.translateBy(x: 0, y: CGFloat(height))
         ctx.scaleBy(x: 1, y: -1)
 
-        if let base = maskBaseCGImage {
+        if let base {
             // Draw base mask upright in flipped coordinates
             ctx.saveGState()
             ctx.translateBy(x: 0, y: CGFloat(height))
@@ -2260,7 +2267,7 @@ final class EngineStore: ObservableObject {
 
         let wF = CGFloat(width)
         let hF = CGFloat(height)
-        for op in maskOps {
+        for op in operations {
             switch op.kind {
             case let .stroke(points, diameterFraction, isEraser):
                 guard !points.isEmpty else { continue }
@@ -2314,7 +2321,7 @@ final class EngineStore: ObservableObject {
                     anyPainted = true
                     break
                 }
-                idx += 4
+                idx += 1
             }
             if !anyPainted { return nil }
         }
@@ -3210,5 +3217,138 @@ final class EngineStore: ObservableObject {
 private extension String {
     var splitlines: [Substring] {
         split(whereSeparator: \.isNewline)
+    }
+}
+
+// MARK: - Local design canvas
+
+extension EngineStore {
+    func addToDesignBoard(_ item: GalleryItem) {
+        selectedWorkspace = .canvas
+        closeLightbox()
+        Task {
+            do {
+                guard !item.isVideo, let url = item.localMediaURL(repoRoot: repoRoot) else {
+                    throw CocoaError(.fileNoSuchFile)
+                }
+                try await designBoard.importImage(url, title: item.modelDisplayName, prompt: item.prompt)
+            } catch {
+                showNotice(L("无法添加图片", "Could not add image") + " · " + error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    var canvasModels: [ModelRecord] {
+        models.filter { !$0.isVideoModel && (!designBoard.editingImage || $0.supportsEdit) }
+    }
+
+    var canvasModel: ModelRecord? {
+        canvasModels.first { $0.id == designBoard.modelID }
+            ?? canvasModels.first { $0.downloaded && $0.active }
+            ?? canvasModels.first { $0.downloaded }
+            ?? canvasModels.first
+    }
+
+    func generateOnCanvas() {
+        let board = designBoard
+        let brief = board.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !board.readOnly, board.progress == nil, !isBusyGenerating, !isMutatingModel,
+              !brief.isEmpty, isServerOnline, let model = canvasModel, model.downloaded else { return }
+        let original = board.editingImage ? board.selected : nil
+        guard !board.editingImage || original?.asset != nil else { return }
+        let dims = board.ratio.dimensions(baseSize: 768)
+        let directions = board.explore && original == nil ? [
+            (L("极简留白", "Minimal"), "Minimal editorial composition, generous negative space, restrained palette."),
+            (L("电影光影", "Cinematic"), "Cinematic photography, directional lighting, tactile textures, rich shadows."),
+            (L("平面构成", "Graphic"), "Bold graphic composition, geometric shapes, screen-printed color blocks.")
+        ] : [(original == nil ? L("新方案", "New concept") : L("改稿", "Revision"), "")]
+        isGenerating = true
+        generationStartedAt = Date()
+        let batch = directions.count > 1 ? UUID() : nil
+        board.progress = directions[0].0
+        Task {
+            defer {
+                board.progress = nil
+                isGenerating = false
+                generationStartedAt = nil
+            }
+            do {
+                for (index, direction) in directions.enumerated() {
+                    board.progress = "\(direction.0)  \(index + 1)/\(directions.count)"
+                    let prompt = direction.1.isEmpty ? brief : brief + "\n" + direction.1
+                    var item: GalleryItem
+                    if let asset = original?.asset {
+                        let data = try Data(contentsOf: board.assetURL(asset))
+                        let body = EditImageRequestBody(
+                            prompt: prompt, sourceImageBase64: data.base64EncodedString(),
+                            sourceImageID: nil, referenceImagesBase64: [], maskImageBase64: nil,
+                            maskFeather: 0, strength: 1, modelID: model.id, presetID: model.defaultPreset,
+                            width: nil, height: nil, seed: nil
+                        )
+                        item = try await postJSON("/api/edit", body: body, session: longSession)
+                    } else {
+                        let body = GenerateRequestBody(
+                            prompt: prompt, modelID: model.id, presetID: model.defaultPreset,
+                            width: dims.width, height: dims.height, seed: nil
+                        )
+                        item = try await postJSON("/api/generate", body: body, session: longSession)
+                    }
+                    guard let url = item.localMediaURL(repoRoot: repoRoot) else { throw CocoaError(.fileNoSuchFile) }
+                    item.localFilePath = url.path
+                    galleryItems.removeAll { $0.id == item.id }
+                    galleryItems.insert(item, at: 0)
+                    try await board.importImage(url, title: direction.0, prompt: prompt, source: original, batchID: batch)
+                }
+                if board.draft.trimmingCharacters(in: .whitespacesAndNewlines) == brief { board.draft = "" }
+                await pollOnce(forceAll: true)
+            } catch {
+                showNotice(L("画布生成失败", "Generation failed") + " · " + error.localizedDescription, isError: true)
+            }
+        }
+    }
+}
+
+extension EngineStore {
+    var retouchModel: ModelRecord? {
+        let options = models.filter { $0.supportsEdit && $0.capabilities.contains("inpaint") }
+        return options.first { $0.downloaded && $0.active } ?? options.first { $0.downloaded } ?? options.first
+    }
+
+    func locateCanvasObject(_ query: String, source: CGImage) async throws -> CGImage {
+        guard let model = retouchModel, model.downloaded, model.capabilities.contains("auto_mask"),
+              isServerOnline, !isMutatingModel, !isBusyGenerating else { throw URLError(.resourceUnavailable) }
+        isRunningAutoMask = true
+        defer { isRunningAutoMask = false }
+        let request = AutoMaskRequestBody(query: query, sourceImageBase64: try await RetouchIO.shared.png(source),
+                                          sourceImageID: nil, modelID: model.id,
+                                          width: min(1536, max(256, source.width)),
+                                          height: min(1536, max(256, source.height)))
+        let response: AutoMaskAPIResponse = try await postJSON("/api/auto-mask", body: request, session: longSession)
+        let payload = response.maskBase64.split(separator: ",").last ?? ""
+        guard response.ok, let data = Data(base64Encoded: String(payload)),
+              let raw = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(raw, 0, nil) else { throw CocoaError(.fileReadCorruptFile) }
+        return image
+    }
+
+    func inpaintCanvas(_ prompt: String, source: CGImage, mask: CGImage, feather: Int) async throws -> URL {
+        guard let model = retouchModel, model.downloaded, isServerOnline,
+              !isMutatingModel, !isBusyGenerating else { throw URLError(.resourceUnavailable) }
+        isGenerating = true
+        generationStartedAt = Date()
+        defer {
+            isGenerating = false
+            generationStartedAt = nil
+        }
+        let body = EditImageRequestBody(prompt: prompt, sourceImageBase64: try await RetouchIO.shared.png(source),
+            sourceImageID: nil, referenceImagesBase64: [], maskImageBase64: try await RetouchIO.shared.png(mask),
+            maskFeather: feather, strength: 1, modelID: model.id, presetID: model.defaultPreset,
+            width: nil, height: nil, seed: nil)
+        var item: GalleryItem = try await postJSON("/api/edit", body: body, session: longSession)
+        guard let file = item.localMediaURL(repoRoot: repoRoot) else { throw CocoaError(.fileReadNoSuchFile) }
+        item.localFilePath = file.path
+        galleryItems.removeAll { $0.id == item.id }
+        galleryItems.insert(item, at: 0)
+        return file
     }
 }

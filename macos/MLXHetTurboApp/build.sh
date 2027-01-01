@@ -141,6 +141,16 @@ SOURCES=(
   "${SCRIPT_DIR}/SparkleUpdater.swift"
   "${SCRIPT_DIR}/EngineStore.swift"
   "${SCRIPT_DIR}/EditAnnotationView.swift"
+  "${SCRIPT_DIR}/DesignBoard.swift"
+  "${SCRIPT_DIR}/CanvasComponents.swift"
+  "${SCRIPT_DIR}/CanvasExamples.swift"
+  "${SCRIPT_DIR}/DesignSurface.swift"
+  "${SCRIPT_DIR}/CanvasVersions.swift"
+  "${SCRIPT_DIR}/CanvasRetouch.swift"
+  "${SCRIPT_DIR}/CanvasLayers.swift"
+  "${SCRIPT_DIR}/CanvasCrop.swift"
+  "${SCRIPT_DIR}/CanvasSelection.swift"
+  "${SCRIPT_DIR}/DesignCanvasView.swift"
   "${SCRIPT_DIR}/StudioWorkspaceView.swift"
   "${SCRIPT_DIR}/GalleryWorkspaceView.swift"
   "${SCRIPT_DIR}/SiliconRuntimeViews.swift"
@@ -150,7 +160,7 @@ SOURCES=(
 )
 
 echo "[${EXECUTABLE_NAME}] Compiling Swift 6 sources (${TARGET}, Sparkle ${SPARKLE_VERSION})..."
-swiftc -O -parse-as-library -swift-version 6 -warnings-as-errors \
+swiftc -j "${SWIFT_BUILD_JOBS:-4}" -O -parse-as-library -swift-version 6 -warnings-as-errors \
   -target "${TARGET}" \
   -F "${FRAMEWORKS_DIR}" \
   -framework AppKit \

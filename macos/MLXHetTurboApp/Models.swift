@@ -30,6 +30,7 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
+    case canvas
     case studio
     case gallery
     case silicon
@@ -41,6 +42,7 @@ enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
 
     func title(in lang: AppLanguage) -> String {
         switch self {
+        case .canvas: return lang.tr("画布", "Canvas")
         case .studio: return lang.tr("工作台", "Studio")
         case .gallery: return lang.tr("图库", "Gallery")
         case .silicon: return lang.tr("算力", "Silicon")
@@ -50,6 +52,7 @@ enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
 
     var symbolName: String {
         switch self {
+        case .canvas: return "square.on.square"
         case .studio: return "camera.aperture"
         case .gallery: return "photo.on.rectangle.angled"
         case .silicon: return "cpu"
@@ -59,6 +62,7 @@ enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
 
     var shortcutDigit: String {
         switch self {
+        case .canvas: return "5"
         case .studio: return "1"
         case .gallery: return "2"
         case .silicon: return "3"
@@ -1449,8 +1453,8 @@ struct EditImageRequestBody: Encodable, Sendable {
     let strength: Double
     let modelID: String
     let presetID: String
-    let width: Int
-    let height: Int
+    let width: Int?
+    let height: Int?
     let seed: Int?
 
     enum CodingKeys: String, CodingKey {

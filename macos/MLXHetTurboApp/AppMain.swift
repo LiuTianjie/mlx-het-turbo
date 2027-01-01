@@ -49,6 +49,7 @@ final class DesktopAppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func applicationWillTerminate(_ notification: Notification) {
+        store?.designBoard.finishSession()
         store?.terminateEngineOnAppQuit()
     }
 }
@@ -94,18 +95,24 @@ struct MLXHetTurboDesktopApp: App {
             }
 
             CommandMenu(store.L("创作", "Create")) {
-                Button(
-                    store.studioMode == .video
-                        ? store.L("生成音画视频", "Generate Cinema Video")
-                        : (store.studioMode == .edit ? store.L("执行编辑生成", "Run Image Edit") : store.L("生成图像", "Generate Image"))
-                ) {
-                    withAnimation(DS.Motion.tabSpring) {
-                        store.selectedWorkspace = .studio
+                if store.selectedWorkspace == .canvas {
+                    Button(store.L("在画布生成", "Generate on Canvas")) { store.generateOnCanvas() }
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(store.isBusyGenerating || !store.isServerOnline)
+                } else {
+                    Button(
+                        store.studioMode == .video
+                            ? store.L("生成音画视频", "Generate Cinema Video")
+                            : (store.studioMode == .edit ? store.L("执行编辑生成", "Run Image Edit") : store.L("生成图像", "Generate Image"))
+                    ) {
+                        withAnimation(DS.Motion.tabSpring) {
+                            store.selectedWorkspace = .studio
+                        }
+                        store.performPrimaryStudioAction()
                     }
-                    store.performPrimaryStudioAction()
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!store.canTriggerPrimaryStudioAction)
                 }
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!store.canTriggerPrimaryStudioAction)
 
                 Button(store.studioMode == .edit ? store.L("切回文生图模式", "Switch to Create Mode") : store.L("进入标注编辑模式", "Enter Annotate & Edit Mode")) {
                     withAnimation(DS.Motion.tabSpring) {
@@ -123,40 +130,47 @@ struct MLXHetTurboDesktopApp: App {
                 }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
 
-                Button(store.L("导入本地图片编辑…", "Import Image for Editing...")) {
-                    store.importEditSourceFromDisk()
-                }
-                .keyboardShortcut("o", modifiers: .command)
+                if store.selectedWorkspace == .canvas {
+                    Button(store.L("导入到画布…", "Import to Canvas…")) { store.chooseCanvasImages() }
+                        .keyboardShortcut("o", modifiers: .command)
+                    Button(store.L("导出画板…", "Export Frame…")) { store.designBoard.exportPNG(store: store) }
+                        .keyboardShortcut("e", modifiers: [.command, .shift])
+                } else {
+                    Button(store.L("导入本地图片编辑…", "Import Image for Editing...")) {
+                        store.importEditSourceFromDisk()
+                    }
+                    .keyboardShortcut("o", modifiers: .command)
 
-                Divider()
+                    Divider()
 
-                Button(store.L("撤销遮罩标注", "Undo Mask Stroke")) {
-                    guard !(NSApp.keyWindow?.firstResponder is NSTextView), !store.isTextInputFocused else { return }
-                    store.undoMask()
-                }
-                .keyboardShortcut("z", modifiers: .command)
-                .disabled(store.studioMode != .edit || !store.canUndoMask || store.isTextInputFocused)
+                    Button(store.L("撤销遮罩标注", "Undo Mask Stroke")) {
+                        guard !(NSApp.keyWindow?.firstResponder is NSTextView), !store.isTextInputFocused else { return }
+                        store.undoMask()
+                    }
+                    .keyboardShortcut("z", modifiers: .command)
+                    .disabled(store.studioMode != .edit || !store.canUndoMask || store.isTextInputFocused)
 
-                Button(store.L("重做遮罩标注", "Redo Mask Stroke")) {
-                    guard !(NSApp.keyWindow?.firstResponder is NSTextView), !store.isTextInputFocused else { return }
-                    store.redoMask()
-                }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
-                .disabled(store.studioMode != .edit || !store.canRedoMask || store.isTextInputFocused)
+                    Button(store.L("重做遮罩标注", "Redo Mask Stroke")) {
+                        guard !(NSApp.keyWindow?.firstResponder is NSTextView), !store.isTextInputFocused else { return }
+                        store.redoMask()
+                    }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(store.studioMode != .edit || !store.canRedoMask || store.isTextInputFocused)
 
-                Button(store.L("缩小笔刷", "Decrease Brush Size")) {
-                    guard !(NSApp.keyWindow?.firstResponder is NSTextView), !store.isTextInputFocused else { return }
-                    store.adjustBrushDiameter(delta: -8)
-                }
-                .keyboardShortcut("[", modifiers: [])
-                .disabled(store.studioMode != .edit || store.isTextInputFocused)
+                    Button(store.L("缩小笔刷", "Decrease Brush Size")) {
+                        guard !(NSApp.keyWindow?.firstResponder is NSTextView), !store.isTextInputFocused else { return }
+                        store.adjustBrushDiameter(delta: -8)
+                    }
+                    .keyboardShortcut("[", modifiers: [])
+                    .disabled(store.studioMode != .edit || store.isTextInputFocused)
 
-                Button(store.L("放大笔刷", "Increase Brush Size")) {
-                    guard !(NSApp.keyWindow?.firstResponder is NSTextView), !store.isTextInputFocused else { return }
-                    store.adjustBrushDiameter(delta: 8)
+                    Button(store.L("放大笔刷", "Increase Brush Size")) {
+                        guard !(NSApp.keyWindow?.firstResponder is NSTextView), !store.isTextInputFocused else { return }
+                        store.adjustBrushDiameter(delta: 8)
+                    }
+                    .keyboardShortcut("]", modifiers: [])
+                    .disabled(store.studioMode != .edit || store.isTextInputFocused)
                 }
-                .keyboardShortcut("]", modifiers: [])
-                .disabled(store.studioMode != .edit || store.isTextInputFocused)
 
                 Divider()
 

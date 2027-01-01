@@ -18,7 +18,7 @@ struct MainWindowView: View {
     var body: some View {
         ZStack {
             // Consistent Unified Appearance Backdrop (Light Stays Light, Dark Stays Dark!)
-            theme.canvas
+            (store.selectedWorkspace == .canvas ? theme.boardDesk : theme.canvas)
                 .ignoresSafeArea()
 
             // Main Full-Bleed Plane (Allows Gallery Masonry to Scroll Under Floating Top Bar!)
@@ -200,6 +200,7 @@ struct TopNavigationIslandBar: View {
             // Center: Floating Liquid Glass Navigation Island
             SlidingSegmentedControl(
                 items: [
+                    .init(value: WorkspaceSection.canvas, title: WorkspaceSection.canvas.title(in: store.language)),
                     .init(value: WorkspaceSection.studio, title: WorkspaceSection.studio.title(in: store.language)),
                     .init(
                         value: WorkspaceSection.gallery,
@@ -223,10 +224,11 @@ struct TopNavigationIslandBar: View {
                     }
                 ),
                 theme: theme,
-                itemPaddingH: 14,
+                itemPaddingH: 10,
                 height: 28,
                 forceDark: darkLook,
-                glassContainer: true
+                glassContainer: store.selectedWorkspace != .canvas,
+                trackColor: theme.boardInk.opacity(0.055)
             )
 
             // Right: Quiet Engine Start Pill (When Offline) + Live Memory Glance Pill + Theme + Settings
@@ -252,68 +254,71 @@ struct TopNavigationIslandBar: View {
                     .pointingHandCursor()
                 }
 
-                // Live Engine Start / Setup / Model Loading Pill Right Beside Memory Pill!
-                if store.needsRuntimeBootstrap {
-                    Button {
-                        PicavinciHaptics.generic()
-                        store.bootstrapLocalRuntime()
-                    } label: {
-                        HStack(spacing: 6) {
-                            if store.isBootstrappingRuntime {
-                                PicavinciSpinner(size: 11.5, lineWidth: 1.7, color: darkLook ? .white : theme.inkPrimary)
-                            } else {
-                                PicavinciIcon(symbol: .sparkles, size: 11.5)
+                // On the canvas the prompt editor owns setup and engine launch.
+                if store.selectedWorkspace != .canvas {
+                    // Live Engine Start / Setup / Model Loading Pill Right Beside Memory Pill!
+                    if store.needsRuntimeBootstrap {
+                        Button {
+                            PicavinciHaptics.generic()
+                            store.bootstrapLocalRuntime()
+                        } label: {
+                            HStack(spacing: 6) {
+                                if store.isBootstrappingRuntime {
+                                    PicavinciSpinner(size: 11.5, lineWidth: 1.7, color: darkLook ? .white : theme.inkPrimary)
+                                } else {
+                                    PicavinciIcon(symbol: .sparkles, size: 11.5)
+                                }
+                                Text(store.isBootstrappingRuntime ? store.L("初始化中", "Setup...") : store.L("初始化环境", "Setup"))
+                                    .font(.system(size: 11, weight: .medium))
                             }
-                            Text(store.isBootstrappingRuntime ? store.L("初始化中", "Setup...") : store.L("初始化环境", "Setup"))
+                            .foregroundStyle(darkLook ? Color(hex: 0xF1F5F9) : theme.inkPrimary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .picavinciGlass(in: Capsule(), theme: theme, interactive: true, forceDark: darkLook)
+                        }
+                        .buttonStyle(TactilePressButtonStyle())
+                        .disabled(store.isBootstrappingRuntime)
+                        .pointingHandCursor(!store.isBootstrappingRuntime)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    } else if let loadingID = store.loadingModelID {
+                        let loadingShort = store.models.first(where: { $0.id == loadingID })?.shortName ?? loadingID
+                        HStack(spacing: 6) {
+                            PicavinciSpinner(size: 11.5, lineWidth: 1.7, color: darkLook ? .white : theme.inkPrimary)
+                            Text(store.L("加载 \(loadingShort)…", "Loading \(loadingShort)…"))
                                 .font(.system(size: 11, weight: .medium))
+                                .lineLimit(1)
                         }
                         .foregroundStyle(darkLook ? Color(hex: 0xF1F5F9) : theme.inkPrimary)
                         .padding(.horizontal, 10)
                         .frame(height: 30)
-                        .picavinciGlass(in: Capsule(), theme: theme, interactive: true, forceDark: darkLook)
-                    }
-                    .buttonStyle(TactilePressButtonStyle())
-                    .disabled(store.isBootstrappingRuntime)
-                    .pointingHandCursor(!store.isBootstrappingRuntime)
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                } else if let loadingID = store.loadingModelID {
-                    let loadingShort = store.models.first(where: { $0.id == loadingID })?.shortName ?? loadingID
-                    HStack(spacing: 6) {
-                        PicavinciSpinner(size: 11.5, lineWidth: 1.7, color: darkLook ? .white : theme.inkPrimary)
-                        Text(store.L("加载 \(loadingShort)…", "Loading \(loadingShort)…"))
-                            .font(.system(size: 11, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(darkLook ? Color(hex: 0xF1F5F9) : theme.inkPrimary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
-                    .picavinciGlass(in: Capsule(), theme: theme, forceDark: darkLook)
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                } else if !store.isServerOnline {
-                    Button {
-                        PicavinciHaptics.generic()
-                        store.startServer()
-                    } label: {
-                        HStack(spacing: 6) {
-                            if store.isStartingServer {
-                                PicavinciSpinner(size: 11.5, lineWidth: 1.7, color: darkLook ? .white : theme.inkPrimary)
-                            } else {
-                                PicavinciIcon(symbol: .bolt, size: 11)
-                                    .foregroundStyle(theme.ochre)
+                        .picavinciGlass(in: Capsule(), theme: theme, forceDark: darkLook)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    } else if !store.isServerOnline {
+                        Button {
+                            PicavinciHaptics.generic()
+                            store.startServer()
+                        } label: {
+                            HStack(spacing: 6) {
+                                if store.isStartingServer {
+                                    PicavinciSpinner(size: 11.5, lineWidth: 1.7, color: darkLook ? .white : theme.inkPrimary)
+                                } else {
+                                    PicavinciIcon(symbol: .bolt, size: 11)
+                                        .foregroundStyle(theme.ochre)
+                                }
+                                Text(store.isStartingServer ? store.L("启动中…", "Starting…") : store.L("启动引擎", "Start Engine"))
+                                    .font(.system(size: 11, weight: .medium))
                             }
-                            Text(store.isStartingServer ? store.L("启动中…", "Starting…") : store.L("启动引擎", "Start Engine"))
-                                .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(darkLook ? Color(hex: 0xF1F5F9) : theme.inkPrimary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .picavinciGlass(in: Capsule(), theme: theme, interactive: true, forceDark: darkLook)
                         }
-                        .foregroundStyle(darkLook ? Color(hex: 0xF1F5F9) : theme.inkPrimary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 30)
-                        .picavinciGlass(in: Capsule(), theme: theme, interactive: true, forceDark: darkLook)
+                        .buttonStyle(TactilePressButtonStyle())
+                        .disabled(store.isStartingServer)
+                        .pointingHandCursor(!store.isStartingServer)
+                        .help(store.L("启动本地 Apple Silicon 推理引擎", "Start local Apple Silicon inference engine"))
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
                     }
-                    .buttonStyle(TactilePressButtonStyle())
-                    .disabled(store.isStartingServer)
-                    .pointingHandCursor(!store.isStartingServer)
-                    .help(store.L("启动本地 Apple Silicon 推理引擎", "Start local Apple Silicon inference engine"))
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
 
                 // Live Loaded Model + Memory Glance Pill (Always Shows Which Model Is Loaded!)
@@ -583,6 +588,10 @@ struct WorkspaceHostView: View {
     var body: some View {
         ZStack {
             switch store.selectedWorkspace {
+            case .canvas:
+                DesignCanvasView(store: store, board: store.designBoard, theme: theme)
+                    .padding(.top, DS.topBarHeight)
+                    .transition(workspaceTransition)
             case .studio:
                 StudioView(store: store, theme: theme)
                     .padding(.top, DS.topBarHeight)
